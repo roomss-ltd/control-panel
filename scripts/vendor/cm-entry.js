@@ -182,8 +182,9 @@ const minimap = ViewPlugin.fromClass(class {
   destroy() { cancelAnimationFrame(this.raf); this.view.scrollDOM.removeEventListener('scroll', this.queue); this.view.scrollDOM.style.marginRight = ''; this.c.remove(); }
 });
 
-// The file's own indent, so Enter and Tab indent as the file does: tabs if any line starts with one, else the
-// smallest of 2, 4 or 8 spaces that a line starts with (an odd count is an alignment, not the unit); null: the default.
+// The file's own indent (o.detectIndent), so Enter and Tab indent as the file does: tabs if any line starts with one,
+// else the smallest of 2, 4 or 8 spaces that a line starts with (an odd count is an alignment, not the unit); null:
+// the default.
 function indentOf(doc) {
   if (/^\t/m.test(doc)) return '\t';
   let n = 0;
@@ -191,13 +192,13 @@ function indentOf(doc) {
   return n ? ' '.repeat(n) : null;
 }
 
-// editor(parent, { doc, name, readOnly, wrap, minimap, onChange(dirty), onSave(), onSelect(view) })
+// editor(parent, { doc, name, readOnly, wrap, minimap, detectIndent, onChange(dirty), onSave(), onSelect(view) })
 //   → { view, text(), set(doc), clean(), dirty(), readOnly(on), wrap(on), reveal(line), merge(original), destroy() }
 // onSelect runs when the selection or the focus changes (the code editor's selection toolbar). merge(original) shows
 // the document against original in a unified merge view (deleted lines above the new ones); merge(null) ends it.
-// Enter and Tab indent the way the file already does (indentOf).
+// detectIndent: Enter and Tab indent the way the file already does (indentOf); opt-in, so Files keeps its own.
 function editor(parent, o) {
-  const ro = new Compartment(), wrap = new Compartment(), mg = new Compartment(), unit = indentOf(String(o.doc ?? ''));
+  const ro = new Compartment(), wrap = new Compartment(), mg = new Compartment(), unit = o.detectIndent ? indentOf(String(o.doc ?? '')) : null;
   const view = new EditorView({
     parent,
     state: EditorState.create({
