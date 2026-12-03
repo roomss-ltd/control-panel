@@ -80,3 +80,12 @@ test('codeSpan is the smallest change between two texts', () => {
     assert.strictEqual(a.slice(0, c.from) + c.insert + a.slice(c.to), b, `${a} → ${b}`);
   }
 });
+
+test('codeThreads marks one thread per first line, on this file and pane, newest first', () => {
+  const th = (id, path, from, key = 's:0', kind = 'lines') => ({ id, key, anchor: { path, kind, from, to: from + 2 } });
+  const list = [th('n', '/r/a.py', 3), th('o', '/r/a.py', 3), th('x', '/r/b.py', 3), th('y', '/r/a.py', 9, 's:1'),
+    th('m', '/r/a.py', 1, 's:0', 'mark'), th('z', '/r/a.py', 0), th('w', '/r/a.py', 12)];
+  assert.deepStrictEqual(C.codeThreads(list, '/r/a.py', 's:0').map((x) => [x.line, x.t.id]), [[3, 'n'], [12, 'w']]);
+  assert.deepStrictEqual(C.codeThreads(list, '/r/a.py', '').map((x) => x.t.id), ['n', 'y', 'w']);
+  assert.deepStrictEqual(C.codeThreads(undefined, '/r/a.py', 's:0'), []);
+});

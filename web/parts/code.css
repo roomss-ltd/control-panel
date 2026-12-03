@@ -53,3 +53,14 @@
 .code-dlg { width: min(60rem, 94vw); height: 86vh; padding: 0; border: 0; border-radius: 0.875rem; background: #0c0f13; box-shadow: 0 1.5rem 4rem rgba(0, 0, 0, .6), var(--hair); overflow: hidden; }
 .code-dlg::backdrop { background: rgba(0, 0, 0, .55); }
 .code-dlg > div { height: 100%; }
+
+/* side threads on lines (btw-wire): a dot in a column left of the line numbers at each thread's first line, coloured
+   by the thread's state; a click opens its popover. The layer clips markers scrolled out of the editor. */
+.code-btw { position: absolute; top: 0; bottom: 0; left: 0; width: 0.875rem; z-index: 5; overflow: hidden; pointer-events: none; }
+.code-cm:has(> .code-btw) .cm-lineNumbers .cm-gutterElement { padding-left: 1.125rem; } /* the markers' own column */
+.code-bt { position: absolute; left: 0; width: 0.875rem; display: grid; place-items: center; padding: 0; border: 0; background: none; cursor: pointer; pointer-events: auto; }
+.code-bt::before { content: ""; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 0.125rem #0a0d10; }
+.code-bt:hover::before { transform: scale(1.3); }
+.code-bt.running::before { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
+.code-bt.failed::before { background: var(--bad); }
+.code-bt.resolved::before { background: var(--faint); }

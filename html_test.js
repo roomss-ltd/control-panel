@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
-const { mergeMarks } = require('./web/artside.js');
+const { mergeMarks, asThreadMarks } = require('./web/artside.js');
 
 global.window = {}; // comp-snap.js registers its part on window.CPC_PARTS
 const { snapDoc } = require('./web/parts/comp-snap.js');
@@ -90,4 +90,17 @@ test('the snap height reporter goes after a leading doctype, else first', () => 
   assert.match(snapDoc('  <!doctype html><p>x'), /^ {2}<!doctype html><script>/);
   assert.match(snapDoc('<p>fragment</p>'), /^<script>.*<\/script><p>fragment<\/p>$/);
   assert.strictEqual(window.CPC_PARTS[0][0], 'snap');
+});
+
+test('threaded marks: pin states, and done following the thread (resolved since last seen; reopened by a reply)', () => {
+  const marks = [mark('a', { thread: 't1' }), mark('b', { thread: 't2', done: true }), mark('c', { thread: 't3' }), mark('d', { thread: 'gone' }), mark('e')];
+  const threads = { t1: { state: 'idle' }, t2: { state: 'running' }, t3: { state: 'resolved' } };
+  const first = asThreadMarks(marks, threads, {});
+  assert.deepStrictEqual(first.states, { a: 'replied', b: 'running', c: 'resolved' });
+  assert.deepStrictEqual(first.done, { c: true }); // b is done (sent to the chat), not reopened: it was never resolved
+  // b was resolved last time and a reply reopened it; c stays resolved (no change); a resolved meanwhile
+  const seen = { a: 'replied', b: 'resolved', c: 'resolved' };
+  const next = asThreadMarks(marks, { ...threads, t1: { state: 'resolved' } }, seen);
+  assert.deepStrictEqual(next.done, { a: true, b: false });
+  assert.deepStrictEqual(asThreadMarks(null, threads, {}), { states: {}, done: {} });
 });

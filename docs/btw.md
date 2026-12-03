@@ -32,6 +32,32 @@ or fill its history.
 - **Token counts:** a fork's transcript begins with copies of the main session's entries. The token page skips the
   entries timestamped before the thread started, so they are not counted twice.
 
+## Where threads start
+
+Threads start from the two review surfaces beside a **Claude pane's** chat: only a Claude session can fork.
+
+- **The artefact panel** (`web/artside.js`, `web/review.js`). Every new mark (pin, highlight, drawing, arrow, box or
+  text) and the selection's **Ask** starts a thread anchored `{path, kind:"mark", markId, quote}`. Its first message
+  is the comment and what the mark is on, in words found in the page's source. The thread's popover opens at the pin,
+  and a click on the pin opens it again: `review.js` posts `{type:'cp-comments', op:'open', id, rect}` from inside the
+  page, and `artside.js` adds the frame's offset to the rect.
+  - The mark keeps the thread's id in `thread`, saved with the other marks (the three-way merge of `mergeMarks`).
+  - The pin shows the thread's state: amber and pulsing while a turn runs, green once Claude replied, red when a turn
+    failed. Resolving the thread resolves the mark (it greys out); a reply on a resolved thread reopens it.
+  - **Send to main chat** sends the mark to the pane's chat as the panel's Send does (the change it asks for and
+    where it is on the page), then the thread's comment and last reply, and marks it done.
+  - A threaded mark never goes to the chat on its own: the header's **Send** sends only marks without a thread. A
+    mark whose thread can't start (409: the pane's Claude has no session yet) goes to the chat instead, as before.
+- **The code editor** (`web/parts/code.js`, `CODE.ask`). **Ask**, **Edit** and **Comment** on a selection start a
+  thread anchored `{path, kind:"lines", from, to, quote}`.
+  - Ask sends the question. Edit sends "Edit only lines a-b of the file: ... Change nothing else." and arms the
+    editor's merge view, so the thread's change shows there to accept or reject. Comment opens the popover to write
+    the first message in.
+  - A dot in its own column left of the line numbers marks each of this pane's threads at its first line (the newest
+    one per line), coloured as the pins are; a click opens its popover under those lines.
+- **J.A.R.V.I.S** (Main) is unchanged. Comments on an artefact go to Main through `aiSend` and the agent answers in
+  `comments.json`. In the code editor, Ask and Edit go to the chat as messages, and there is no Comment.
+
 ## The hook (one-time owner step)
 
 Add the hook to `~/.claude/settings.json`, under `hooks.UserPromptSubmit`, next to any hook already there. Replace
@@ -73,7 +99,7 @@ makes a retried POST happen once.
 
 ## The popover (`web/parts/btw.js`)
 
-`BTW.open({id | thread, anchor, ctx, at})` opens the popover at a `DOMRect`, kept inside the viewport. It shows the
+`BTW.open({id | thread, anchor, ctx, at, onChange})` opens the popover at a `DOMRect`, kept inside the viewport. It shows the
 anchor, the conversation, the status ("working… 0:12", or the error with **Retry**), a reply box (Enter sends,
 Shift+Enter adds a new line), **Resolve**, **Send to main chat** (the comment and the last reply, sent through
 `ctx.send`) and a close button. Without an id it is a new comment on `anchor`, and Enter starts the thread. It polls
@@ -81,6 +107,8 @@ the thread every 1.5 s while a turn runs and every 10 s otherwise, only while it
 Without a `ctx`, it uses the open drawer's chat (built on `CPC.claudeCtx()` when the registry is on the page), fixed
 when the popover opens. The popover closes when that drawer closes or switches to another pane, and when the PIN
 screen comes up. **Send to main chat** only posts to the thread's own pane.
+`onChange(thread)` runs each time the popover learns a new state of its thread (started, replied, resolved), so the
+pin or gutter marker it was opened from follows at once.
 `BTW.start(anchor, text, ctx)` and `BTW.list(path)` are the same calls without the popover.
 
 ## Limits
@@ -101,5 +129,9 @@ screen comes up. **Send to main chat** only posts to the thread's own pane.
   could resume the session while the old turn still writes its transcript.
 - **A digest can be delivered twice.** If the hook claims the digest while the panel is rewriting it, the claimed
   sections are written back and come again on the next prompt. Nothing is lost.
+- **A gutter marker stays on the line its thread started on.** Lines added or removed above it move the code, not
+  the marker.
+- **A threaded mark is resolved, not deleted.** Its pin opens the thread's popover, which has no Delete; Resolve
+  greys it out. A mark deleted another way (by hand in `comments.json`) leaves its thread in `btw.json` and the digest.
 - **J.A.R.V.I.S is not covered.** Hermes has no verified fork mechanism, so comments in J.A.R.V.I.S still go to its
   Main conversation.
