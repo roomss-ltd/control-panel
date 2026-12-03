@@ -254,6 +254,8 @@
         const top = v.scrollDOM.scrollTop;
         v.dispatch({ changes: c });
         v.scrollDOM.scrollTop = top;
+        // a doc change alone fires no onSelect: the toolbar (or its open box) takes the lines where the selection moved
+        if (st.sel?.input) { st.sel.a = anchorOf(v); st.sel.rect = selRect(v); selLabel(); place(); } else if (st.sel) selShow(v);
       }
       const took = (disk) => { st.mtime = disk.mtime; st.base = disk.text; st.enc = disk.enc; st.ed.clean(); paint(); };
 
@@ -363,12 +365,15 @@
         selEl.hidden = false;
         selInput(kind);
       }
+      // selLabel names the open box's lines in its placeholder (again when a reload moved them)
+      function selLabel() {
+        const { a, input } = st.sel, what = input === 'ask' ? 'Ask about' : a.caret ? 'Insert at' : 'Change';
+        selEl.querySelector('input').placeholder = `${what} ${a.from === a.to ? 'line ' + a.from : `lines ${a.from}–${a.to}`}…`;
+      }
       function selInput(kind) {
-        const a = st.sel.a;
-        st.sel = { a, input: kind, rect: selRect(st.ed.view) };
-        const what = kind === 'ask' ? 'Ask about' : a.caret ? 'Insert at' : 'Change';
-        selEl.innerHTML = `<input type="text" spellcheck="false" placeholder="${what} ${a.from === a.to ? 'line ' + a.from : `lines ${a.from}–${a.to}`}…">` +
-          `<button type="button" data-c="go" title="Send (Enter)">${ic('arrow-up')}</button>`;
+        st.sel = { a: st.sel.a, input: kind, rect: selRect(st.ed.view) };
+        selEl.innerHTML = `<input type="text" spellcheck="false"><button type="button" data-c="go" title="Send (Enter)">${ic('arrow-up')}</button>`;
+        selLabel();
         place();
         const inp = selEl.querySelector('input');
         inp.addEventListener('keydown', (e) => {
