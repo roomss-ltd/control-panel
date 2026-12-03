@@ -2623,16 +2623,6 @@ button.cmp:hover { color: var(--text); border-color: color-mix(in srgb, var(--au
 }
 @media (prefers-reduced-motion: reduce) { .kpi circle + circle { transition: none; } }
 
-/* ---------- each page's title bar: a floating pill with its controls, over the page as it scrolls ---------- */
-@media (min-width: 900px) {
-  .top {
-    top: 0.625rem; margin: 0.625rem 0 0.75rem; padding: 0.5rem 0.625rem 0.5rem 1.25rem; min-height: 3.5rem; border-radius: 1rem;
-    background: rgba(30, 30, 30, .82); -webkit-backdrop-filter: blur(1rem) saturate(140%); backdrop-filter: blur(1rem) saturate(140%);
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, .07), 0 0.75rem 2rem -1rem rgba(0, 0, 0, .7);
-  }
-  .top h1 { font-size: 1.25rem; }
-  .top.ai-top { margin: 0.625rem 0 0.75rem; padding-left: 1.25rem; padding-right: 0.625rem; border-bottom: 0; }
-}
 .nav-kpi:empty { display: none; }
 .ctools .cbtn.mic { margin-left: auto; }
 .ctools .cbtn.mic ~ .cbtn.send { margin-left: 0.25rem; }
@@ -2926,14 +2916,6 @@ body.nav-mini .nav-btn[aria-current].fanned .nav-mk { background: radial-gradien
 .dk-mid b { font-size: 1.125rem; font-weight: 650; }
 .dk-mid span { font-size: 0.625rem; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
 @media (prefers-reduced-motion: reduce) { .dk-used, .dk-ticks line { transition: none; } }
-/* a terminal's own header (chat or screen) is the same floating pill as the pages' title bars */
-@media (min-width: 900px) {
-  .dr-head {
-    margin: 0.625rem 0.75rem 0.375rem; border: 0; border-image: none; border-radius: 1rem;
-    background: rgba(30, 30, 30, .82); -webkit-backdrop-filter: blur(1rem) saturate(140%); backdrop-filter: blur(1rem) saturate(140%);
-    box-shadow: 0 0 0 1px rgba(255, 255, 255, .07), 0 0.75rem 2rem -1rem rgba(0, 0, 0, .7);
-  }
-}
 /* J.A.R.V.I.S's mark: home-36's eye tracker mounts into [data-eyt] (web/eyetracker.js); until it does, the sparkle */
 .nav-eyt:empty { display: none; }
 .nav-mk:has(.nav-eyt:not(:empty)) > svg { display: none; }
@@ -2941,8 +2923,8 @@ body.nav-mini .nav-btn[aria-current].fanned .nav-mk { background: radial-gradien
 /* ---------- split view (web/split.js): chats side by side, each tile one chat (/?embed=) ---------- */
 .split { position: fixed; z-index: 15; top: 0; right: 0; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom)); left: 0; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.625rem; background: var(--bg); }
 @media (min-width: 900px) { .split { left: var(--nav-w); bottom: 0; transition: left .22s cubic-bezier(.23, 1, .32, 1); } }
-.spl-bar { position: relative; display: flex; align-items: center; gap: 0.625rem; min-height: 3rem; padding: 0.375rem 0.5rem 0.375rem 1rem; border-radius: 1rem;
-  background: rgba(30, 30, 30, .82); box-shadow: 0 0 0 1px rgba(255, 255, 255, .07); }
+.spl-bar { position: relative; display: flex; align-items: center; gap: 0.625rem; min-height: 3rem; padding: 0.375rem 0.5rem 0.375rem 1rem;
+  border-bottom: 1px solid var(--border); }
 .spl-bar b { font-size: 1rem; font-weight: 650; }
 .spl-n { color: var(--faint); font-size: 0.8125rem; }
 /* tiles are placed by split.js in fractions of the grid; the 4px inset on each side is the 8px gutter between them */
@@ -2990,20 +2972,18 @@ html.embed #update, html.embed #ntoasts, html.embed #notes { display: none !impo
 html.embed .nav, html.embed main, html.embed #dr-beside, html.embed .dr-head .bell { display: none !important; }
 html.embed { --nav-w: 0px; --nav-h: 0px; }
 html.embed .drawer, html.embed .drawer.chatmode { left: 0 !important; padding-left: 0 !important; top: 0; bottom: 0; }
-html.embed .dr-head { margin: 0.375rem; min-height: 0; padding: 0.25rem 0.5rem; }
+html.embed .dr-head { margin: 0; min-height: 0; padding: 0.25rem 0.5rem; }
 html.embed .dr-foot { padding: 0.375rem 0.5rem 0.5rem; }
 
 /* ══ Eye tracker ═══════════════════════════════════════════
    Bencho's Eye tracker (MIT, bencho.dev/licence), ported in web/eyetracker.js. See lab/Watcher.tsx. The frame holds
    the largest ball the Size knob allows, so the wall never rescales it.
-   Bencho's tokens, mapped here: --fill-slab (the ball) and --fill-on (its eyes) are defined on .eyt itself, from the
-   panel's --text and --bg, so nothing leaks out. --bg, --ink (→ --text), --card and --font-ui were only read by the
+   Bencho's tokens, mapped here: --fill-on (the eyes) is defined on .eyt itself, so nothing leaks out; the panel draws
+   no ball, so its --fill-slab went. --bg, --ink (→ --text), --card and --font-ui were only read by the
    rules left out below. Left out: the poke bubble (.eyt-say, .eyt-caret, pet-caret: the panel's mark isn't a toy you
    press) and Bencho's own page rules (.logo-test, .bench-lock-face). */
 .eyt {
-  --fill-slab: var(--text);
   --fill-on: var(--bg);
-  --eyt-glow: transparent;
   width: 200px;
   height: 200px;
   display: grid;
@@ -3014,41 +2994,22 @@ html.embed .dr-foot { padding: 0.375rem 0.5rem 0.5rem; }
   height: var(--eyt-size, 100px);
   overflow: visible;}
 
-/* the ball is the Fill's own slab and the eyes its ink: white
-   with dark eyes on a light fill, near-black with light eyes on
-   a dark one */
-.eyt-body { fill: var(--fill-slab, #ffffff); }
-
 .eyt-eye { fill: var(--fill-on, #0b0b0d); }
 
 .eyt { position: relative; }
 
 /* ── the panel: JARVIS's mark in the nav (web/eyetracker.js) ──
-   The ball is the mark itself, so the row's tile steps aside. Its body is the lit tile's gradient (a peach sheen at
-   the top left over blue into ink), and each mood is that gradient in its own colour, cross-faded, with a glow; the
-   shape and eyes morph in the script. */
-.nav-btn[data-view] .nav-mk:has(.nav-eyt:not(:empty)) { background: none; box-shadow: none; }
+   Only the two eyes, white on the sidebar (the row's tile steps aside: web/parts/chrome.css). The mood tints them:
+   amber when JARVIS waits on the owner, red when the last turn failed or Hermes can't be reached; while a turn runs
+   they pulse. The eyes' shape changes in the script. */
 .nav-eyt { display: grid; place-items: center; }
-.nav-eyt .eyt {
-  --eyt-1: #9fb2e8; --eyt-2: #5a64c2; --eyt-3: #23274f; --eyt-hi: #ffc9a0; --fill-on: #fff;
-  width: auto; height: auto;
-}
-.nav-eyt .eyt-ball { filter: drop-shadow(0 0.15rem 0.35rem var(--eyt-glow)); transition: filter .5s; }
-.nav-eyt .eyt-body { fill: var(--eyt-grad); }
-.nav-eyt .eyt-s1 { stop-color: var(--eyt-1); }
-.nav-eyt .eyt-s2 { stop-color: var(--eyt-2); }
-.nav-eyt .eyt-s3 { stop-color: var(--eyt-3); }
-.nav-eyt .eyt-h { stop-color: var(--eyt-hi); }
-.nav-eyt stop, .nav-eyt .eyt-eye { transition: stop-color .5s, fill .5s; }
-.eyt:not([data-mood]), .eyt[data-mood="calm"] { --eyt-glow: rgba(109, 124, 255, .45); }
-.eyt[data-mood="thinking"] { --eyt-1: #d8c9ff; --eyt-2: #8b5cf6; --eyt-3: #2e1065; --eyt-hi: #f5d0fe; --eyt-glow: rgba(154, 123, 255, .8); }
-.eyt[data-mood="needs"] { --eyt-1: #fde68a; --eyt-2: #f59e0b; --eyt-3: #78350f; --eyt-hi: #fffbeb; --fill-on: #1a1405; --eyt-glow: rgba(251, 191, 36, .75); }
-.eyt[data-mood="blocked"] { --eyt-1: #fed7aa; --eyt-2: #f97316; --eyt-3: #7c2d12; --eyt-hi: #fff7ed; --eyt-glow: rgba(251, 146, 60, .75); }
-.eyt[data-mood="error"] { --eyt-1: #fecaca; --eyt-2: #ef4444; --eyt-3: #7f1d1d; --eyt-hi: #fff1f2; --eyt-glow: rgba(248, 113, 113, .9); }
-/* something waits on the owner, or is broken: the glow breathes */
-.eyt[data-mood="needs"] .eyt-ball, .eyt[data-mood="error"] .eyt-ball { animation: eyt-pulse 1.6s ease-in-out infinite; }
-@keyframes eyt-pulse { 50% { filter: drop-shadow(0 0 0.6rem var(--eyt-glow)); } }
-@media (prefers-reduced-motion: reduce) { .eyt .eyt-ball { animation: none; } }
+.nav-eyt .eyt { --fill-on: #fff; width: auto; height: auto; }
+.nav-eyt .eyt-eye { transition: fill .5s; }
+.eyt[data-mood="needs"] { --fill-on: var(--warn); }
+.eyt[data-mood="blocked"], .eyt[data-mood="error"] { --fill-on: var(--bad); }
+.eyt[data-mood="thinking"] .eyt-eye { animation: eyt-pulse 1.4s ease-in-out infinite; }
+@keyframes eyt-pulse { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .eyt .eyt-eye { animation: none; } }
 /* the title bar: no "waiting N" (the sidebar's counts say it) and no live dot; the dot shows only while reconnecting */
 .top-stats .wt { display: none; }
 .top > .conn:not(.down) { display: none; }

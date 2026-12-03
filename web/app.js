@@ -350,10 +350,10 @@ function badge(name, text, cls) { // every update: only a change touches the pag
 }
 
 // ---- the title bar's search (Bencho's Seek, web/seek.js): on Terminals it filters the list in place; on every other
-// page it finds a page, a thread or a terminal by name, in a list under it (arrows, Enter, Esc) ----
+// page it finds a page or a terminal by name, in a list under it (arrows, Enter, Esc) ----
 var TS = { hits: [], sel: 0, seek: null }; // var: setView may run before this line has (at start-up)
 TS.seek = Seek($('#top-seek'), {
-  label: 'Search pages, threads and terminals',
+  label: 'Search pages and terminals',
   onInput: (v) => { if (S.view === 'term') { TV.q = v; render(); } tsFind(v); }, // on Terminals it filters the list too
   onKey: (e) => {
     if (!TS.hits.length) return false;
@@ -371,10 +371,9 @@ async function tsFind(v) {
   if (!q) { TS.hits = []; return tsDraw(); }
   const has = (...xs) => xs.some((x) => String(x || '').toLowerCase().includes(q));
   const pages = Object.entries(TITLES).filter(([, t]) => has(t)).map(([view, t]) => ({ view, label: t, sub: 'Page', ic: 'arrow-right' }));
-  const ths = NQ.threads.filter((t) => has(t.title)).map((t) => ({ th: t.id, label: t.title, sub: 'Thread', ic: 'chat-round-dots' }));
   const panes = (await allPanes(15000)).filter((x) => has(x.label, x.session, x.p.git?.branch)).slice(0, 8).map((x) => ({ key: x.key, label: x.label, sub: x.session, ic: 'terminal-square' }));
   if (TS.seek.input.value.trim().toLowerCase() !== q) return; // typed on since
-  TS.hits = [...pages, ...ths, ...panes].slice(0, 12);
+  TS.hits = [...pages, ...panes].slice(0, 12);
   TS.sel = 0;
   tsDraw();
 }
@@ -388,95 +387,45 @@ function tsDraw() {
 function tsGo(h) {
   if (!h) return;
   TS.seek.clear(); TS.seek.close(); TS.seek.input.blur();
-  if (h.th) { if (S.view !== 'ai') setView('ai'); return setTimeout(() => aiShowThread(h.th), 0); }
   jumpGo(h);
 }
 $('#top-seek').addEventListener('pointermove', (e) => { const b = e.target.closest('[data-si]'); if (b && +b.dataset.si !== TS.sel) { TS.sel = +b.dataset.si; for (const x of $$('.seek-hit', $('#seek-res'))) { x.classList.toggle('on', x === b); x.setAttribute('aria-selected', String(x === b)); } } });
 $('#top-seek').addEventListener('pointerdown', (e) => { const b = e.target.closest('[data-si]'); if (b) { e.preventDefault(); tsGo(TS.hits[+b.dataset.si]); } });
 
-// ---- the sidebar's quick access: under JARVIS your ten latest threads, under Terminals the ones you opened or wrote
-// to in the last two hours (at most ten);
-// in Resources' place, the machine at a glance (CPU, memory, the work disk) ----
-// the terminals you opened or wrote to in the last two hours, at most ten, in a FIXED order: one joins the end the
-// first time, and using it again only keeps it alive (t), never moves it. Each keeps its label and state, so the
-// list draws at once from here (no wait on the network) and the server's list only refreshes it.
-const NAV_RECENT_S = 2 * 3600;
-function navRecentList() {
-  let xs = [];
-  try { xs = JSON.parse(store.get('navRecent', '[]')); } catch { /* none yet */ }
-  return xs.filter((x) => x && typeof x === 'object' && x.k && now() - x.t < NAV_RECENT_S);
+// ---- the sidebar's quick access: under Terminals every chat (each Claude or Codex pane, in every session), the ones
+// that need you first; in Resources' place, the machine at a glance (CPU, memory, the work disk) ----
+var NQ = { panes: [] }; // var: setNavMini may ask before this line has run (it's undefined then)
+// nqTerms(limit): the chats as rows, in the Terminals page's urgency order (TURG: blocked, input, … idle) and the
+// latest first within each; each wears the orb that page shows for it. With a limit (the collapsed rail's fan, a
+// hover menu) that many, then a row that opens Terminals for the rest. Synchronous: the fan builds from it on hover.
+function nqTerms(limit = Infinity) {
+  const xs = NQ.panes.map((x) => ({ x, st: termState(x.p) }))
+    .sort((a, b) => TURG.indexOf(a.st) - TURG.indexOf(b.st) || (b.x.p.since || 0) - (a.x.p.since || 0));
+  const rows = xs.slice(0, limit).map(({ x, st }) => {
+    const label = x.p.agent?.title || x.label, a = x.p.agent;
+    const tip = [label, x.session, ORB_STATES[st]?.label || st, a && (a.add || a.del) ? `+${a.add || 0} −${a.del || 0} lines` : ''].filter(Boolean).join(' · ');
+    return `<button type="button" class="nav-qi nq-t" data-k="${esc(x.key)}" data-nq-pane="${esc(x.key)}" title="${esc(tip)}">${orbHTML(st, 14, tip)}<span>${esc(label)}</span><em>${esc(x.session)}</em></button>`;
+  });
+  if (xs.length > limit) rows.push(`<button type="button" class="nav-qi nq-more" data-nq-more title="Every chat, on Terminals"><span>+${xs.length - limit} more</span></button>`);
+  return rows;
 }
-function navRecent(key) {
-  if (!key) return;
-  const xs = navRecentList(), x = xs.find((y) => y.k === key);
-  if (x) x.t = now();
-  else {
-    if (xs.length >= 10) xs.splice(xs.reduce((o, y, i) => (y.t < xs[o].t ? i : o), 0), 1); // full: the one longest unused goes
-    const [session, pane] = splitKey(key), f = findPane(session, pane);
-    xs.push({ k: key, t: now(), l: f ? (f.tb.panes.length > 1 ? `${f.tb.name} · ${f.p.title || 'pane ' + pane}` : f.tb.name) : '', st: f?.p.state, s: session });
-  }
-  store.set('navRecent', JSON.stringify(xs));
+function navDraw() { morph($('#nav-q-term'), nqTerms().join('')); } // the rail lists them all: .nav-list scrolls
+// the chats, from the Terminals page's own list (live there; elsewhere fetched at most every 8 s)
+async function navQuick() {
+  NQ.panes = (await allPanes(8000)).filter((x) => termKind(x.p) === 'agent');
   navDraw();
-  if (!x && !xs.at(-1).l) navQuick(); // not on screen yet: its name comes from the server's list
-}
-var NQ = { at: 0, threads: [], stats: {} }; // var: setNavMini may ask before this line has run (it's undefined then)
-try { NQ.threads = JSON.parse(store.get('navThreads', '[]')); } catch { /* fetched below */ }
-const nqRow = (attrs, orb, label, sub) => `<button type="button" class="nav-qi" ${attrs}>${orb}<span>${esc(label)}</span>${sub ? `<em>${esc(sub)}</em>` : ''}</button>`;
-const nqDot = (st) => `<i class="nq-dot ${st === 'asking' || st === 'waiting' || st === 'needs_you' ? 'warn' : ['working', 'background', 'stalled', 'running'].includes(st) ? 'busy' : st === 'done' ? 'ok' : ''}"></i>`;
-// draws both lists from what's known now: never waits
-// a terminal's row says what it's doing: working (a small running animation), waiting on you (a still amber mark),
-// and how much its session has changed: lines added and taken out
-const NQ_WORK = ['working', 'background', 'stalled', 'running', 'starting'], NQ_WAIT = ['asking', 'waiting'];
-const nqState = (st) => (NQ_WORK.includes(st) ? '<i class="nq-run" aria-label="Working"><b></b><b></b><b></b></i>' : NQ_WAIT.includes(st) ? '<i class="nq-wait" aria-label="Waiting for you"></i>' : '');
-const nqTerms = () => navRecentList().map((x) => {
-  const d = NQ.stats[x.k], lines = d && (d.add || d.del) ? `<em class="nq-ln"><b>+${d.add}</b><s>−${d.del}</s></em>` : '';
-  const what = NQ_WORK.includes(x.st) ? 'working' : NQ_WAIT.includes(x.st) ? 'waiting for you' : 'idle';
-  return `<button type="button" class="nav-qi nq-t" data-nq-pane="${esc(x.k)}" title="${esc(`${x.l || x.k} · ${x.s} · ${what}${d ? ` · +${d.add} −${d.del} lines` : ''}`)}">${nqState(x.st) || nqDot(x.st)}<span>${esc(x.l || 'Terminal ' + splitKey(x.k)[1])}</span>${lines}</button>`;
-});
-// a thread's row: waiting on you (amber, and says so), working (the running bars), done (green), as the terminals' rows
-const nqThreads = () => NQ.threads.map((t) => {
-  const st = t.state || (t.status === 'needs_you' ? 'waiting' : t.live || t.status === 'working' || t.status === 'planning' ? 'working' : t.status);
-  const what = st === 'waiting' ? 'waiting on you' : st === 'working' ? 'working' : st === 'done' ? 'done' : 'idle';
-  return nqRow(`data-nq-th="${esc(t.id)}" title="${esc(`${t.title} · ${what}`)}"`, nqState(st) || nqDot(st), t.title, st === 'waiting' ? 'Needs you' : '');
-});
-function navDraw() {
-  morph($('#nav-q-ai'), nqThreads().join(''));
-  morph($('#nav-q-term'), nqTerms().join(''));
-}
-// then brings it up to date: the open threads, and each terminal's label and state (it keeps its place)
-async function navQuick(refetch = false) {
-  navDraw();
-  if (refetch || Date.now() - NQ.at > 20000) {
-    NQ.at = Date.now();
-    const r = await api('/api/nav').catch(() => null);
-    if (r?.status === 200) { NQ.threads = r.threads || []; store.set('navThreads', JSON.stringify(NQ.threads)); }
-  }
-  const xs = navRecentList();
-  if (xs.length) {
-    const panes = await allPanes(8000); // the live stream's on Terminals; elsewhere fetched at most every 8 s
-    for (const x of xs) {
-      const p = panes.find((y) => y.key === x.k);
-      if (p) Object.assign(x, { l: p.label, s: p.session, st: p.p.state });
-      if (p?.p.agent) NQ.stats[x.k] = { add: p.p.agent.add || 0, del: p.p.agent.del || 0 }; // counted on every tick (server.go)
-    }
-    store.set('navRecent', JSON.stringify(xs.filter((x) => panes.some((y) => y.key === x.k) || !panes.length)));
-  }
-  navDraw();
+  if (S.view === 'term' && !S.data.term) setTimeout(navQuick, 1000); // just opened Terminals: its live list is on its way
 }
 function navQClick(e) {
-  const th = e.target.closest('[data-nq-th]'), pn = e.target.closest('[data-nq-pane]');
+  const pn = e.target.closest('[data-nq-pane]');
   if (e.target.closest('#nav-kpi')) return setView('res');
+  if (e.target.closest('[data-nq-more]')) return setView('term');
   if (pn && e.shiftKey && typeof splitAdd === 'function') return splitAdd(pn.dataset.nqPane); // Shift: beside what's open
-  if (pn) return jumpGo({ key: pn.dataset.nqPane });
-  if (!th) return;
-  if (S.view !== 'ai') setView('ai');
-  setTimeout(() => aiShowThread(th.dataset.nqTh), 0); // in the Threads tab, as a chat of its own (assistant.js)
+  if (pn) jumpGo({ key: pn.dataset.nqPane });
 }
 $('.nav-list').addEventListener('click', navQClick);
-// collapsed, the quick-access lists come out of their page's mark on hover (Bencho's Action node, web/actionnode.js)
-for (const [v, items] of [['ai', nqThreads], ['term', nqTerms]]) {
-  ActionFan($(`.nav-btn[data-view="${v}"]`), { items, quick: true, when: () => document.body.classList.contains('nav-mini') && matchMedia('(min-width: 900px)').matches, onClick: navQClick });
-}
+// collapsed, the chats come out of Terminals' mark on hover (Bencho's Action node, web/actionnode.js): 12 at most
+ActionFan($('.nav-btn[data-view="term"]'), { items: () => nqTerms(12), quick: true, when: () => document.body.classList.contains('nav-mini') && matchMedia('(min-width: 900px)').matches, onClick: navQClick });
 setInterval(() => { if (!document.hidden) navQuick(); }, 10000);
 function navKPI(b) {
   const ring = (pct, label, val) => {
@@ -1366,7 +1315,6 @@ function openPane(key, push = true) {
   const [session, pane] = splitKey(key);
   const f = findPane(session, pane);
   if (!f) return;
-  navRecent(key);
   if (EMBED && parent !== window) parent.postMessage({ cpSplit: 'key', key, was: D.key || EMBED }, location.origin); // switched chats in a tile
   queueMicrotask(() => { navCurrent(); if (typeof splitShow === 'function') splitShow(); }); // a chat on its own: over the split
   if (D.es) D.es.close();
@@ -2918,7 +2866,6 @@ async function sendInput(body) {
   try {
     const r = await api('/api/pane/input', { session: D.session, pane: D.pane, ...body });
     if (r.status === 200) {
-      navRecent(`${body.session ?? D.session}:${body.pane ?? D.pane}`); // you wrote to it: it's one you're working with
       if (D.mode === 'chat' && (body.session ?? D.session) === D.session && (body.pane ?? D.pane) === D.pane) toLatest(); // you spoke: see the answer come in
       return true;
     }
