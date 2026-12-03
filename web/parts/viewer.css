@@ -10,6 +10,9 @@
   #dr-preview .pv-h { flex-wrap: wrap; }
   #dr-preview .cpv-lead { order: 1; flex-basis: 100%; }
   .cpf-r > .btn span { display: none; }
+  /* the meta line keeps the type and the size whole; the folder goes, and only the age may clip */
+  .cpf-dir { display: none; }
+  .cpf-m > span:not(.cpf-age) { flex-shrink: 0; }
 }
 /* While the pane covers the chat, its composer is out of the layout: app.js gives a click's focus back to a composer
    it can see (offsetParent), which would take the keys from a sheet's grid or a PDF and make Esc a no-op. */

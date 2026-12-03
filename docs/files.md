@@ -16,13 +16,19 @@ read.
   PowerPoint renderer, images (HEIC too), audio and video players, Markdown with a live split, CSV as a table. Text
   and code open in the code editor (`CODE.open`, `web/parts/code.js`) when it is loaded, otherwise in the Files
   editor (CodeMirror, with syntax colours and Save). The header has Copy path, Download, Open in Files and close.
-  Esc closes it (after asking, if you changed the file and did not save), and so does switching to another chat.
+  Esc closes it, and so does switching to another chat.
+- **Unsaved edits are never lost.** Esc, the close button and opening another file in the pane ask first. Any other
+  way out (switching chats, closing the chat, the browser's back, a page in the nav) keeps them: a file the Files
+  editor drew moves to the Files page as a pinned tab, edits and undo history intact ("Unsaved edits to … kept in
+  Files"), and the code editor stays open over the chat until you save or close it.
 - **HTML pages** open beside the chat in the artefact panel (`artSide`), where you can mark them up. In a split-view
   tile they stay in the pane.
 - **No chat open** (a `file:` link from J.A.R.V.I.S, say): the file opens as a tab on the Files page.
 - **`cp:file`** (`web/components/file.json`, `web/parts/comp-file.js`): a component the agent sends on purpose, one
   card per file with its type, size, age and an optional note; pictures show a thumbnail, and audio and video play
-  inline. Open goes to the viewer above; Download saves the file.
+  inline. Open goes to the viewer above; Download saves the file. Its size and age come from a `HEAD` of
+  `/api/fs/raw`, so a card for a file that does not exist shows "not found" and the browser's console logs that
+  request's 404 (a known limit: the console line is the browser's, not an error in the page).
 
 ## Which files a chat may read: a policy change
 

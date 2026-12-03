@@ -3447,9 +3447,10 @@ function closeFilesPanel() {
 // beside the chat, to mark up
 function openFile(path) { return cpOpenFile(path); }
 function closePreview() {
-  if (!F.path) return;
+  // the viewer's own teardown (a PDF's document, a sheet's worker, an editor); unsaved edits it keeps, and false
+  // keeps the pane open (a code editor's)
+  if (!F.path || $('#dr-preview').cpClose?.() === false) return;
   Object.assign(F, { path: '', file: null });
-  $('#dr-preview').cpClose?.(); // the viewer's own teardown: a PDF's document, a sheet's worker, an editor
   $('#dr-preview').hidden = true;
   $('#dr-preview').innerHTML = '';
   renderFilesPanel();

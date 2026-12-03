@@ -177,7 +177,7 @@ function fmMount(view) {
       for (const t of g.tabs || []) grp.tabs.push(fmNewTab(t.p, t.d, t.pre));
       if (grp.tabs.length) { grp.on = Math.min(g.on || 0, grp.tabs.length - 1); FM.groups.push(grp); }
     }
-    fmGroups();
+    fmKept(); // and what the chat's viewer handed over before this page was first drawn
   })();
   setInterval(() => { if (S.view === 'files' && !document.hidden) fmRefresh(); }, 10000);
   // the editor is what most files open in: fetched while nothing else happens, so the first one opens at once
@@ -193,6 +193,24 @@ async function fmShow(path) {
   const p = fmAbs(path);
   fmReveal(p);
   fmOpen(p, { pin: true });
+}
+// A tab the chat's viewer drew (viewer.js) that still has unsaved edits as the viewer closes: kept as a pinned tab here,
+// its pane (the editor, its undo history) moved as it stands, never dropped. Before this page is first drawn it waits
+// in FM.kept for fmMount.
+function fmKeep(t) {
+  delete t.onChange;
+  t.el?.remove();
+  t.pre = false;
+  (FM.kept ||= []).push(t);
+  FM.ready?.then(fmKept);
+}
+function fmKept() {
+  for (const t of (FM.kept || []).splice(0)) {
+    if (!FM.groups.length) FM.groups.push({ tabs: [], on: 0 });
+    const g = fmGroup(), i = g.tabs.findIndex((x) => x.path === t.path && !x.dirty); // the same file, unchanged: replaced
+    if (i >= 0) { fmDrop1(g.tabs[i]); g.tabs[i] = t; g.on = i; } else g.on = g.tabs.push(t) - 1;
+  }
+  fmGroups();
 }
 S.data.files = {}; // the view draws its own content: render() only needs it present
 
