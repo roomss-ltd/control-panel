@@ -81,6 +81,9 @@ test('asLabel: a mark in words (quoted words, then the heading), never the eleme
   assert.ok(long.length === 58 && long.endsWith('…”'), long);
   assert.strictEqual(asLabel({ kind: 'pin', target: `<p> "x" under "${'h'.repeat(200)}"` }).length, 90);
   for (const t of ['<td.n> "£1" under "H"', 'from <a> "x" to <b> "y"', '<div#x.y>']) assert.doesNotMatch(asLabel({ kind: 'arrow', target: t }), /[<>]/);
+  const t0 = Date.now(); // a 40 KB target from a marks file on disk: capped before the regex, which backtracks on it
+  asLabel({ kind: 'pin', target: '<a> " under "'.repeat(3100) + '\n' });
+  assert.ok(Date.now() - t0 < 200, `asLabel took ${Date.now() - t0} ms`);
 });
 
 test('btwEntries: one entry per owner message and per reply; plumbing tool calls left out; edits kept', () => {

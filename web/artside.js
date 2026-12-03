@@ -357,7 +357,7 @@ function asPopHTML(m, { fresh, me = 'Y', note = '', bad = false, now = Date.now(
     `<div class="btw-eb"><div class="btw-eh"><b>${agent ? 'Agent' : 'You'}</b><time>${esc(ago(at))}</time></div><div class="btw-et">${esc(text)}</div></div></div>`;
   const reps = (Array.isArray(m.replies) ? m.replies : []).filter((r) => r && typeof r === 'object').map((r) => entry(r.by === 'agent', String(r.text ?? ''), r.at));
   const conv = fresh ? '' : entry(false, m.text || '(a drawing)', m.at) + reps.join('');
-  return `<div class="btw-grip" aria-hidden="true"></div><div class="btw-head"><span class="btw-where" title="${esc(m.target || '')}">${esc(asBtwFirst(m, '', '').label)}</span>` +
+  return `<div class="btw-grip" aria-hidden="true"></div><div class="btw-head"><span class="btw-where">${esc(asBtwFirst(m, '', '').label)}</span>` +
     (fresh ? '' : `<button class="btw-ib btw-resolve${m.done ? ' on' : ''}" type="button" data-p="done" title="${m.done ? 'Reopen' : 'Resolve'}" aria-label="${m.done ? 'Reopen' : 'Resolve'}" aria-pressed="${!!m.done}">${ic(m.done ? 'check-circle-f' : 'check-circle')}</button>` +
       `<button class="btw-ib" type="button" data-p="rm" title="Delete" aria-label="Delete">${ic('trash2')}</button>`) +
     `<button class="btw-ib btw-x" type="button" data-p="x" title="Close (Esc)" aria-label="Close">${ic('xmark')}</button></div>` +
@@ -483,9 +483,10 @@ function asBtwFirst(m, html, path) {
 // asLabel(m) is mark m in words, for a popover's header and the marks list: the text it marks (else the words of the
 // element it is on), quoted, then the heading it is under: “£907.80” · Team plan pricing. Never the element's tag:
 // that is for the model (m.target, review.js's describe: <td.n> "£907.80" under "Team plan pricing"), and an arrow is
-// about the element it points at, the last one named. Pure.
+// about the element it points at, the last one named. The target is capped as asAnchor caps it before the regex,
+// which backtracks on a long one (a marks file on disk is not capped). Pure.
 function asLabel(m) {
-  const d = /^.*<[^<>]*>(?: "(.*?)")?(?: under "(.*)")?$/.exec(String(m.target || '')) || [];
+  const d = /^.*<[^<>]*>(?: "(.*?)")?(?: under "(.*)")?$/.exec(String(m.target || '').slice(0, 300)) || [];
   const cut = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
   const words = String(m.quote || '').replace(/\s+/g, ' ').trim() || d[1] || '';
   const on = { pen: 'Drawing over ', arrow: 'Arrow to ', box: 'Box around ' }[m.kind] || '';
