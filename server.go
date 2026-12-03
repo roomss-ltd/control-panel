@@ -249,7 +249,7 @@ func (s *server) loadAssets() {
 		return nil
 	})
 	if idx := s.assets["index.html"]; idx != nil {
-		html := string(idx.body)
+		html := strings.Replace(string(idx.body), "<!-- parts -->", partsTags(s.assets), 1)
 		for name, a := range s.assets {
 			if name != "index.html" {
 				html = strings.ReplaceAll(html, `"`+name+`"`, `"`+name+"?v="+a.hash+`"`)
@@ -439,6 +439,9 @@ func (s *server) handler() http.Handler {
 	hermes := s.withSession(hermesProxy("http://127.0.0.1:9119").ServeHTTP)
 	for _, p := range []string{"/hermes/", "/assets/", "/fonts/", "/fonts-terminal/", "/ds-assets/"} { // the dashboard's lazy chunks ask for its absolute asset paths, unprefixed
 		mux.Handle(p, hermes)
+	}
+	for _, f := range routeHooks { // routes added by feature files (hooks.go)
+		f(s, mux)
 	}
 	return securityHeaders(http.NewCrossOriginProtection().Handler(s.requireAccess(mux)))
 }
