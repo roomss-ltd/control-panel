@@ -1,0 +1,5 @@
+/* rich.css: additions for the rich component parts (comp-rich.js); the base looks stay in app.css (.rich*, .ux-*). */
+
+/* A card's markup names font-family:Inter inline, which most browsers do not have: they fell back to a serif.
+   Inter where it is installed, else the panel's own Geist. */
+.rich-mui [style*="font-family"] { font-family: Inter, "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif !important; }

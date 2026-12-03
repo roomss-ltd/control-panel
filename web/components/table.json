@@ -1,0 +1,234 @@
+{
+  "name": "table",
+  "aliases": [
+    "table"
+  ],
+  "title": "Table",
+  "body": "json",
+  "schema": {
+    "type": "object",
+    "required": [
+      "columns",
+      "rows"
+    ],
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 160
+      },
+      "columns": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 12,
+        "description": "a key string, or {key, label, type, align}",
+        "items": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 60
+            },
+            {
+              "type": "object",
+              "required": [
+                "key"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "key": {
+                  "type": "string",
+                  "maxLength": 60,
+                  "description": "the row field this column shows"
+                },
+                "label": {
+                  "type": "string",
+                  "maxLength": 60
+                },
+                "type": {
+                  "enum": [
+                    "text",
+                    "number",
+                    "percent",
+                    "bar",
+                    "status",
+                    "pane",
+                    "date",
+                    "code",
+                    "link"
+                  ],
+                  "description": "bar is 0-100; status a word like ok, failed, running; pane \"session:3\" or {pane, label}; date ISO or epoch seconds; link a URL or {url, label}"
+                },
+                "align": {
+                  "enum": [
+                    "left",
+                    "right"
+                  ]
+                }
+              }
+            }
+          ]
+        }
+      },
+      "rows": {
+        "type": "array",
+        "maxItems": 500,
+        "description": "objects keyed by column key, or arrays in column order",
+        "items": {
+          "type": [
+            "object",
+            "array"
+          ]
+        }
+      }
+    }
+  },
+  "summary": "A table with typed columns (number, percent, bar, status, pane, date, code, link) that the owner can sort.",
+  "when": [
+    "more than 4 rows or 3 columns of comparable facts",
+    "statuses across many items: services, runs, branches, agents"
+  ],
+  "avoid": [
+    "2-3 facts: write a sentence",
+    "prose in cells"
+  ],
+  "live": false,
+  "wide": false,
+  "chats": [
+    "claude",
+    "jarvis"
+  ],
+  "maxBytes": 204800,
+  "examples": [
+    {
+      "title": "Services this morning",
+      "columns": [
+        {
+          "key": "name",
+          "label": "Service"
+        },
+        {
+          "key": "state",
+          "label": "State",
+          "type": "status"
+        },
+        {
+          "key": "p95",
+          "label": "p95 ms",
+          "type": "number"
+        },
+        {
+          "key": "errors",
+          "label": "Errors",
+          "type": "percent"
+        },
+        {
+          "key": "health",
+          "label": "Health checks",
+          "type": "bar"
+        },
+        {
+          "key": "pane",
+          "label": "Chat",
+          "type": "pane"
+        },
+        {
+          "key": "deployed",
+          "label": "Deployed",
+          "type": "date"
+        }
+      ],
+      "rows": [
+        {
+          "name": "api",
+          "state": "ok",
+          "p95": 182,
+          "errors": 0.4,
+          "health": 99,
+          "pane": {
+            "pane": "example-session:1",
+            "label": "api work"
+          },
+          "deployed": "2026-11-30T09:30:00Z"
+        },
+        {
+          "name": "worker",
+          "state": "degraded",
+          "p95": 1240,
+          "errors": 2.1,
+          "health": 63,
+          "pane": "example-session:2",
+          "deployed": "2026-11-29T17:05:00Z"
+        },
+        {
+          "name": "scheduler",
+          "state": "running",
+          "p95": 35,
+          "errors": 0,
+          "health": 100,
+          "deployed": "2026-11-27T08:00:00Z"
+        },
+        {
+          "name": "search",
+          "state": "failed",
+          "p95": 3010,
+          "errors": 9.8,
+          "health": 41,
+          "pane": "example-session:4",
+          "deployed": "2026-11-30T14:45:00Z"
+        },
+        {
+          "name": "mailer",
+          "state": "ok",
+          "p95": 96,
+          "errors": 0.1,
+          "health": 97,
+          "deployed": "2026-11-25T11:20:00Z"
+        }
+      ]
+    },
+    {
+      "columns": [
+        "Branch",
+        {
+          "key": "commits",
+          "label": "Commits",
+          "type": "number"
+        },
+        "Last commit",
+        {
+          "key": "pr",
+          "label": "Pull request",
+          "type": "link"
+        }
+      ],
+      "rows": [
+        [
+          "feature/search-cache",
+          14,
+          "`a1b2c3d` cache warm-up",
+          {
+            "url": "https://example.com/example-org/example-repo/pull/41",
+            "label": "#41"
+          }
+        ],
+        [
+          "fix/login-redirect",
+          2,
+          "`9f8e7d6` keep the return path",
+          "https://example.com/example-org/example-repo/pull/44"
+        ],
+        [
+          "chore/deps",
+          1,
+          "`0a1b2c3` bump the test runner",
+          ""
+        ],
+        [
+          "feature/export-csv",
+          7,
+          "`5d4c3b2` stream large exports",
+          "https://example.com/example-org/example-repo/pull/39"
+        ]
+      ]
+    }
+  ]
+}

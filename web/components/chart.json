@@ -1,0 +1,279 @@
+{
+  "name": "chart",
+  "aliases": [
+    "chart"
+  ],
+  "title": "Chart",
+  "body": "json",
+  "schema": {
+    "type": "object",
+    "anyOf": [
+      {
+        "required": [
+          "datasets"
+        ]
+      },
+      {
+        "required": [
+          "sets"
+        ]
+      },
+      {
+        "required": [
+          "areas"
+        ]
+      }
+    ],
+    "properties": {
+      "type": {
+        "enum": [
+          "line",
+          "bar",
+          "pie",
+          "doughnut",
+          "radar",
+          "polarArea",
+          "scatter",
+          "bubble",
+          "venn"
+        ],
+        "default": "line"
+      },
+      "title": {
+        "type": "string",
+        "maxLength": 160
+      },
+      "labels": {
+        "type": "array",
+        "maxItems": 2000,
+        "description": "the x-axis labels (or slice names)",
+        "items": {
+          "type": [
+            "string",
+            "number"
+          ]
+        }
+      },
+      "datasets": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 20,
+        "description": "every type but venn; other Chart.js dataset keys pass through",
+        "items": {
+          "type": "object",
+          "required": [
+            "data"
+          ],
+          "properties": {
+            "label": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "data": {
+              "type": "array",
+              "maxItems": 5000,
+              "description": "numbers, or {x, y} / {x, y, r} points for scatter and bubble"
+            },
+            "color": {
+              "type": "string",
+              "description": "a CSS colour for the line or bars"
+            }
+          }
+        }
+      },
+      "sets": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 3,
+        "description": "venn: each set with its members",
+        "items": {
+          "type": "object",
+          "required": [
+            "label",
+            "values"
+          ],
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "values": {
+              "type": "array"
+            }
+          }
+        }
+      },
+      "areas": {
+        "type": "array",
+        "description": "venn: counts per region, e.g. {\"sets\": [\"A\", \"B\"], \"value\": 3}",
+        "items": {
+          "type": "object",
+          "required": [
+            "sets",
+            "value"
+          ],
+          "properties": {
+            "sets": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "value": {
+              "type": "number"
+            }
+          }
+        }
+      },
+      "stacked": {
+        "type": "boolean",
+        "description": "stack bars or lines on both axes"
+      },
+      "options": {
+        "type": "object",
+        "description": "Chart.js options, deep-merged over the panel theme"
+      }
+    }
+  },
+  "summary": "A chart drawn with Chart.js: line (default), bar, pie, doughnut, radar, polarArea, scatter, bubble or venn.",
+  "when": [
+    "a trend over time",
+    "comparing groups",
+    "parts of a whole",
+    "overlaps between sets (venn)"
+  ],
+  "avoid": [
+    "fewer than 4 numbers: write them out",
+    "a screenshot or picture of a chart: send the data instead"
+  ],
+  "live": false,
+  "wide": false,
+  "chats": [
+    "claude",
+    "jarvis"
+  ],
+  "maxBytes": 204800,
+  "examples": [
+    {
+      "type": "line",
+      "title": "p95 latency this week (ms)",
+      "labels": [
+        "Mon",
+        "Tue",
+        "Wed",
+        "Thu",
+        "Fri",
+        "Sat",
+        "Sun"
+      ],
+      "datasets": [
+        {
+          "label": "api",
+          "data": [
+            182,
+            175,
+            240,
+            198,
+            186,
+            150,
+            162
+          ]
+        },
+        {
+          "label": "worker",
+          "data": [
+            420,
+            515,
+            480,
+            610,
+            590,
+            380,
+            402
+          ],
+          "color": "#f472b6"
+        }
+      ],
+      "options": {
+        "plugins": {
+          "legend": {
+            "position": "top",
+            "align": "end"
+          }
+        }
+      }
+    },
+    {
+      "type": "bar",
+      "title": "CI minutes by workflow",
+      "stacked": true,
+      "labels": [
+        "Week 44",
+        "Week 45",
+        "Week 46",
+        "Week 47"
+      ],
+      "datasets": [
+        {
+          "label": "tests",
+          "data": [
+            310,
+            342,
+            298,
+            365
+          ],
+          "color": "#2dd4bf"
+        },
+        {
+          "label": "build",
+          "data": [
+            120,
+            131,
+            118,
+            140
+          ],
+          "color": "#7aa2ff"
+        },
+        {
+          "label": "deploy",
+          "data": [
+            45,
+            52,
+            61,
+            48
+          ],
+          "color": "#fbbf24"
+        }
+      ]
+    },
+    {
+      "type": "venn",
+      "title": "Who touched what this sprint",
+      "sets": [
+        {
+          "label": "Frontend",
+          "values": [
+            "agent-1",
+            "agent-2",
+            "agent-3",
+            "agent-4"
+          ]
+        },
+        {
+          "label": "Backend",
+          "values": [
+            "agent-3",
+            "agent-4",
+            "agent-5"
+          ]
+        },
+        {
+          "label": "Infra",
+          "values": [
+            "agent-4",
+            "agent-5",
+            "agent-6"
+          ]
+        }
+      ]
+    }
+  ]
+}

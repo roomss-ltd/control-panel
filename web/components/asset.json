@@ -1,0 +1,180 @@
+{
+  "name": "asset",
+  "aliases": [
+    "asset"
+  ],
+  "title": "Asset header",
+  "body": "json",
+  "schema": {
+    "type": "object",
+    "required": [
+      "name"
+    ],
+    "properties": {
+      "back": {
+        "type": "string",
+        "description": "a muted \"back to\" line above"
+      },
+      "name": {
+        "type": "string"
+      },
+      "symbol": {
+        "type": "string",
+        "description": "a short code after the name"
+      },
+      "logo": {
+        "type": "string",
+        "description": "a letter or emoji"
+      },
+      "meta": {
+        "type": "array",
+        "description": "the line under the name",
+        "items": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "object",
+              "required": [
+                "text"
+              ],
+              "properties": {
+                "text": {
+                  "type": "string"
+                },
+                "dotted": {
+                  "type": "boolean"
+                },
+                "logo": {
+                  "type": "boolean"
+                }
+              }
+            }
+          ]
+        }
+      },
+      "actions": {
+        "type": "array",
+        "maxItems": 4,
+        "items": {
+          "type": "object",
+          "required": [
+            "label"
+          ],
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "icon": {
+              "enum": [
+                "down",
+                "up"
+              ]
+            },
+            "send": {
+              "type": "string"
+            },
+            "open": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "stats": {
+        "type": "array",
+        "maxItems": 5,
+        "items": {
+          "type": "object",
+          "required": [
+            "label",
+            "value"
+          ],
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "value": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "sub": {
+              "type": "string"
+            },
+            "pct": {
+              "type": "number",
+              "description": "draws a ring before the value"
+            }
+          }
+        }
+      }
+    }
+  },
+  "summary": "A header card for one entity: name, logo, meta line, actions and up to 5 stats.",
+  "when": [
+    "introducing one entity before its details: a repository, a service, a machine",
+    "one entity's headline stats with an action or two"
+  ],
+  "avoid": [
+    "anything that chart or table already shows plainly"
+  ],
+  "live": false,
+  "wide": false,
+  "chats": [
+    "claude",
+    "jarvis"
+  ],
+  "maxBytes": 32768,
+  "examples": [
+    {
+      "back": "Repositories",
+      "name": "example-repo",
+      "symbol": "GO",
+      "logo": "E",
+      "meta": [
+        "example-org",
+        {
+          "text": "main",
+          "dotted": true
+        },
+        "updated 2 h ago"
+      ],
+      "actions": [
+        {
+          "label": "Pull",
+          "icon": "down",
+          "send": "Pull main and run the tests"
+        },
+        {
+          "label": "Open on the web",
+          "url": "https://example.com/example-org/example-repo"
+        }
+      ],
+      "stats": [
+        {
+          "label": "Open PRs",
+          "value": 6
+        },
+        {
+          "label": "Test pass rate",
+          "value": "96%",
+          "pct": 96
+        },
+        {
+          "label": "Coverage",
+          "value": "81%",
+          "sub": "+2% this week"
+        },
+        {
+          "label": "Contributors",
+          "value": 9
+        }
+      ]
+    }
+  ]
+}
