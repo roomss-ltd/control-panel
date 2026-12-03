@@ -1,0 +1,39 @@
+/* chrome (DESIGN.md §4): the J.A.R.V.I.S mark without a tile, and each page's and chat's header as a flat strip of the
+   page instead of a floating pill. Loaded after app.css (web/parts/), so a rule here wins over app.css at equal
+   specificity: each override below repeats the selector it beats. */
+
+/* J.A.R.V.I.S's mark is only its two eyes (web/eyetracker.js): no tile under it in any state (current page, hover,
+   the collapsed rail's fan). Every other row keeps its tile. */
+.nav-btn[data-view="ai"] .nav-mk,
+.nav-btn[data-view="ai"]:hover .nav-mk,
+body.nav-mini .nav-btn[data-view="ai"].fanned .nav-mk { background: none; box-shadow: none; }
+
+@media (min-width: 900px) {
+  /* a chat's row under Terminals: its name, and under it the session it runs in (side by side, the rail's width left
+     the name a few letters) */
+  .nav-q .nq-t { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 0.5rem; height: auto; padding: 0.25rem 0.5rem; }
+  .nav-q .nq-t > .orbc { grid-row: span 2; }
+  .nav-q .nq-t > span, .nav-q .nq-t em { line-height: 1.25; }
+  .nav-q .nq-t em { max-width: none; }
+  /* in the collapsed rail's fan the name gives way first, the session stays readable */
+  .nod-fan .nq-t em { flex-shrink: 0; max-width: 9rem; }
+  /* the page's title bar: sticky, the page's own colour, edge to edge across main's padding, a hairline under it */
+  .top {
+    margin: 0 calc(-1 * clamp(1.5rem, 2.4vw, 3rem)) 0.75rem; padding-left: clamp(1.5rem, 2.4vw, 3rem); padding-right: clamp(1.5rem, 2.4vw, 3rem);
+    background: var(--bg); border-bottom: 1px solid var(--border);
+  }
+  /* Terminals: its tab row, right under the title bar, draws the line */
+  main:has(> #view > div:first-child > .thead:first-child) > .top { border-bottom-color: transparent; }
+  /* J.A.R.V.I.S: its tabs sit on its bar's own line (app.css's -1rem for .ai-tabs loses to .views' later -1px) */
+  .top.ai-top .ai-tabs { margin-bottom: -1rem; }
+  /* a chat's own header: the same flat strip, on the page's colour */
+  .dr-head { background: var(--bg); border-bottom: 1px solid var(--border); border-image: none; }
+  /* what sticks under J.A.R.V.I.S's title bar (4.97rem with its tabs) starts where the bar ends: the day chip with a
+     little air, the control room's tabs against it. (.dk-chart keeps its 5rem: the disk chart only shows in Files'
+     Sizes view now, inside its own scrolling pane, where the title bar is hidden.) */
+  .ai-day { top: 5.625rem; }
+  .aic-tabs { top: 4.9375rem; }
+  /* the bell's list opens just under the bar it hangs from: a page's title bar, or a chat's shorter header */
+  .notes { top: 5.5rem; }
+  body.drawer-open .notes { top: 4.5rem; }
+}

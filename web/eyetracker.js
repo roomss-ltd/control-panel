@@ -2,9 +2,11 @@
 
 /* ══ Eye tracker ═══════════════════════════════════════════
    Bencho's "Eye tracker" (its Watcher; bencho.dev, MIT licence: bencho.dev/licence), ported from its React source to
-   the panel's plain JS. Here it is JARVIS's mark in the nav: it watches the pointer near the nav, and its colour, shape
-   and eyes say how JARVIS is (jarvisMood, at the end). Bencho's comments are kept; the lines that say "the panel"
-   are what changed for it. Left out: the chat bubble a poke opens (a press on the nav mark opens JARVIS instead).
+   the panel's plain JS. Here it is JARVIS's mark in the nav: it watches the pointer near the nav, and its eyes say how
+   JARVIS is (jarvisMood, at the end). Bencho's comments are kept; the lines that say "the panel" are what changed for
+   it. Left out: the chat bubble a poke opens (a press on the nav mark opens JARVIS instead), and the ball itself
+   (its shapes, gradient, sheen and the morph between shapes): the panel draws only the two eyes, still placed on the
+   sphere below, so they turn as they did.
 
    A ball with two eyes that watches your cursor, wherever it is
    on the page.
@@ -55,80 +57,8 @@ const EYT_TILT = 64;
 
 const eytClamp = (v, a, b) => Math.min(b, Math.max(a, v));
 
-/* ── the body, in three shapes ──────────────────────────────
-   The eyes are worked out on a sphere whatever the body is, so
-   the turn reads the same on all three; the body is only the
-   outline they are clipped to. The cube is a soft square, the
-   pill lies on its side — both keep the eyes' resting spot
-   inside them. */
-const EYT_SHAPES = {
-  Ball: 'M50 0 A50 50 0 1 1 49.99 0 Z',
-  /* a smaller circle, the same area as the hexagon, for the mark
-     that changes between the two */
-  Circle: 'M50 7 A43 43 0 1 1 49.99 7 Z',
-  Cube: 'M30 6 H70 A24 24 0 0 1 94 30 V70 A24 24 0 0 1 70 94 H30 A24 24 0 0 1 6 70 V30 A24 24 0 0 1 30 6 Z',
-  Pill: 'M34 17 H66 A33 33 0 0 1 66 83 H34 A33 33 0 0 1 34 17 Z',
-  /* six sides with softened corners: stood on a point, and lying
-     on a flat side */
-  Hexagon: 'M59.53 8.50 L81.18 21.00 Q90.70 26.50 90.70 37.50 L90.70 62.50 Q90.70 73.50 81.18 79.00 L59.53 91.50 Q50.00 97.00 40.47 91.50 L18.82 79.00 Q9.30 73.50 9.30 62.50 L9.30 37.50 Q9.30 26.50 18.82 21.00 L40.47 8.50 Q50.00 3.00 59.53 8.50 Z',
-  'Hex flat': 'M91.50 59.53 L79.00 81.18 Q73.50 90.70 62.50 90.70 L37.50 90.70 Q26.50 90.70 21.00 81.18 L8.50 59.53 Q3.00 50.00 8.50 40.47 L21.00 18.82 Q26.50 9.30 37.50 9.30 L62.50 9.30 Q73.50 9.30 79.00 18.82 L91.50 40.47 Q97.00 50.00 91.50 59.53 Z',
-};
-
-/* ── morphing between shapes ────────────────────────────────
-   The shapes are written as different kinds of path — arcs for
-   the ball and the pill, lines and curves for the hexagon — so
-   they cannot be tweened as they are. Each is read instead as
-   its distance from the centre at a set of evenly spaced angles
-   (they are all star-shaped about the centre, so a ray from the
-   middle crosses each edge once), and a morph is those distances
-   eased from one set to the other and drawn back out as a path.
-   Measured once per shape, off the browser's own hit-testing,
-   and kept. */
-const EYT_RAYS = 120;
-const eytRadii = new Map();
-
-function eytMeasure(shape) {
-  const hit = eytRadii.get(shape);
-  if (hit) return hit;
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 100 100');
-  svg.style.cssText = 'position:absolute;width:0;height:0;overflow:hidden';
-  const path = document.createElementNS(ns, 'path');
-  path.setAttribute('d', EYT_SHAPES[shape] ?? EYT_SHAPES.Ball);
-  svg.appendChild(path);
-  document.body.appendChild(svg);
-  const pt = svg.createSVGPoint();
-  const out = [];
-  for (let i = 0; i < EYT_RAYS; i++) {
-    const a = (i / EYT_RAYS) * Math.PI * 2 - Math.PI / 2;
-    let lo = 0, hi = 60;
-    for (let k = 0; k < 16; k++) {
-      const mid = (lo + hi) / 2;
-      pt.x = 50 + Math.cos(a) * mid;
-      pt.y = 50 + Math.sin(a) * mid;
-      if (path.isPointInFill(pt)) lo = mid; else hi = mid;
-    }
-    out.push(lo);
-  }
-  svg.remove();
-  eytRadii.set(shape, out);
-  return out;
-}
-
-function eytOutline(r) {
-  let d = '';
-  r.forEach((v, i) => {
-    const a = (i / r.length) * Math.PI * 2 - Math.PI / 2;
-    d += `${i ? 'L' : 'M'}${(50 + Math.cos(a) * v).toFixed(2)} ${(50 + Math.sin(a) * v).toFixed(2)}`;
-  });
-  return d + 'Z';
-}
-
-let eytN = 0;
-
 /* EyeTracker(host, opts): the watcher, drawn into `host`. Returns { set(opts), lookAt(el), destroy() }: set changes
-   any knob (a new shape morphs, the rest apply on the next frame); lookAt(el) aims the face at an element on the page
+   any knob (they apply on the next frame); lookAt(el) aims the face at an element on the page
    (the panel: the nav row that needs the owner) until lookAt(null), the pointer near it still winning. */
 function EyeTracker(host, opts = {}) {
   const o = {
@@ -137,7 +67,6 @@ function EyeTracker(host, opts = {}) {
     /* how much the turn overshoots and settles, 0..100 */
     bounce: 30,
     size: 100,
-    shape: 'Cube',
     eyes: 'Slant',
     /* the eyes' size against the body; a small mark wants them
        bigger than a big one does to read at all */
@@ -161,63 +90,20 @@ function EyeTracker(host, opts = {}) {
     ...opts,
   };
   const still = eytStillness();
-  const clip = `eyt-clip-${++eytN}`;
   const box = document.createElement('div');
   box.className = 'eyt';
   box.setAttribute('role', 'img');
   box.setAttribute('aria-label', 'JARVIS, watching');
-  box.innerHTML = `<svg class="eyt-ball" viewBox="0 0 100 100"><defs><clipPath id="${clip}"><path/></clipPath>` +
-    `<linearGradient id="${clip}-f" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="eyt-s1"/><stop offset=".48" class="eyt-s2"/><stop offset="1" class="eyt-s3"/></linearGradient>` +
-    `<radialGradient id="${clip}-h" cx=".15" cy=".05" r="1.2"><stop offset="0" class="eyt-h"/><stop offset=".34" class="eyt-h" stop-opacity="0"/></radialGradient></defs>` +
-    `<path class="eyt-body" style="--eyt-grad:url(#${clip}-f)"/>` +
-    `<g clip-path="url(#${clip})"><rect class="eyt-sheen" width="100" height="100" fill="url(#${clip}-h)"/><g><rect class="eyt-eye"/></g><g><rect class="eyt-eye"/></g></g></svg>`;
+  /* the panel: the eyes alone, on the ball's 100-unit square (the ball itself is not drawn) */
+  box.innerHTML = '<svg class="eyt-ball" viewBox="0 0 100 100"><g><rect class="eyt-eye"/></g><g><rect class="eyt-eye"/></g></svg>';
   host.replaceChildren(box);
-  const bodyEl = box.querySelector('.eyt-body'), clipEl = box.querySelector('clipPath path');
-  const eyes = [...box.querySelectorAll('g[clip-path] > g')];
+  const eyes = [...box.querySelectorAll('.eyt-ball > g')];
   const eyeOf = () => {
     const base = EYT_STYLES[o.eyes] ?? EYT_STYLES.Slant;
     return { w: base.w * o.eyeScale * o.eyeWidth, h: base.h * o.eyeScale * o.eyeHeight, r: base.r * o.eyeScale * o.eyeWidth * o.eyeRound };
   };
   const sizeIt = () => box.style.setProperty('--eyt-size', `${eytClamp(o.size, 16, 180)}px`);
   sizeIt();
-  let shown = null, from = o.shape, morphRaf = 0;
-  bodyEl.setAttribute('d', EYT_SHAPES[o.shape] ?? EYT_SHAPES.Ball);
-  clipEl.setAttribute('d', EYT_SHAPES[o.shape] ?? EYT_SHAPES.Ball);
-
-  /* ── a change of shape is a morph, not a swap ─────────────
-     The first shape is drawn from its own path; every change
-     after that eases the outline across in about half a second,
-     with a little overshoot so it lands. Both the body and the
-     clip the eyes sit in are written each frame. */
-  const morph = (shape) => {
-    if (from === shape) return;
-    const start = shown ?? eytMeasure(from);
-    const end = eytMeasure(shape);
-    from = shape;
-    cancelAnimationFrame(morphRaf);
-    if (still) {
-      shown = end;
-      const d = eytOutline(end);
-      bodyEl.setAttribute('d', d);
-      clipEl.setAttribute('d', d);
-      return;
-    }
-    const t0 = performance.now();
-    const ms = 520;
-    const step = (now) => {
-      const u = Math.min(1, (now - t0) / ms);
-      /* ease out with a touch of overshoot */
-      const c = 1.3;
-      const e = 1 + (c + 1) * Math.pow(u - 1, 3) + c * Math.pow(u - 1, 2);
-      const r = start.map((a, i) => a + (end[i] - a) * e);
-      shown = r;
-      const d = eytOutline(r);
-      bodyEl.setAttribute('d', d);
-      clipEl.setAttribute('d', d);
-      if (u < 1) morphRaf = requestAnimationFrame(step);
-    };
-    morphRaf = requestAnimationFrame(step);
-  };
 
   /* where the face is on the ball (fractions of the radius),
      its speed, and where it is heading — one spring on a point,
@@ -383,14 +269,13 @@ function EyeTracker(host, opts = {}) {
       const wasIdle = o.idle;
       Object.assign(o, next);
       sizeIt();
-      if (next.shape) morph(next.shape);
       if (o.idle && !wasIdle) { clearTimeout(glance); glance = setTimeout(look, 1200); }
       if (!o.idle && wasIdle) { clearTimeout(glance); rest(); }
       resume();
     },
     lookAt(el) { target = el || null; if (!near) rest(); },
     destroy() {
-      cancelAnimationFrame(raf); cancelAnimationFrame(morphRaf); clearTimeout(glance);
+      cancelAnimationFrame(raf); clearTimeout(glance);
       io.disconnect();
       document.removeEventListener('visibilitychange', resume);
       removeEventListener('pointermove', aim);
@@ -401,27 +286,27 @@ function EyeTracker(host, opts = {}) {
 }
 
 /* ── the panel: JARVIS's mark in the nav ───────────────────────
-   The J.A.R.V.I.S row's icon becomes the watcher (in the nav's [data-eyt] slot; the nav hides its sparkle then). It watches the pointer anywhere over the nav, and says how JARVIS
-   is by its colour, shape and eyes (.eyt[data-mood] in app.css):
-     calm      a soft square, slanted eyes, the panel's ink: all quiet
-     thinking  a ball, round eyes glancing about, violet: a turn running, here or in a thread
-     needs     a hexagon, tall eyes, yellow: a thread or JARVIS is waiting on the owner; it looks at the row that needs them
-     blocked   a pill, squinting, orange: the last turn failed
-     error     flat hexagon, square eyes squinting, red: Hermes can't be reached
-   Read off the page's own state (AI, the threads) every second; nothing new is fetched. */
+   The J.A.R.V.I.S row's icon becomes the watcher's two eyes (in the nav's [data-eyt] slot; the nav hides its sparkle
+   then). It watches the pointer anywhere over the nav, and says how JARVIS is by its eyes' shape and tint
+   (.eyt[data-mood] in app.css):
+     calm      slanted eyes, white: all quiet
+     thinking  round eyes glancing about, white, pulsing: a turn running
+     needs     tall eyes, amber: JARVIS is waiting on the owner; it looks at the row that needs them
+     blocked   squinting, red: the last turn failed
+     error     square eyes squinting, red: Hermes can't be reached
+   Read off the page's own state (AI) every second; nothing new is fetched. Nothing sets needs since threads went
+   (they were its only source); the look stays for the next thing that waits on the owner. */
 const EYT_MOODS = {
-  calm: { shape: 'Cube', eyes: 'Slant', eyeHeight: 1, idle: false },
-  thinking: { shape: 'Ball', eyes: 'Dots', eyeHeight: 1, idle: true },
-  needs: { shape: 'Hexagon', eyes: 'Slant', eyeHeight: 1.2, idle: false },
-  blocked: { shape: 'Pill', eyes: 'Squares', eyeHeight: 0.5, idle: false },
-  error: { shape: 'Hex flat', eyes: 'Squares', eyeHeight: 0.4, idle: false },
+  calm: { eyes: 'Slant', eyeHeight: 1, idle: false },
+  thinking: { eyes: 'Dots', eyeHeight: 1, idle: true },
+  needs: { eyes: 'Slant', eyeHeight: 1.2, idle: false },
+  blocked: { eyes: 'Squares', eyeHeight: 0.5, idle: false },
+  error: { eyes: 'Squares', eyeHeight: 0.4, idle: false },
 };
 function jarvisMood() {
   if (typeof AI === 'undefined') return 'calm';
   if (AI.state?.err) return 'error';
-  const ths = AI.threads || [];
-  if (ths.some((t) => t.status === 'needs_you' && !t.archived)) return 'needs';
-  if (AI.live || ths.some((t) => t.live)) return 'thinking';
+  if (AI.live) return 'thinking';
   const last = (AI.items || [])[AI.items.length - 1];
   if (last?.role === 'error') return 'blocked';
   return 'calm';
@@ -430,7 +315,8 @@ function jarvisMood() {
   const start = () => {
     const mk = document.querySelector('.nav-btn[data-view="ai"] [data-eyt]'); // the nav leaves a slot for it in the row's mark
     if (!mk || mk.querySelector('.eyt')) return;
-    const w = EyeTracker(mk, { size: 28, eyeScale: 1.55, within: 'nav, .nav, .side', below: 140, ...EYT_MOODS.calm });
+    // eyeScale 2.4: with no ball around them the eyes fill the 22 px frame, so the squint moods still read in the rail
+    const w = EyeTracker(mk, { size: 22, eyeScale: 2.4, within: 'nav, .nav, .side', below: 140, ...EYT_MOODS.calm });
     let mood = '';
     setInterval(() => {
       const m = jarvisMood();
