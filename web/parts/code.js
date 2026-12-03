@@ -2,6 +2,8 @@
 // editable CodeMirror editor for one file in host: Save (⌘S) with a conflict bar when the file changed on disk, live
 // reload while it is on screen, a merge view to accept or reject an agent's edit, and a toolbar on a selection that
 // asks the chat about those lines, asks it to edit them, or comments on them (CODE.ask, the one routing function).
+// In a Claude pane's chat those three are side threads (btw.js): a fork of the pane's Claude answers in a popover at
+// the lines, an Edit's change shows in the merge view, and a marker in the gutter reopens each thread.
 // The pure helpers at the top are also exported for node --test (code_test.js).
 'use strict';
 {
@@ -77,7 +79,32 @@
     return { from: i, to: a.length - j, insert: b.slice(i, b.length - j) };
   };
 
-  const pure = { codeLang, codeLines, codeAbs, codeRel, codeFence, codeAskPrompt, codeEditPrompt, codeSpan };
+  // codeThreads picks the side threads to mark in a file's gutter (threads newest first, as BTW.list gives them): those
+  // on lines of path, from the pane key's chat when one is given, one per first line (the newest).
+  const codeThreads = (threads, path, key) => {
+    const seen = new Set(), out = [];
+    for (const t of Array.isArray(threads) ? threads : []) {
+      const a = t?.anchor || {};
+      if (a.kind !== 'lines' || a.path !== path || !(a.from > 0) || (key && t.key !== key) || seen.has(a.from)) continue;
+      seen.add(a.from);
+      out.push({ line: a.from, t });
+    }
+    return out;
+  };
+
+  // codeBtw is a selection action as the start of a side thread: its anchor, and its first message (empty for Comment,
+  // whose words are written in the popover). Ask's message quotes the lines as selected, since the thread reads the
+  // file on disk and the editor may hold unsaved changes. The anchor has no quote: btw.go refuses one over 4,000 bytes
+  // (about 60 lines), and a thread on lines is told the lines, not the quote. Lines too long to quote within btw.go's
+  // 64 KB message are named instead.
+  const BTW_QUOTE = 16000; // characters: at most 48 KB of UTF-8
+  const codeBtw = (kind, anchor, text, cwd, home) => {
+    const a = String(anchor.quote || '').length > BTW_QUOTE ? { ...anchor, quote: '' } : anchor;
+    return { anchor: { path: anchor.path, kind: 'lines', from: anchor.from, to: anchor.to },
+      text: kind === 'comment' ? '' : (kind === 'edit' ? codeEditPrompt : codeAskPrompt)(a, text, cwd, home) };
+  };
+
+  const pure = { codeLang, codeLines, codeAbs, codeRel, codeFence, codeAskPrompt, codeEditPrompt, codeSpan, codeThreads, codeBtw };
   if (typeof module === 'object' && module.exports) module.exports = pure;
 
   if (typeof window === 'object') {
@@ -85,6 +112,11 @@
     const home = () => window.cpHome || '';
     const full = (p) => (home() && (p === '~' || p.startsWith('~/')) ? home() + p.slice(1) : p);
     const raw = (p) => `/api/fs/raw?path=${encodeURIComponent(p)}`;
+    // btwOK: the selection's actions are side threads in this chat: a Claude pane's (only Claude sessions fork)
+    const btwOK = (ctx) => !!window.BTW && ctx?.chat === 'claude' && !!ctx.key &&
+      (typeof findPane !== 'function' || findPane(ctx.session, ctx.pane)?.p.kind === 'claude');
+    const LIVE = new Set(); // the open editors' gutters ({path, load}), told when a thread on their file starts or moves
+    const T_SAYS = { running: 'Claude is on it', idle: 'Claude replied', failed: 'The thread failed', resolved: 'Resolved' };
 
     // readFile: the text and version (X-Mtime) of a file, never from the browser's cache (a 1-second Last-Modified
     // would hand back a stale copy of a file written twice in a second). The text has \n line ends, as the editor
@@ -111,7 +143,8 @@
     // open: the editor, in host. Returns {close(), dirty(), reveal(line)}.
     function open(host, path, opts = {}) {
       const ctx = opts.ctx || {}, abs = codeAbs(path, ctx.cwd);
-      const st = { ed: null, mtime: 0, base: '', enc: (t) => t, ro: !!opts.readOnly, mode: '', armed: null, old: null, disk: null, closed: false, busy: false, polling: false, gone: 0, timer: 0, sel: null, line: opts.line };
+      const st = { ed: null, mtime: 0, base: '', enc: (t) => t, ro: !!opts.readOnly, mode: '', armed: null, old: null, disk: null, closed: false, busy: false, polling: false, gone: 0, timer: 0, sel: null, line: opts.line,
+        threads: [], listing: false, lt: 0 };
       host.innerHTML = `<div class="code-ed"><div class="code-h">${ic('document-code')}` +
         `<span class="code-p" title="${esc(full(abs))}">${esc(codeRel(abs, ctx.cwd, home()))}</span><i class="code-dot" title="Unsaved changes"></i><span class="code-m"></span>` +
         `<button type="button" class="btn sm primary code-save" data-c="save" disabled>Save<kbd>⌘S</kbd></button>` +
@@ -150,7 +183,44 @@
         const d = !!st.ed?.dirty();
         root.classList.toggle('dirty', d);
         root.querySelector('.code-save').disabled = !d || st.ro;
+        gutPlace();
       };
+
+      // ---- side threads on these lines: a marker over the line numbers at each thread's first line ----
+      const btw = btwOK(ctx), gut = btw ? Object.assign(document.createElement('div'), { className: 'code-btw' }) : null;
+      const live = { path: full(abs), load: () => gutLoad() };
+      // gutLoad reads the threads on this file (on open, when one starts or changes, then with the poll)
+      async function gutLoad() {
+        if (!btw || st.listing || st.closed) return;
+        st.listing = true;
+        const list = await BTW.list(live.path).catch(() => null);
+        st.listing = false;
+        if (!list || st.closed) return;
+        st.threads = codeThreads(list, live.path, ctx.key);
+        gut.innerHTML = st.threads.map(({ line, t }, i) => {
+          const s = t.state in T_SAYS ? t.state : 'idle', say = `${T_SAYS[s]}: ${t.last || 'a side thread'}`.replace(/\s+/g, ' ').slice(0, 160);
+          return `<button type="button" class="code-bt ${s}" data-bt="${i}" title="L${line} · ${esc(say)}" aria-label="Side thread on line ${line}: ${esc(T_SAYS[s])}"></button>`;
+        }).join('');
+        gutPlace();
+      }
+      // gutPlace puts each marker beside its line, wherever the editor has scrolled (the layer clips the rest)
+      function gutPlace() {
+        if (!gut?.firstChild || !st.ed) return;
+        const v = st.ed.view, doc = v.state.doc, top = v.documentTop - box.getBoundingClientRect().top;
+        st.threads.forEach(({ line }, i) => {
+          const b = v.lineBlockAt(doc.line(Math.min(line, doc.lines)).from), el = gut.children[i];
+          el.style.top = `${Math.round(top + b.top)}px`;
+          el.style.height = `${Math.round(b.height)}px`;
+        });
+      }
+      // a marker's thread: its popover under the lines it is about, as when it was started from the selection
+      gut?.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-bt]'), it = b && st.threads[+b.dataset.bt];
+        if (!it || !st.ed) return;
+        const v = st.ed.view, doc = v.state.doc, r = b.getBoundingClientRect();
+        const end = v.lineBlockAt(doc.line(Math.min(Math.max(it.t.anchor.to || 0, it.line), doc.lines)).from);
+        BTW.open({ thread: it.t, ctx, at: new DOMRect(r.left, r.top, r.width, Math.max(r.height, v.documentTop + end.bottom - r.top)), below: barEl, onChange: gutLoad });
+      });
       const merge = (mode, original) => { st.mode = mode; st.ed.merge(mode ? original : null); };
 
       // put text in the editor as one minimal change (selection and scroll kept where the file didn't change)
@@ -219,6 +289,7 @@
           const m = await diskMtime(abs);
           if (m && m !== st.mtime && m !== st.disk?.mtime) await changed();
         } finally { st.polling = false; }
+        if (btw && (st.threads.some(({ t }) => t.state === 'running') || ++st.lt % 4 === 0)) gutLoad(); // 1.5 s while one runs, else 6 s
       }
 
       // ---- the selection toolbar ----
@@ -246,12 +317,12 @@
       function selShow(v) {
         if (st.sel?.input) return; // typing a question: the toolbar stays as it is
         const s = v.state.selection.main;
-        if (s.empty || !v.hasFocus || !(canSend() || window.BTW)) return selHide();
+        if (s.empty || !v.hasFocus || !(canSend() || btw)) return selHide();
         const a = anchorOf(v), no = st.ro ? 'Read-only' : st.bar === 'edit' ? 'Accept or reject the edit first' : st.ed.dirty() ? 'Save first: the edit is made on disk' : '';
         st.sel = { a };
-        selEl.innerHTML = (canSend() ? `<button type="button" data-c="ask">${ic('chat-round-dots')}Ask</button>` +
+        selEl.innerHTML = (canSend() || btw ? `<button type="button" data-c="ask">${ic('chat-round-dots')}Ask</button>` +
           `<button type="button" data-c="edit"${no ? ` disabled title="${no}"` : ''}>${ic('wand-sparkle')}Edit</button>` : '') +
-          (window.BTW ? `<button type="button" data-c="comment">${ic('comment')}Comment</button>` : '') +
+          (btw ? `<button type="button" data-c="comment">${ic('comment')}Comment</button>` : '') +
           `<span class="code-sl">${a.from === a.to ? 'L' + a.from : `L${a.from}–${a.to}`}</span>`;
         selEl.hidden = false;
         place();
@@ -274,7 +345,7 @@
         const s = st.sel, text = selEl.querySelector('input')?.value.trim();
         if (!s?.input || !text) return;
         if (s.input === 'edit') { st.armed = s.a; bar('wait'); }
-        window.CODE.ask(s.input, s.a, text, ctx, s.rect);
+        window.CODE.ask(s.input, s.a, text, ctx, s.rect, barEl);
         selHide();
       }
 
@@ -307,7 +378,7 @@
           bar('');
         },
         ask: () => selInput('ask'), edit: () => selInput('edit'), go: () => send(),
-        comment: () => { const s = st.sel; selHide(); window.CODE.ask('comment', s.a, '', ctx, selRect(st.ed.view)); },
+        comment: () => { const s = st.sel; selHide(); window.CODE.ask('comment', s.a, '', ctx, selRect(st.ed.view), barEl); },
       };
       root.addEventListener('mousedown', (e) => { if (e.target.closest('.code-sel button')) e.preventDefault(); }); // the editor keeps focus and selection
       root.addEventListener('click', (e) => {
@@ -319,6 +390,7 @@
       function close() {
         if (st.closed) return;
         st.closed = true;
+        LIVE.delete(live);
         clearTimeout(st.timer);
         st.ed?.destroy();
         host.innerHTML = '';
@@ -334,7 +406,8 @@
           if (d.cut) meta('first 4 MB, read-only');
           st.ed = CM.editor(box, { doc: d.text, name: abs, readOnly: st.ro, detectIndent: true, onChange: paint, onSave: () => save(false), onSelect: selShow });
           took(d);
-          st.ed.view.scrollDOM.addEventListener('scroll', () => { if (!selEl.hidden) place(); }, { passive: true });
+          if (gut) { box.append(gut); LIVE.add(live); gutLoad(); }
+          st.ed.view.scrollDOM.addEventListener('scroll', () => { if (!selEl.hidden) place(); gutPlace(); }, { passive: true });
           if (st.line) st.ed.reveal(st.line);
           if (opts.focus) st.ed.view.focus();
           st.timer = setTimeout(tick, POLL_MS);
@@ -345,13 +418,24 @@
       return { close, dirty: () => !!st.ed?.dirty(), reveal: (n) => (st.ed ? st.ed.reveal(n) : (st.line = n)) }; // before the load: kept for it
     }
 
-    // ask routes a selection action: Ask and Edit go to the chat as a message, Comment opens a btw thread (when the
-    // btw part is on the page). btw-wire replaces this function to start threads instead (DESIGN.md 2.11). at: the
-    // selection's DOMRect, for the popover.
-    function ask(kind, anchor, text, ctx, at) {
-      if (kind === 'comment') return window.BTW?.open({ anchor: { path: anchor.path, kind: 'lines', from: anchor.from, to: anchor.to, quote: anchor.quote }, ctx, at });
-      const msg = (kind === 'edit' ? codeEditPrompt : codeAskPrompt)(anchor, text, ctx?.cwd, home());
-      return ctx?.send?.(msg);
+    // ask routes a selection action (kind ask, edit or comment; at: the selection's DOMRect, for the popover; bar: the
+    // editor's bar, which the popover never covers). In a Claude pane's chat each is a side thread on the lines
+    // (btw.js): Ask and Edit start it with their message and open its popover, where the answer comes in; Comment
+    // opens the popover to write the first words in. An Edit's change reaches the editor through its armed merge view.
+    // Elsewhere (J.A.R.V.I.S, no chat) Ask and Edit go to the chat as a message, as does a thread that can't start.
+    function ask(kind, anchor, text, ctx, at, bar) {
+      const msg = kind === 'comment' ? '' : (kind === 'edit' ? codeEditPrompt : codeAskPrompt)(anchor, text, ctx?.cwd, home());
+      if (!btwOK(ctx)) return msg && ctx?.send?.(msg);
+      const b = codeBtw(kind, anchor, text, ctx.cwd, home());
+      const moved = () => { for (const e of LIVE) if (e.path === b.anchor.path) e.load(); }; // the gutters on this file
+      if (kind === 'comment') return BTW.open({ anchor: b.anchor, ctx, at, below: bar, onChange: moved });
+      // An Edit's popover goes above the lines and under the bar: its change grows down from the lines' top (the
+      // merge view's old lines), so one under them would cover the diff. A rect from their top to the foot of the view
+      // leaves BTW's placing only that room (or, with none, the foot of the view).
+      const near = kind === 'edit' && at ? new DOMRect(at.left, at.top, at.width, innerHeight) : at;
+      return BTW.start(b.anchor, b.text, ctx).then(
+        (t) => { moved(); BTW.open({ thread: t, ctx, at: near, below: bar, onChange: moved }); },
+        (e) => { toast(`No side thread (${e.message}): sent to the chat`); ctx.send?.(msg); });
     }
 
     window.CODE = { open, ask, lines: codeLines, abs: codeAbs, rel: (p, cwd) => codeRel(p, cwd, home()) };
