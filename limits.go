@@ -22,13 +22,6 @@ import (
 // one-way: RLIMIT_NICE is 0), idle disk priority (reversible), and pause/resume (SIGSTOP/SIGCONT).
 // Rules are keyed by process-group key and re-applied every 10 s, so new processes in the group
 // get them too. Affinity, nice and ioprio are per thread on Linux: every thread gets them.
-//
-// The CI reserve is a rule on "*": every group without cores of its own, CI runners aside, runs on its cores while
-// a CI job runs, so the cores it leaves out are CI's; once CI is idle everything gets them back. A group given
-// every core (JARVIS: a starved Hermes misses its watchdog and restarts) keeps them all while CI runs.
-
-// restKey is the group key of the CI reserve rule: every group without cores of its own.
-const restKey = "*"
 
 // Limit is one group's rule: the cores it may use, its priority, and whether it is paused.
 type Limit struct {
@@ -49,7 +42,6 @@ type procOps struct {
 	ioprio   func(tid int, idle bool) error
 	signal   func(pid int, s syscall.Signal) error
 	guard    func(pid int) (touch, pause bool)
-	comm     func(pid int) string
 }
 
 // limiter keeps the rules, saves them to a file, and re-applies them to the running processes.
@@ -61,14 +53,13 @@ type limiter struct {
 	rules map[string]Limit
 	undo  map[string]Limit // aspects dropped by edits/removal, reverted on the next apply (only the enforcer makes syscalls)
 	kick  chan struct{}
-	held  bool // the CI reserve is on the processes it covers (only the enforcer touches it)
 	smu   sync.Mutex
 	sys   *sysSampler
 }
 
 // newLimiter loads the saved rules from path (dropping any that are no longer valid) for a machine with ncpu cores.
 func newLimiter(path string, ncpu int, ops procOps) *limiter {
-	l := &limiter{path: path, ncpu: ncpu, ops: ops, rules: map[string]Limit{}, undo: map[string]Limit{}, kick: make(chan struct{}, 1), held: true}
+	l := &limiter{path: path, ncpu: ncpu, ops: ops, rules: map[string]Limit{}, undo: map[string]Limit{}, kick: make(chan struct{}, 1)}
 	if b, err := os.ReadFile(path); err == nil {
 		var rs []Limit
 		if json.Unmarshal(b, &rs) == nil {
@@ -109,15 +100,9 @@ func (l *limiter) valid(r *Limit) error {
 		}
 		seen[c] = true
 	}
-	if len(r.Cores) == l.ncpu && r.Key == restKey {
-		r.Cores = nil
-	}
 	sort.Ints(r.Cores)
 	if r.Nice != 0 && r.Nice != 10 && r.Nice != 19 {
 		return errors.New("priority must be normal (0), low (10) or lowest (19)")
-	}
-	if r.Key == restKey && (r.Nice != 0 || r.IOIdle || r.Paused) {
-		return errors.New("the CI reserve only takes cores")
 	}
 	if len(r.Cores) == 0 && r.Nice == 0 && !r.IOIdle && !r.Paused {
 		return errors.New("that limits nothing: remove the limit instead")
@@ -267,21 +252,10 @@ func (l *limiter) apply(pids map[string][]int) {
 	rules, undo := l.listLocked(), l.undo
 	l.undo = map[string]Limit{}
 	l.mu.Unlock()
-	busy := l.reserve(rules, undo, pids)
 	for _, u := range undo {
 		l.revert(u, pids[u.Key])
 	}
 	for _, r := range rules {
-		if r.Key == restKey {
-			if !busy { // CI is idle: the kept cores are everyone's again
-				if l.held {
-					l.revert(r, pids[restKey])
-					l.held = false
-				}
-				continue
-			}
-			l.held = true
-		}
 		for _, pid := range pids[r.Key] {
 			touch, pause := l.ops.guard(pid)
 			if !touch {
@@ -303,43 +277,6 @@ func (l *limiter) apply(pids map[string][]int) {
 			}
 		}
 	}
-}
-
-// reserve puts the pids the CI reserve covers under "*" and says whether a CI job is running. While one is, the
-// runners get every core, in case one inherited fewer from the shell that started it.
-func (l *limiter) reserve(rules []Limit, undo map[string]Limit, pids map[string][]int) (busy bool) {
-	own, on := map[string]bool{}, false
-	for _, r := range rules {
-		own[r.Key] = len(r.Cores) > 0
-		on = on || r.Key == restKey
-	}
-	if _, off := undo[restKey]; !on && !off {
-		return false
-	}
-	var rest, runners []int
-	for k, ps := range pids {
-		switch {
-		case strings.HasPrefix(k, "runner:"):
-			for _, pid := range ps {
-				busy = busy || l.ops.comm(pid) == "Runner.Worker"
-			}
-			if !own[k] {
-				runners = append(runners, ps...)
-			}
-		case !own[k] && k != restKey:
-			rest = append(rest, ps...)
-		}
-	}
-	pids[restKey] = rest
-	for _, pid := range runners {
-		if touch, _ := l.ops.guard(pid); !on || !busy || !touch {
-			continue
-		}
-		for _, tid := range l.ops.tids(pid) {
-			l.ops.affinity(tid, l.allCores())
-		}
-	}
-	return busy
 }
 
 // pidsNow samples /proc with the limiter's own sampler (the page sampler only runs while pages are open).
@@ -424,7 +361,6 @@ func realProcOps() procOps {
 			}
 			return true, killGuard(pid, st, uid, procCmdline(pid)) == nil
 		},
-		comm: func(pid int) string { st, _ := procStartOf(pid); return st.Comm },
 	}
 }
 

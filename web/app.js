@@ -672,13 +672,10 @@ const SORTS = { cpu: (g) => g.cpu, ram: (g) => g.rss, io: (g) => g.rd + g.wr, ne
 
 // ---------- balancer ----------
 function limitSummary(l) {
-  const every = l.key !== '*' && l.cores?.length === (S.data.res?.cores || []).length; // limits.go: off the CI reserve
-  return [every ? 'every core, CI’s too' : l.cores?.length ? (l.cores.length === 1 ? 'core ' : 'cores ') + l.cores.join(', ') : '',
+  return [l.cores?.length ? (l.cores.length === 1 ? 'core ' : 'cores ') + l.cores.join(', ') : '',
     l.nice === 10 ? 'low priority' : l.nice === 19 ? 'lowest priority' : '', l.ioIdle ? 'disk idle' : '', l.paused ? 'paused' : ''].filter(Boolean).join(' · ');
 }
 const ruleOf = (key) => (S.data.res?.limits || []).find((l) => l.key === key);
-// the CI reserve (limits.go restKey): the top cores kept for CI runners while a job runs
-const ciKept = (ncpu) => (ruleOf('*')?.cores?.length ? ncpu - ruleOf('*').cores.length : 0);
 
 function limitDraft(key, ncpu) {
   if (!S.limit[key]) {
@@ -716,14 +713,8 @@ async function sendLimit(body, done) {
 
 // Clicks in the CPU-limits popover (cores, nice, I/O, apply, remove, pause); true when the click was one of its controls.
 function limitClick(e) {
-  const t = e.target.closest('[data-core], [data-nice], [data-io], [data-lapply], [data-lremove], [data-lpause], [data-cikeep]');
+  const t = e.target.closest('[data-core], [data-nice], [data-io], [data-lapply], [data-lremove], [data-lpause]');
   if (!t) return false;
-  if (t.dataset.cikeep !== undefined) {
-    const n = +t.dataset.cikeep, ncpu = (S.data.res?.cores || []).length;
-    if (n) sendLimit({ key: '*', label: 'Everything but CI', cores: [...Array(ncpu - n).keys()] }, `${n} cores kept for CI`);
-    else if (ruleOf('*')) sendLimit({ key: '*', remove: true }, 'CI shares every core again');
-    return true;
-  }
   const key = t.dataset.lkey || t.dataset.lapply || t.dataset.lremove || t.dataset.lpause;
   const g = (S.data.res?.groups || []).find((x) => x.key === key);
   const ncpu = (S.data.res?.cores || []).length;
@@ -837,11 +828,6 @@ function viewRes(r) {
 
   const coreGrid = cores.map((c, i) =>
     `<div class="core" title="core ${i}: ${fmtPct(c)}"><i data-h="${c}"></i><span>${Math.round(c)}</span></div>`).join('');
-  const kept = ciKept(cores.length);
-  const ciSeg = `<span class="faint">Keep for CI</span><span class="seg sm" role="group" aria-label="Cores kept for CI">${[0, 2, 4, 6, 8].filter((n) => n < cores.length)
-    .map((n) => `<button type="button" data-cikeep="${n}" aria-pressed="${kept === n}">${n || 'Off'}</button>`).join('')}</span>`;
-  const ciNote = `<div class="note">${kept ? `While a CI job runs, cores ${cores.length - kept}–${cores.length - 1} are CI's alone and everything else runs on 0–${cores.length - kept - 1}. When CI is idle, all ${cores.length} are everyone's.`
-    : 'CI shares every core with everything else.'} RAM can't be split (no cgroups for this user).</div>`;
 
   // Rows only move on a sort change, or every 10 s while nothing is expanded, so they stay under your finger.
   let groups = r.groups || [];
@@ -881,8 +867,8 @@ function viewRes(r) {
      <button type="button" class="btn sm" data-lremove="${esc(l.key)}">${ic('xmark')}Remove</button></div>`).join('')}</div></div></div>` : '';
   return tiles + limitCard +
     `<div class="cols stretch"><div>${sec('Memory', '', '', 'ram')}${memCard}</div>` +
-    `<div>${sec('Cores', `${cores.length} × logical`, ciSeg, 'microchip')}<div class="card fill"><div class="cores">${coreGrid}</div></div>${ciNote}</div></div>` +
-    `<div class="res-split"><div>${sec('Processes', 'grouped by app, agent pane or CI runner', chips, 'activity')}
+    `<div>${sec('Cores', `${cores.length} × logical`, '', 'microchip')}<div class="card fill"><div class="cores">${coreGrid}</div></div></div></div>` +
+    `<div class="res-split"><div>${sec('Processes', 'grouped by app or agent pane', chips, 'activity')}
       <div class="card flush"><div class="ptable" data-flip><div class="phead"><div>App</div><div class="r">CPU</div><div class="r">RAM</div><div class="r hide-sm">Disk I/O</div><div class="r hide-sm">Conns</div></div>${rows}</div></div>
       <div class="note">CPU is % of one core. Per-process bandwidth needs root, so network shows open connections instead.</div></div>` +
     `<div class="res-side"><div>${sec('Memory, last hour', 'every 10 s', '', 'history')}${hour}</div>` +
@@ -1156,7 +1142,6 @@ async function askDelete(it) {
   let msg = `${tilde(path)}\n${fmtB(c.bytes)} · ${it.dir ? 'the folder and everything in it' : it.link ? 'the link only (not what it points to)' : 'file'}.\n\nDeleted for good: there is no trash.`;
   if (agents.length) msg += `\n\nTerminals working in it: ${agents.slice(0, 4).join(', ')}${agents.length > 4 ? '…' : ''}.`;
   if (c.nUsers) msg += `\n\nIn use by ${c.users.join(', ')}${c.nUsers > c.users.length ? ` and ${c.nUsers - c.users.length} more` : ''}: open files only free their space once those exit.`;
-  if (/\/ci-cd-jobs\//.test(path)) msg += '\n\nA CI job running in it will fail.';
   modalIcon('trash2');
   $('#modal-title').textContent = `Delete ${it.name}?`;
   $('#modal-msg').textContent = msg;
