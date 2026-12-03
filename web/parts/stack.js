@@ -1,13 +1,14 @@
 'use strict';
 // stack.js: the local Docker stack behind the open chat's checkout (docker.go). A chip after the chat header's state
-// pill says whether there is one (an orb and "stack · 2/3 up"), none ("no stack") or whether Docker could not be
-// asked ("docker off", the reason on hover). With a stack, the chip opens a sheet above the chat: each container's
-// state and health, uptime, CPU, memory, ports and restarts, and a container's logs (tail, follow, filter, copy).
+// pill says whether there is one (an orb, its compose project and "2/3 up"), none ("no stack") or whether Docker could
+// not be asked ("docker off", the reason on hover). With a stack, the chip opens a sheet above the chat: each
+// container's image, state and health, uptime, CPU, memory, ports and restarts, and a container's logs (tail, follow,
+// filter, copy).
 // It only reads: the panel never starts or stops a container.
 // It needs no hook in app.js: it reads the drawer's pane from app.js's D once a second and watches #drawer's hidden
 // attribute, so the chip appears the moment a chat opens and every poll stops when it closes.
 {
-  const CHIP_EVERY = 15, OPEN_EVERY = 3, FOLLOW_EVERY = 2, KEEP = 2000; // seconds between reads; log lines kept
+  const CHIP_EVERY = 5, OPEN_EVERY = 3, FOLLOW_EVERY = 2, KEEP = 2000; // seconds between reads; log lines kept
   const ST = { key: '', session: '', pane: -1, data: null, at: 0, busy: false, seq: 0, open: false, openFor: '', logs: null };
   const drawer = $('#drawer');
 
@@ -16,7 +17,7 @@
   sheet.setAttribute('aria-label', 'Local Docker stack');
   sheet.innerHTML = '<div class="stk-in"><header class="stk-sum"><span class="stk-id"></span><span class="stk-fig"></span>' +
     `<button type="button" class="icon-btn ghost stk-x" data-stk-hide aria-label="Hide the stack" title="Hide the stack">${ic('angle-up')}</button></header>` +
-    '<div class="stk-tw"><table class="stk-t"><thead><tr><th>Service</th><th>State</th><th>Uptime</th><th class="num">CPU</th><th class="num">Memory</th><th>Ports</th><th class="num">Restarts</th></tr></thead><tbody></tbody></table></div>' +
+    '<div class="stk-tw"><table class="stk-t"><thead><tr><th>Service</th><th>Image</th><th>State</th><th>Uptime</th><th class="num">CPU</th><th class="num">Memory</th><th>Ports</th><th class="num">Restarts</th></tr></thead><tbody></tbody></table></div>' +
     '<div class="stk-logs" hidden></div></div>';
   $('#dr-pill').after(chip);
   $('#dr-body').before(sheet);
@@ -79,7 +80,8 @@
       const all = d.running === d.total;
       const word = all ? 'All running' : d.running ? 'Partly running' : 'Down';
       cls = 'up';
-      html = orb(all ? 'done' : d.running ? 'input' : 'stopped', word) + `<span>stack · ${d.running}/${d.total} up</span>`;
+      // the name in its own span, so a long one is cut short and the counts always show
+      html = orb(all ? 'done' : d.running ? 'input' : 'stopped', word) + `<span class="stk-n">${esc(d.project || 'stack')}</span> <span>· ${d.running}/${d.total} up</span>`;
       tip = `${d.project || 'stack'} · ${word.toLowerCase()} · ${ST.open ? 'hide' : 'show'} its containers`;
     }
     put(chip, html); // the orb keeps drawing undisturbed
@@ -111,8 +113,9 @@
     const run = c.state === 'running', state = c.state + (c.health ? ' · ' + c.health : '');
     return [
       ['', `<span class="stk-svc">${orb(rowOrb(c), state)}${esc(c.service || c.name)}</span>`],
+      ['stk-img', `<span title="${esc(c.image)}">${esc(c.image)}</span>`],
       ['stk-st stk-' + rowOrb(c), esc(state)],
-      ['', esc(uptime(c))],
+      ['stk-up', `<span title="${esc(c.status)}">${esc(uptime(c))}</span>`], // a fixed width: a stop's long status doesn't shift the table
       ['num', run ? fmtPct(c.cpu) : '–'],
       ['num', run ? `<span title="of ${fmtB(c.memLimit)}">${fmtB(c.memUsage)}</span>` : '–'],
       ['', ports(c)],
@@ -126,7 +129,7 @@
     put(sumId, `<b>${esc(d.project || 'stack')}</b><span class="stk-root" title="${esc(d.root)}">${esc(tilde(d.root))}</span>`);
     put(sumFig, `<span>${d.running}/${d.total} running</span><span>CPU ${fmtPct(d.cpu)}</span><span>Memory ${fmtB(d.mem)}</span>`);
     if ($$('tr', tb).map((r) => r.dataset.stkId).join() !== d.containers.map((c) => c.id).join()) { // a container came or went
-      tb.innerHTML = d.containers.map((c) => `<tr data-stk-id="${esc(c.id)}" tabindex="0" title="${esc(c.name)} · ${esc(c.image)} · logs">${'<td></td>'.repeat(7)}</tr>`).join('');
+      tb.innerHTML = d.containers.map((c) => `<tr data-stk-id="${esc(c.id)}" tabindex="0" title="${esc(c.name)} · ${esc(c.image)} · logs">${'<td></td>'.repeat(8)}</tr>`).join('');
       mark(ST.logs?.id);
     }
     tw.classList.toggle('stk-norestart', !d.containers.some((c) => c.restarts)); // a phone hides an all-zero Restarts column
@@ -144,15 +147,21 @@
   // openPort: the panel's Browser runs on this machine, where localhost is the stack (a new tab would ask the laptop's
   // own localhost). Right after the panel starts, the Browser drops a new tab asked for while Chromium starts, and a
   // state sent before the new tab is listed selects another tab. So wait until Chromium is up (BR.starting stays true
-  // until a state says so), then select the created tab again once it is listed. Without the Browser, a new tab.
+  // until a state says so), then select the created tab again once it is listed. Without the Browser, or when it
+  // already failed to start, a new tab (still inside the click, so no popup blocker stops it).
   const openPort = (port) => {
     const url = 'http://localhost:' + port;
-    if (typeof brOpen !== 'function' || typeof BR === 'undefined') return window.open(url, '_blank', 'noopener');
+    if (typeof brOpen !== 'function' || typeof BR === 'undefined' || BR.error) return window.open(url, '_blank', 'noopener');
     setView('browser');
-    const t0 = Date.now(), late = () => Date.now() - t0 > 15000; // a cold Chromium start takes a few seconds
+    // a cold start can take a minute: the panel waits up to 30 s on each of Chromium's first answers. A start error
+    // (BR.error) ends the wait at once; the cap only covers a Browser that never answers at all
+    const t0 = Date.now(), late = () => Date.now() - t0 > 120000;
+    // by now a new tab would be blocked as a popup: say what happened instead of leaving the Browser empty
+    const fail = () => toast(`localhost:${port} is not open: the Browser ${BR.error ? "didn't start" : 'is still not up'}. ⌘- or Ctrl-click the port for a new tab.`, true);
     const go = () => {
       const ws = BR.ws;
-      if (ws?.readyState !== 1 || BR.starting) return late() || setTimeout(go, 150);
+      if (BR.error) return fail();
+      if (ws?.readyState !== 1 || BR.starting) return late() ? fail() : setTimeout(go, 150);
       const created = (e) => {
         const m = typeof e.data === 'string' ? JSON.parse(e.data) : null;
         if (m?.t !== 'created') return;
@@ -231,6 +240,7 @@
     const r = await api('/api/docker/logs?' + q).catch(() => null);
     if (ST.logs !== L) return;
     L.busy = false;
+    if (r?.status === 404) { closeLogs(); ST.at = 0; return; } // the container is gone: stop asking, re-read the stack now
     if (!r || r.status !== 200) { L.err = r?.error || 'The logs could not be read'; return paintLogs(); }
     const fresh = !L.got || L.err || r.lines?.length;
     Object.assign(L, { err: '', got: true, until: r.until || L.until });
