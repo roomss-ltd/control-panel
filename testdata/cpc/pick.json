@@ -1,0 +1,14 @@
+{
+  "name": "pick",
+  "aliases": ["pick"],
+  "title": "Pick",
+  "body": "json",
+  "summary": "One of two made-up card kinds, picked by its kind field.",
+  "when": ["testing oneOf reporting"],
+  "avoid": ["anything real"],
+  "schema": {"oneOf": [
+    {"type": "object", "required": ["kind", "props"], "properties": {"kind": {"const": "a"}, "props": {"type": "object", "required": ["title"], "properties": {"title": {"type": "string"}}}}},
+    {"type": "object", "required": ["kind", "props"], "properties": {"kind": {"const": "b"}, "props": {"type": "object", "required": ["rows"], "properties": {"rows": {"type": "array", "minItems": 1, "items": {"type": "number"}}}}}}
+  ]},
+  "examples": [{"kind": "a", "props": {"title": "Hello"}}, {"kind": "b", "props": {"rows": [1, 2, 3]}}]
+}

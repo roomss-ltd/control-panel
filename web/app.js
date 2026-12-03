@@ -1540,7 +1540,7 @@ const mdc = (t) => {
   let h = mdChat.get(t);
   if (h === undefined) {
     if (mdChatChars > 4e6) { mdChat.clear(); mdChatChars = 0; }
-    mdChat.set(t, (h = md(t)));
+    mdChat.set(t, (h = CPC.md(t, { chat: 'claude' }, { files: false }))); // components.js: cp: fences drawn, the rest md()
     mdChatChars += t.length + h.length;
   }
   return h;
@@ -1868,7 +1868,7 @@ function renderSub() {
   const html = SA.err ? `<div class="chat"><div class="chat-empty">${ic('info-circle')}<span>${esc(SA.err)}</span></div></div>`
     : !SA.got ? `<div class="chat"><div class="chat-empty">${shim('Loading the subagent’s chat…')}</div></div>`
       : chatHTML(live ? { state: 'working', since: live.started } : { state: 'waiting' }, SA);
-  keepScroll([body], () => { paintChat(body, html); });
+  keepScroll([body], () => { paintChat(body, html); CPC.enhance(body, CPC.claudeCtx()); });
   applyDrops(body);
   SA.seen = SA.items.length;
   if (atBottom) body.scrollTop = body.scrollHeight;
@@ -2012,7 +2012,7 @@ function renderBody(now = false) { // now: don't wait for a scroll to settle (ea
   if (!D.got && !D.ended && !D.cached) return;
   const body = $('#dr-body');
   const atBottom = body.scrollTop + body.clientHeight >= body.scrollHeight - 80;
-  keepScroll([body], () => { paintChat(body, chatHTML(f?.p)); });
+  keepScroll([body], () => { paintChat(body, chatHTML(f?.p)); CPC.enhance(body, CPC.claudeCtx()); });
   applyDrops(body);
   moreObs.disconnect();
   const more = $('[data-more]', body);

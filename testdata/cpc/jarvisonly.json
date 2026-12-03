@@ -1,0 +1,10 @@
+{
+  "name": "jarvisonly",
+  "title": "J only",
+  "body": "text",
+  "chats": ["jarvis"],
+  "summary": "A made-up text component offered to J.A.R.V.I.S only.",
+  "when": ["testing the chats filter"],
+  "avoid": ["the Claude chat"],
+  "examples": [{"body": "hello"}]
+}
