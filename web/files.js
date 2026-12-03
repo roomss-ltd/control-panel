@@ -168,7 +168,7 @@ function fmMount(view) {
   fmResizer($('.fm-rz', root), (x) => { FM.w = Math.max(200, Math.min(x - FM.list.getBoundingClientRect().left + 8, innerWidth * 0.6)); fmLayout(); }, () => { FM.w = Math.round(340 * fmRem()); fmLayout(); });
   fmLayout();
   fmLongPress(root);
-  (async () => {
+  FM.ready = (async () => { // opening a file from elsewhere (fmShow) waits for this: home known, saved tabs back
     await fmLoad('~');
     FM.ncwd = fmAbs(FM.root);
     await fmSetRoot(FM.root, true);
@@ -186,6 +186,14 @@ function fmMount(view) {
   addEventListener('focus', () => { if (S.view === 'files') { fmRefresh(); fmCheckDisk(fmActive()); } });
 }
 VIEWS.files = () => '<div id="files" class="fm" data-own></div>';
+// Opens a file on the Files page from elsewhere (the chat's viewer, a link with no chat open), as a pinned tab.
+async function fmShow(path) {
+  if (S.view !== 'files') setView('files');
+  await FM.ready;
+  const p = fmAbs(path);
+  fmReveal(p);
+  fmOpen(p, { pin: true });
+}
 S.data.files = {}; // the view draws its own content: render() only needs it present
 
 function fmLayout() {
@@ -379,7 +387,9 @@ function fmGroups() {
   fmCrumbs();
   fmSave();
 }
-function fmBar(t, el = FM.el.querySelector(`.fm-grp[data-g="${FM.groups.findIndex((g) => g.tabs.includes(t))}"]`)) {
+// A tab viewed outside the Files view (viewer.js: t.onChange) draws its own header instead.
+function fmBar(t, el = FM.el?.querySelector(`.fm-grp[data-g="${FM.groups.findIndex((g) => g.tabs.includes(t))}"]`)) {
+  if (t?.onChange) return t.onChange(t);
   if (!t || !el) return;
   const bar = $('.fm-fbar', el);
   const meta = t.meta || '';
@@ -398,7 +408,7 @@ function fmSetDirty(t, d) {
   if (t.dirty === d) return;
   t.dirty = d;
   if (d) t.pre = false; // an edit keeps the tab
-  fmGroups();
+  if (t.onChange) t.onChange(t); else fmGroups();
 }
 function fmCrumbs() {
   const t = fmActive();
@@ -1314,7 +1324,7 @@ function fmMenu(x, y, items, pick, left) {
 
 // ---- dialogs: the panel's own modal look, one <dialog> reused ----
 function fmDialog(html, setup) {
-  const d = $('.fm-dlg', FM.el);
+  const d = (FM.el && $('.fm-dlg', FM.el)) || $('body > .fm-dlg') || document.body.appendChild(Object.assign(document.createElement('dialog'), { className: 'modal fm-dlg' })); // Files not opened yet: the chat's viewer asks too
   d.innerHTML = `<form method="dialog" class="fm-df">${html}</form>`;
   return new Promise((done) => {
     let val = null;

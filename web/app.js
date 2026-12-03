@@ -1530,7 +1530,7 @@ function runEv(it, r, running, fr) {
 
 function editEv(it, r, running, fr) {
   const verb = running ? (it.name === 'Write' ? 'Writing' : 'Editing') : it.name === 'Write' ? 'Wrote' : 'Edited';
-  return `<details class="ev edit${r?.err ? ' err' : ''}${fr}"${opened(it.id)} data-id="${esc(it.id)}"><summary>${ic('pen', 'ev-ic')}${verbHTML(verb, running)}<code class="ev-a chipx">${esc(relPath(it.path))}</code>` +
+  return `<details class="ev edit${r?.err ? ' err' : ''}${fr}"${opened(it.id)} data-id="${esc(it.id)}"><summary>${ic('pen', 'ev-ic')}${verbHTML(verb, running)}<code class="ev-a chipx" data-openfile="${esc(it.path)}">${esc(relPath(it.path))}</code>` +
     `<span class="add">+${it.add || 0}</span><span class="del">−${it.del || 0}</span>${failIc(r, running)}${chev}</summary>` +
     `<div class="diff">${diffHTML(it.diff)}</div>${r?.err ? `<pre class="ev-out err">${esc(r.text)}</pre>` : ''}</details>`;
 }
@@ -1569,17 +1569,19 @@ function thinkEv(it, fr) {
 }
 
 // files a turn hands over (documents it wrote, or named in its messages): cards to preview or download
-const PRODUCT = /\.(html?|md|markdown|pdf|png|jpe?g|gif|webp|svg|csv|tsv|xlsx?|docx?)$/i;
+const PRODUCT = /\.(html?|md|markdown|pdf|png|jpe?g|gif|webp|svg|csv|tsv|xlsx?|docx?|pptx|odt|ods|odp|rtf|mp3|wav|m4a|ogg|flac|mp4|webm|mov)$/i;
 const KIND = [[/\.html?$/i, 'HTML page'], [/\.(md|markdown)$/i, 'Markdown document'], [/\.pdf$/i, 'PDF'], [/\.svg$/i, 'SVG image'],
-  [/\.(png|jpe?g|gif|webp)$/i, 'Image'], [/\.(csv|tsv)$/i, 'Table'], [/\.xlsx?$/i, 'Spreadsheet'], [/\.docx?$/i, 'Word document']];
-function fileCards(paths, qs = fileQS()) { // qs: whose files (the Terminals page's peek draws another pane's)
+  [/\.(png|jpe?g|gif|webp)$/i, 'Image'], [/\.(csv|tsv)$/i, 'Table'], [/\.(xlsx?|ods)$/i, 'Spreadsheet'], [/\.(docx?|odt|rtf)$/i, 'Word document'],
+  [/\.(pptx|odp)$/i, 'Slides'], [/\.(mp3|wav|m4a|ogg|flac)$/i, 'Audio'], [/\.(mp4|webm|mov)$/i, 'Video']];
+// Cards read through the Files roots (home and /tmp, /api/fs/raw), as the viewer they open in does (docs/files.md).
+function fileCards(paths) {
   return `<div class="fcards">${paths.map((p) => {
     const name = p.split('/').pop();
-    const raw = `/api/pane/file?${qs}&raw=1&path=${encodeURIComponent(p)}`;
+    const raw = '/api/fs/raw?path=' + encodeURIComponent(p);
     const thumb = /\.(png|jpe?g|gif|webp)$/i.test(p) ? `<img class="fcard-img" src="${raw}" alt="" loading="lazy">` : fxBadge(name);
     return `<div class="fcard" data-openfile="${esc(p)}" role="button" tabindex="0" title="Preview ${esc(name)}">${thumb}` +
       `<span class="fcard-b"><b>${esc(name)}</b><span>${esc((KIND.find(([re]) => re.test(p)) || [0, 'File'])[1])} · ${esc(relPath(p).replace(/[^/]*$/, '') || './')}</span></span>` +
-      `<a class="icon-btn ghost sm" href="${raw}" download title="Download" aria-label="Download ${esc(name)}">${ic('download2')}</a></div>`;
+      `<a class="icon-btn ghost sm" href="${raw}&dl=1" download title="Download" aria-label="Download ${esc(name)}">${ic('download2')}</a></div>`;
   }).join('')}</div>`;
 }
 
@@ -3441,35 +3443,16 @@ function closeFilesPanel() {
   $('#dr-filesbtn').setAttribute('aria-pressed', 'false');
 }
 
-// a file opens as a full overlay over the chat or terminal (the Documents list stays where it was)
-async function openFile(path) {
-  if (isHTML(path) && !EMBED && D.key) return artSide(path, path.split('/').pop(), { kind: 'pane', key: D.key, session: D.session, pane: D.pane }); // beside the chat, to mark up
-  F.path = path;
-  F.file = null;
-  $('#dr-preview').hidden = false;
-  renderPreview();
-  renderFilesPanel();
-  const r = await api(`/api/pane/file?${fileQS()}&path=${encodeURIComponent(path)}`).catch(() => ({ status: 0, error: "The panel can't be reached: try again in a moment." }));
-  if (F.path !== path) return;
-  F.file = r.status === 200 ? r : { kind: 'error', error: r.error || (r.status === 404 ? 'Not one of this session’s files (or it was deleted).' : `Error ${r.status}`) };
-  renderPreview();
-}
+// a file opens as a full overlay over the chat or terminal, in the Files viewers (web/parts/viewer.js); an HTML page
+// beside the chat, to mark up
+function openFile(path) { return cpOpenFile(path); }
 function closePreview() {
   if (!F.path) return;
   Object.assign(F, { path: '', file: null });
+  $('#dr-preview').cpClose?.(); // the viewer's own teardown: a PDF's document, a sheet's worker, an editor
   $('#dr-preview').hidden = true;
   $('#dr-preview').innerHTML = '';
   renderFilesPanel();
-}
-function fileBody(f, raw) {
-  switch (f.kind) {
-    case 'markdown': return `<div class="md pv-md">${md(f.text)}</div>`;
-    case 'html': return `<iframe class="pv-frame" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="${raw}" title="HTML preview"></iframe>`;
-    case 'image': return `<div class="pv-img"><img src="${raw}" alt=""></div>`;
-    case 'text': return `<pre class="fp-code">${hl(f.text, extOf(F.path)).map((l) => `<span class="cl">${l}</span>`).join('\n')}</pre>`;
-    case 'binary': return `<div class="empty">Binary file (${fmtB(f.size)}). <a href="${raw}" download>Download</a></div>`;
-    default: return `<div class="empty err">${esc(f.error || 'Could not open the file.')}</div>`;
-  }
 }
 // An HTML preview runs sandboxed (no storage, no network). It keeps review comments by asking us:
 // {type:'cp-comments', op:'load'|'save'} → the panel stores them in "<page>.comments.json" beside the page.
@@ -3507,20 +3490,6 @@ function askSend(fr, text) {
   });
   $('#dr-preview .pv-h').after(bar);
   $('[data-ask="yes"]', bar).focus();
-}
-function renderPreview() {
-  if (!F.path) return;
-  const raw = `/api/pane/file?${fileQS()}&raw=1&path=${encodeURIComponent(F.path)}`;
-  const name = F.path.split('/').pop();
-  const dir = relPath(F.path).replace(/[^/]*$/, '');
-  const f = F.file;
-  $('#dr-preview').innerHTML = `<header class="pv-h"><button type="button" class="icon-btn ghost sm" data-pclose aria-label="Back to the chat" title="Back (Esc)">${ic('angle-left')}</button>` +
-    `${fxBadge(name)}<div class="pv-t"><b title="${esc(F.path)}">${esc(name)}</b><span>${esc(dir)}</span></div>` +
-    `<button type="button" class="btn sm" data-fcopy>${ic('copy')}<span>Copy path</span></button>` +
-    `<a class="btn sm" href="${raw}" target="_blank" rel="noopener">${ic('arrow-up-right')}<span>Open</span></a>` +
-    `<a class="btn sm" href="${raw}" download>${ic('download2')}<span>Download</span></a>` +
-    `<button type="button" class="icon-btn ghost sm" data-pclose aria-label="Close preview" title="Close (Esc)">${IC.x}</button></header>` +
-    `<div class="pv-view${f?.kind === 'html' ? ' frame' : ''}">${f ? fileBody(f, raw) + (f.truncated ? '<div class="note pv-note">Showing the first 1 MB.</div>' : '') : `<div class="empty">${shim('Loading…')}</div>`}</div>`;
 }
 function renderFilesPanel() {
   if (!F.open) return;
