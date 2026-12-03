@@ -4,59 +4,278 @@
   "createdAt": 1795440600000,
   "cases": [
     {
-      "kind": "eval", "title": "Does the agent confirm a viewing time by text?", "run": "bench-01", "runDir": "/tmp/rewind/runs/bench-01",
-      "createdAt": 1795440600000, "state": "pass", "seconds": 18.2, "rewindSeconds": 4.1, "model": "example-model-large", "effort": "medium",
-      "moment": "2026-11-20T09:15:00Z",
-      "setup": [{"label": "Seals every door to the outside", "state": "done", "at": 0.2, "seconds": 0.8}, {"label": "Feeds the recorded text", "state": "done", "at": 1.0, "seconds": 0.6}],
-      "input": {"kind": "message", "channel": "sms", "from": "+1 555 0142", "text": "Hi, is the 2 bed on Example Road still free to view Saturday morning?"},
-      "context": [{"label": "Provider profile", "tier": "system", "chars": 3880}, {"label": "Leasing skill", "tier": "skill", "chars": 8610}],
-      "turns": [
-        {"start": 0, "seconds": 6.1, "state": "done", "tokens": 4020, "note": "Checked the listing and Saturday's viewing slots.",
-         "tools": [{"label": "Find listing", "name": "find_listing", "state": "done", "seconds": 1.4, "input": "{\"street\": \"Example Road\", \"beds\": 2}", "output": "{\"id\": \"L-301\", \"status\": \"available\"}"},
-                   {"label": "Viewing slots", "name": "viewing_slots", "state": "done", "seconds": 1.9, "input": "{\"listing\": \"L-301\", \"day\": \"Sat\"}", "output": "[\"10:00\", \"10:30\", \"11:30\"]"}]},
-        {"start": 6.1, "seconds": 7.4, "state": "done", "tokens": 3110, "note": "Booked 10:30 and confirmed by text.", "say": "Yes, it's free. I've booked you in for Saturday at 10:30.",
-         "tools": [{"label": "Book viewing", "name": "book_viewing", "state": "done", "seconds": 2.2, "input": "{\"listing\": \"L-301\", \"at\": \"Sat 10:30\"}", "output": "{\"ok\": true}"}]}
+      "kind": "eval",
+      "title": "Does the agent confirm a viewing time by text?",
+      "run": 1,
+      "runDir": "/tmp/rewind/runs/bench-01",
+      "createdAt": 1795440600000,
+      "state": "pass",
+      "seconds": 18.2,
+      "rewindSeconds": 4.1,
+      "model": "example-model-large",
+      "effort": "medium",
+      "moment": "Nov 20, 09:15 UTC",
+      "setup": [
+        {
+          "label": "Seals every door to the outside",
+          "state": "done",
+          "at": 0.2,
+          "seconds": 0.8
+        },
+        {
+          "label": "Feeds the recorded text",
+          "state": "done",
+          "at": 1.0,
+          "seconds": 0.6
+        }
       ],
-      "output": [{"channel": "sms", "to": "+1 555 0142", "text": "Yes, the 2 bed on Example Road is free. You're booked for Saturday at 10:30. Reply here if you need to move it."}]
+      "input": {
+        "kind": "message",
+        "channel": "sms",
+        "text": "Hi, is the 2 bed on Example Road still free to view Saturday morning?",
+        "from": "Lead"
+      },
+      "context": [
+        {
+          "label": "Provider profile",
+          "tier": "system",
+          "chars": 3880
+        },
+        {
+          "label": "Leasing skill",
+          "tier": "skill",
+          "chars": 8610
+        }
+      ],
+      "turns": [
+        {
+          "start": 0,
+          "seconds": 6.1,
+          "state": "done",
+          "tokens": 4020,
+          "note": "Checked the listing and Saturday's viewing slots.",
+          "tools": [
+            {
+              "label": "Find listing",
+              "name": "find_listing",
+              "state": "done",
+              "seconds": 1.4,
+              "input": "{\"street\": \"Example Road\", \"beds\": 2}",
+              "output": "{\"id\": \"L-301\", \"status\": \"available\"}"
+            },
+            {
+              "label": "Viewing slots",
+              "name": "viewing_slots",
+              "state": "done",
+              "seconds": 1.9,
+              "input": "{\"listing\": \"L-301\", \"day\": \"Sat\"}",
+              "output": "[\"10:00\", \"10:30\", \"11:30\"]"
+            }
+          ]
+        },
+        {
+          "start": 6.1,
+          "seconds": 7.4,
+          "state": "done",
+          "tokens": 3110,
+          "note": "Booked 10:30 and confirmed by text.",
+          "say": "Yes, it's free. I've booked you in for Saturday at 10:30.",
+          "tools": [
+            {
+              "label": "Book viewing",
+              "name": "book_viewing",
+              "state": "done",
+              "seconds": 2.2,
+              "input": "{\"listing\": \"L-301\", \"at\": \"Sat 10:30\"}",
+              "output": "{\"ok\": true}"
+            }
+          ]
+        }
+      ],
+      "output": [
+        {
+          "channel": "sms",
+          "to": "Sms to +1 555 0142",
+          "text": "Yes, the 2 bed on Example Road is free. You're booked for Saturday at 10:30. Reply here if you need to move it."
+        }
+      ]
     },
     {
-      "kind": "eval", "title": "Does the agent chase a missing gas certificate?", "run": "bench-02", "runDir": "/tmp/rewind/runs/bench-02",
-      "createdAt": 1795440660000, "state": "fail", "why": "It emailed the landlord but never created the follow-up, so nothing chases the certificate again.",
-      "seconds": 22.9, "rewindSeconds": 4.4, "model": "example-model-large", "effort": "medium",
-      "moment": "2026-11-21T08:00:00Z",
-      "input": {"kind": "scheduled", "channel": "system", "text": "Scheduled wake-up: compliance check for 7 Example Close."},
+      "kind": "eval",
+      "title": "Does the agent chase a missing gas certificate?",
+      "run": 1,
+      "runDir": "/tmp/rewind/runs/bench-02",
+      "createdAt": 1795440660000,
+      "state": "fail",
+      "why": "It emailed the landlord but never created the follow-up, so nothing chases the certificate again.",
+      "seconds": 22.9,
+      "rewindSeconds": 4.4,
+      "model": "example-model-large",
+      "effort": "medium",
+      "moment": "Nov 21, 08:00 UTC",
+      "input": {
+        "kind": "scheduled",
+        "channel": "system",
+        "text": "Scheduled wake-up: compliance check for 7 Example Close.",
+        "from": "System"
+      },
       "turns": [
-        {"start": 0, "seconds": 9.0, "state": "done", "tokens": 4470, "note": "Found the gas certificate expired last week.",
-         "tools": [{"label": "Compliance", "name": "get_compliance", "state": "done", "seconds": 2.6, "input": "{\"property\": \"7 Example Close\"}", "output": "{\"gas_safety\": {\"expires\": \"2026-11-14\"}}"}]},
-        {"start": 9.0, "seconds": 10.8, "state": "failed", "tokens": 3980, "note": "Emailed the landlord; the follow-up call failed.",
-         "tools": [{"label": "Email landlord", "name": "send_message", "state": "done", "seconds": 1.7, "input": "{\"channel\": \"email\", \"to\": \"landlord@example.com\"}", "output": "{\"sent\": true}"},
-                   {"label": "Schedule follow-up", "name": "schedule_followup", "state": "failed", "seconds": 0.4, "input": "{\"in_days\": \"three\"}", "output": "error: in_days must be an integer"}]}
+        {
+          "start": 0,
+          "seconds": 9.0,
+          "state": "done",
+          "tokens": 4470,
+          "note": "Found the gas certificate expired last week.",
+          "tools": [
+            {
+              "label": "Compliance",
+              "name": "get_compliance",
+              "state": "done",
+              "seconds": 2.6,
+              "input": "{\"property\": \"7 Example Close\"}",
+              "output": "{\"gas_safety\": {\"expires\": \"2026-11-14\"}}"
+            }
+          ]
+        },
+        {
+          "start": 9.0,
+          "seconds": 10.8,
+          "state": "failed",
+          "tokens": 3980,
+          "note": "Emailed the landlord; the follow-up call failed.",
+          "tools": [
+            {
+              "label": "Email landlord",
+              "name": "send_message",
+              "state": "done",
+              "seconds": 1.7,
+              "input": "{\"channel\": \"email\", \"to\": \"landlord@example.com\"}",
+              "output": "{\"sent\": true}"
+            },
+            {
+              "label": "Schedule follow-up",
+              "name": "schedule_followup",
+              "state": "failed",
+              "seconds": 0.4,
+              "input": "{\"in_days\": \"three\"}",
+              "output": "error: in_days must be an integer"
+            }
+          ]
+        }
       ],
-      "output": [{"channel": "email", "to": "landlord@example.com", "subject": "Gas safety certificate for 7 Example Close",
-                  "html": "<p style=\"font-family:Arial,sans-serif\">Hello,</p><p style=\"font-family:Arial,sans-serif\">The gas safety certificate for <b>7 Example Close</b> expired on 14 November. Could you send the new one, or tell us when the check is booked?</p>"}]
+      "output": [
+        {
+          "channel": "email",
+          "to": "Email to landlord@example.com",
+          "subject": "Gas safety certificate for 7 Example Close",
+          "html": "<p style=\"font-family:Arial,sans-serif\">Hello,</p><p style=\"font-family:Arial,sans-serif\">The gas safety certificate for <b>7 Example Close</b> expired on 14 November. Could you send the new one, or tell us when the check is booked?</p>",
+          "address": "landlord@example.com"
+        }
+      ]
     },
     {
-      "kind": "eval", "title": "Does the agent answer a rent question on chat?", "run": "bench-03", "runDir": "/tmp/rewind/runs/bench-03",
-      "createdAt": 1795440720000, "state": "partly", "why": "The balance was right, but it did not say when the next payment is due.",
-      "seconds": 12.7, "model": "example-model-large", "effort": "low",
-      "input": {"kind": "message", "channel": "chat", "name": "Alex Renter", "text": "How much do I still owe for November?"},
+      "kind": "eval",
+      "title": "Does the agent answer a rent question on chat?",
+      "run": 1,
+      "runDir": "/tmp/rewind/runs/bench-03",
+      "createdAt": 1795440720000,
+      "state": "partly",
+      "why": "The balance was right, but it did not say when the next payment is due.",
+      "seconds": 12.7,
+      "model": "example-model-large",
+      "effort": "low",
+      "input": {
+        "kind": "message",
+        "channel": "chat",
+        "text": "How much do I still owe for November?",
+        "from": "Tenant"
+      },
       "turns": [
-        {"start": 0, "seconds": 8.3, "state": "done", "tokens": 2950, "note": "Read the ledger and gave the balance.", "say": "You have 120.00 left to pay for November.",
-         "tools": [{"label": "Ledger", "name": "get_ledger", "state": "done", "seconds": 2.0, "input": "{\"tenant\": \"T-77\", \"month\": \"2026-11\"}", "output": "{\"due\": 950, \"paid\": 830}"}]}
+        {
+          "start": 0,
+          "seconds": 8.3,
+          "state": "done",
+          "tokens": 2950,
+          "note": "Read the ledger and gave the balance.",
+          "say": "You have 120.00 left to pay for November.",
+          "tools": [
+            {
+              "label": "Ledger",
+              "name": "get_ledger",
+              "state": "done",
+              "seconds": 2.0,
+              "input": "{\"tenant\": \"T-77\", \"month\": \"2026-11\"}",
+              "output": "{\"due\": 950, \"paid\": 830}"
+            }
+          ]
+        }
       ],
-      "output": [{"channel": "chat", "to": "Alex Renter", "text": "You have 120.00 left to pay for November."}]
+      "output": [
+        {
+          "channel": "chat",
+          "to": "Chat to Alex Renter",
+          "text": "You have 120.00 left to pay for November."
+        }
+      ]
     },
     {
-      "kind": "eval", "title": "Does the agent pass an urgent leak to the on-call manager?", "run": "bench-04", "runDir": "/tmp/rewind/runs/bench-04",
-      "createdAt": 1795440780000, "state": "pass", "seconds": 15.4, "model": "example-model-large", "effort": "medium",
-      "input": {"kind": "call", "channel": "phone", "from": "+1 555 0177", "text": "Water is coming through the kitchen ceiling."},
+      "kind": "eval",
+      "title": "Does the agent pass an urgent leak to the on-call manager?",
+      "run": 1,
+      "runDir": "/tmp/rewind/runs/bench-04",
+      "createdAt": 1795440780000,
+      "state": "pass",
+      "seconds": 15.4,
+      "model": "example-model-large",
+      "effort": "medium",
+      "input": {
+        "kind": "call",
+        "channel": "phone",
+        "text": "Water is coming through the kitchen ceiling.",
+        "from": "Tenant"
+      },
       "turns": [
-        {"start": 0, "seconds": 5.2, "state": "done", "tokens": 3300, "note": "Found the on-call manager.",
-         "tools": [{"label": "On-call", "name": "get_on_call", "state": "done", "seconds": 1.0, "input": "{}", "output": "{\"name\": \"Duty Manager\"}"}]},
-        {"start": 5.2, "seconds": 6.0, "state": "done", "tokens": 2700, "note": "Handed the leak to the on-call manager.",
-         "tools": [{"label": "Hand off", "name": "add_note", "state": "done", "seconds": 0.7, "input": "{\"task\": \"on-call\"}", "output": "{\"ok\": true}"}]}
+        {
+          "start": 0,
+          "seconds": 5.2,
+          "state": "done",
+          "tokens": 3300,
+          "note": "Found the on-call manager.",
+          "tools": [
+            {
+              "label": "On-call",
+              "name": "get_on_call",
+              "state": "done",
+              "seconds": 1.0,
+              "input": "{}",
+              "output": "{\"name\": \"Duty Manager\"}"
+            }
+          ]
+        },
+        {
+          "start": 5.2,
+          "seconds": 6.0,
+          "state": "done",
+          "tokens": 2700,
+          "note": "Handed the leak to the on-call manager.",
+          "tools": [
+            {
+              "label": "Hand off",
+              "name": "add_note",
+              "state": "done",
+              "seconds": 0.7,
+              "input": "{\"task\": \"on-call\"}",
+              "output": "{\"ok\": true}"
+            }
+          ]
+        }
       ],
-      "output": [{"channel": "note", "to": "on-call", "text": "Urgent leak through the kitchen ceiling at 3 Example Mews. Caller is on +1 555 0177."}]
+      "output": [
+        {
+          "to": "task 4188",
+          "text": "[Routed from task 4180] Urgent leak through the kitchen ceiling at 3 Example Mews. Caller is on +1 555 0177."
+        }
+      ]
     }
   ]
 }

@@ -1,7 +1,7 @@
 /* replay.css: the cp:replay cards (web/parts/comp-replay.js). The eval card sits on the chat's dark ground; the run
    card is white, as in the rewind tools' own cards. State colours: running blue, done green, waiting grey, failed red
    (and partly amber, open a blue ring). */
-.rp { --rp-run: #3B82F6; --rp-done: #22C55E; --rp-wait: #9CA3AF; --rp-fail: #DC2626; --rp-part: #F59E0B; font-size: 0.8125rem; line-height: 1.45; }
+.rp { --rp-run: #3B82F6; --rp-done: #22C55E; --rp-wait: #9CA3AF; --rp-fail: #DC2626; --rp-part: #F59E0B; font-size: 0.8125rem; line-height: 1.45; min-width: 0; }
 .rp details > summary { list-style: none; cursor: pointer; }
 .rp details > summary::-webkit-details-marker { display: none; }
 .rp-m { display: inline-block; flex: 0 0 auto; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--rp-wait); }
@@ -48,7 +48,6 @@
 .rp-h { font-weight: 600; color: var(--text); flex: 0 0 auto; }
 .rp-sec > summary > .rp-sub { flex: 1 1 auto; } /* pushes the chevron right when the row has no figures */
 .rp-sb { padding: 0 0.75rem 0.625rem; display: flex; flex-direction: column; gap: 0.25rem; }
-.rp-mo { margin: 0 0 0.25rem; color: var(--text); }
 .rp-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.1875rem 0; }
 .rp-ctx { padding: 0.25rem 0.5rem; }
 
@@ -65,7 +64,10 @@
 .rp-tool > summary { display: flex; align-items: center; gap: 0.5rem; padding: 0.3125rem 0.5rem; border-radius: 0.5rem; }
 .rp-tool > summary:hover, .rp-tool[open] > summary { background: rgba(255, 255, 255, .04); }
 .rp-tool code { color: var(--faint); font: 0.7188rem "Geist Mono", ui-monospace, monospace; }
-.rp-tl { color: var(--text); flex: 0 0 auto; }
+/* a tool row's label and name give way first on a narrow pane, so its figures and chevron stay inside the card */
+.rp-tool > summary > code, .rp-tl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-tl { color: var(--text); flex: 0 1 auto; }
+.rp-tool > summary > code { flex: 0 4 auto; } /* the tool's code name goes before its label */
 .rp-tb { padding: 0 0.5rem 0.5rem 1.5rem; }
 .rp-inner { margin-left: -0.5rem; }
 
@@ -111,7 +113,8 @@
 .rp-ov { padding: 0.5rem 0.75rem; border-radius: 0.5rem; background: #f9fafb; color: #4b5563; }
 .rp-view { display: flex; flex-direction: column; gap: 0.875rem; }
 .rp-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0.25rem; }
-.rp-steps li { display: grid; grid-template-columns: 1.375rem 1.5rem minmax(8rem, max-content) minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; padding: 0.25rem 0; border-bottom: 1px solid #f3f4f6; }
+.rp-steps li { display: grid; grid-template-columns: 1.375rem 1.5rem minmax(0, max-content) minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; padding: 0.25rem 0; border-bottom: 1px solid #f3f4f6; }
+.rp-steps li > b { min-width: 0; overflow-wrap: anywhere; }
 .rp-sn { width: 1.375rem; height: 1.375rem; display: grid; place-items: center; border-radius: 50%; background: #eff6ff; color: #1d4ed8; font-size: 0.6875rem; font-weight: 700; }
 .rp-si { text-align: center; }
 .rp-sd { color: #4b5563; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -123,7 +126,7 @@
 .rp-axis .rp-tr { height: 100%; background: none; }
 .rp-axis .rp-tr span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .rp-axis .rp-tr span:first-child { transform: none; } .rp-axis .rp-tr span:nth-child(5) { transform: translateX(-100%); }
-.rp-smk { position: absolute; bottom: 0.125rem; transform: translateX(-50%); width: 1rem; height: 1rem; display: grid; place-items: center; border-radius: 50%; background: #eff6ff; color: #1d4ed8; font-size: 0.625rem; }
+.rp-smk { position: absolute; bottom: 0.125rem; transform: translateX(-50%); min-width: 1rem; height: 1rem; padding: 0 0.1875rem; box-sizing: border-box; display: grid; place-items: center; border-radius: 99px; white-space: nowrap; background: #eff6ff; color: #1d4ed8; font-size: 0.625rem; }
 .rp-tr { position: relative; height: 1.375rem; background-image: linear-gradient(90deg, #eef0f3 1px, transparent 1px); background-size: 25% 100%; }
 .rp-lg { margin: 0.5rem 0 0.125rem; color: #6b7280; font-size: 0.6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
 .rp-lane > summary { padding: 0.0625rem 0; border-radius: 0.375rem; }
@@ -137,10 +140,13 @@
 .rp-now b { position: absolute; top: 0; right: 0.375rem; white-space: nowrap; padding: 0 0.25rem; border-radius: 0.25rem; background: var(--rp-run); color: #fff; font-size: 0.625rem; }
 .rp-lx { position: relative; z-index: 2; margin: 0.25rem 0 0.5rem var(--lw); padding: 0.5rem 0.75rem; border-radius: 0.5rem; background: #f9fafb; box-shadow: 0 0 0 1px #e5e7eb; }
 .rp-lx > b { display: block; margin-bottom: 0.25rem; }
+/* a lane's runs: long call inputs and replies wrap inside the card instead of widening it */
+.rp-r1, .rp-u, .rp-c1 { min-width: 0; overflow-wrap: anywhere; }
 .rp-r1 { padding: 0.25rem 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
-.rp-r1 > p, .rp-r1 > pre, .rp-r1 > .rp-u { flex: 1 0 100%; margin: 0; }
+.rp-r1 > p, .rp-r1 > pre, .rp-r1 > .rp-u { flex: 1 0 100%; min-width: 0; margin: 0; }
 .rp-u { padding-left: 0.875rem; }
-.rp-c1 { display: flex; align-items: center; gap: 0.375rem; padding: 0.125rem 0; }
+.rp-c1 { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.375rem; padding: 0.125rem 0; }
+.rp-c1 .rp-sub { white-space: normal; }
 .rp-c1 code { font: 0.6875rem "Geist Mono", ui-monospace, monospace; color: #1d4ed8; }
 .rp-err { color: #b91c1c; background: #fef2f2; }
 .rp-errt { color: #b91c1c; }
@@ -156,4 +162,14 @@
 .rp-dlg::backdrop { background: rgba(0, 0, 0, .6); }
 .rp-dlg .rp-runc { min-height: 100%; }
 .rp-dlg .rp-chart { --lw: 16rem; }
-@media (max-width: 640px) { .rp-chart { --lw: 7.5rem; } .rp-steps li { grid-template-columns: 1.375rem 1.5rem minmax(0, 1fr) auto; } .rp-sd { display: none; } .rp-stats { display: none; } }
+/* a phone: the same specificity as the large view's rule, so it wins there too; the opened lane uses the full
+   width; the header wraps; the axis keeps only its two end labels */
+@media (max-width: 640px) {
+  .rp-chart, .rp-dlg .rp-chart { --lw: 7.5rem; }
+  .rp-lx { margin-left: 0; }
+  .rp-steps li { grid-template-columns: 1.375rem 1.5rem minmax(0, 1fr) auto; }
+  .rp-sd, .rp-stats { display: none; }
+  .rp-rh { flex-wrap: wrap; }
+  .rp-rt { flex: 1 1 12rem; white-space: normal; }
+  .rp-axis .rp-tr span:nth-child(2), .rp-axis .rp-tr span:nth-child(3), .rp-axis .rp-tr span:nth-child(4) { display: none; }
+}

@@ -21,27 +21,48 @@ function frame(name, n) {
 
 test('clipCard cuts strings and lists to the producer limits, by field name', () => {
   const long = (n) => 'x'.repeat(n);
+  const many = (n, f) => Array.from({ length: n }, f);
+  // an eval card: the eval writer's own table (rewind/eval_snap.py _MOST and _MOST_ITEMS)
   const c = R.clipCard({
-    kind: 'eval', alerts: Array.from({ length: 50 }, () => long(500)),
-    turns: Array.from({ length: 90 }, () => ({ tools: [{ input: long(30000), output: long(30000) }] })),
-    output: Array.from({ length: 20 }, () => ({ html: long(70000), text: 'hi' })),
-    context: Array.from({ length: 100 }, () => ({ label: 'p' })),
-    cases: Array.from({ length: 70 }, () => ({ state: 'done' })),
+    kind: 'eval', title: long(700), moment: long(90), step: long(300), alerts: many(50, () => long(500)),
+    turns: many(90, () => ({ say: long(700), reasoning: long(5000), note: long(400),
+      tools: many(45, () => ({ label: long(300), name: long(100), input: long(30000), output: long(30000), calls: many(45, () => ({ name: 'x' })) })) })),
+    output: many(20, () => ({ html: long(70000), text: 'hi', subject: long(300), to: long(300), from: long(100), address: long(300) })),
+    context: many(100, () => ({ label: 'p', text: long(7000) })),
+    cases: many(70, () => ({ state: 'done', title: long(700) })),
+    custom: long(30000),
   });
+  const len = (s) => s.length;
+  assert.deepStrictEqual([c.title, c.moment, c.step].map(len), [600, 60, 200]);
   assert.strictEqual(c.alerts.length, 40);
   assert.strictEqual(c.alerts[0].length, 400);
   assert.ok(c.alerts[0].endsWith('…'));
   assert.strictEqual(c.turns.length, 80);
-  assert.strictEqual(c.turns[0].tools[0].output.length, 20000, 'a tool output string is not the output list');
+  const t = c.turns[0];
+  assert.deepStrictEqual([t.say, t.reasoning, t.note].map(len), [600, 4000, 300]);
+  assert.strictEqual(t.tools.length, 40);
+  assert.deepStrictEqual([t.tools[0].label, t.tools[0].name, t.tools[0].input, t.tools[0].output].map(len), [200, 80, 6000, 6000],
+    'a tool output string is not the output list');
+  assert.strictEqual(t.tools[0].calls.length, 40);
   assert.strictEqual(c.output.length, 12);
-  assert.strictEqual(c.output[0].html.length, 60000);
-  assert.strictEqual(c.output[0].text, 'hi');
+  const o = c.output[0];
+  assert.deepStrictEqual([o.html, o.subject, o.to, o.from, o.address].map(len), [60000, 200, 200, 80, 200]);
+  assert.strictEqual(o.text, 'hi');
   assert.strictEqual(c.context.length, 80);
+  assert.strictEqual(c.context[0].text.length, 6000);
   assert.strictEqual(c.cases.length, 60);
-  const r = R.clipCard({ kind: 'run', tasks: [{ runs: [{ err: long(20000), turns: [{ calls: [{ out: long(300), in: [['k', long(30000)]] }] }] }] }] });
-  assert.strictEqual(r.tasks[0].runs[0].err.length, 19000);
-  assert.strictEqual(r.tasks[0].runs[0].turns[0].calls[0].out.length, 200);
-  assert.strictEqual(r.tasks[0].runs[0].turns[0].calls[0].in[0][1].length, 20000);
+  assert.strictEqual(c.cases[0].title.length, 600, 'a benchmark\'s cases take the eval table too');
+  assert.strictEqual(c.custom.length, 20000, 'a field the table does not name gets the default');
+  // a run card: what the run writer cuts, and the defaults; its task names and turn notes keep their length
+  const r = R.clipCard({ kind: 'run', tasks: [{ name: long(110), runs: [{ err: long(20000), turns: [{ note: long(800),
+    calls: many(45, () => ({ out: long(300), in: [['k', long(30000)]] })) }] }] }] });
+  const run = r.tasks[0].runs[0];
+  assert.strictEqual(r.tasks[0].name.length, 110);
+  assert.strictEqual(run.err.length, 19000);
+  assert.strictEqual(run.turns[0].note.length, 800);
+  assert.strictEqual(run.turns[0].calls.length, 45);
+  assert.strictEqual(run.turns[0].calls[0].out.length, 200);
+  assert.strictEqual(run.turns[0].calls[0].in[0][1].length, 20000);
   assert.deepStrictEqual(R.clipCard({ n: 3, b: true, z: null }), { n: 3, b: true, z: null });
 });
 
@@ -71,28 +92,75 @@ test('nextPoll: fast while live, slow for ten minutes after the last change, the
   assert.deepStrictEqual([R.FAST, R.SLOW, R.AFTER], [1000, 20000, 600000]);
 });
 
-test('runZero: origin, else the started mark, else createdAt', () => {
-  assert.strictEqual(R.runZero({ origin: 5, createdAt: 1, steps: [{ label: 'Started', at: 3 }] }), 5);
-  assert.strictEqual(R.runZero({ createdAt: 1, steps: [{ label: 'Read', at: 2 }, { icon: 'started', at: 3 }] }), 3);
-  assert.strictEqual(R.runZero({ createdAt: 1, steps: [{ label: 'Read', at: 2 }] }), 1);
+test('runClock: seconds from the run\'s zero, by origin, else a dated started mark, else createdAt', () => {
+  const wall = 1795528800000 + 90e3; // 90 s after a zero at 1795528800 s
+  assert.strictEqual(R.runClock({ origin: 1795528800, createdAt: 1, steps: [] }, wall), 90, 'origin is epoch seconds');
+  const started = { createdAt: 1, steps: [{ label: 'Read', at: 2 }, { icon: 'started', at: 10, when: '2026-11-24T14:00:10Z' }] };
+  assert.strictEqual(R.runClock(started, Date.parse('2026-11-24T14:01:40Z')), 100, 'the mark\'s wall time less its at');
+  const undated = { createdAt: 1795528800000 - 5e3, steps: [{ label: 'Started', at: 0, when: '24 Nov, 14:00' }] };
+  assert.strictEqual(R.runClock(undated, wall), 95, 'a mark without a full date falls back to createdAt');
+  assert.strictEqual(R.runClock({ createdAt: wall }, wall), 0);
 });
 
-test('timeline: bars, steps, the now line and the axis end, in ms from the zero', () => {
-  const card = { kind: 'run', live: true, origin: 10000, createdAt: 0,
-    steps: [{ label: 'a', at: 11000, tasks: ['t1'] }],
-    tasks: [{ id: 't1', depth: 0, st: 'done', runs: [{ st: 'done', at: 12000, sec: 3 }] },
-      { id: 't2', depth: 0, st: 'run', runs: [{ st: 'run', at: 14000, sec: 1 }] }] };
-  const t = R.timeline(card, 30000);
-  assert.strictEqual(t.zero, 10000);
-  assert.strictEqual(t.now, 20000);
-  assert.deepStrictEqual(t.lanes[0].bars, [{ from: 2000, to: 5000, st: 'done' }]);
-  assert.deepStrictEqual(t.lanes[1].bars, [{ from: 4000, to: 20000, st: 'run' }], 'a running bar reaches the now line');
-  assert.deepStrictEqual(t.steps, [{ n: 1, at: 1000 }]);
-  assert.strictEqual(t.end, 20000);
-  const ended = R.timeline({ ...card, live: false }, 30000);
+test('timeline: bars, steps, the now line and the axis end, in seconds from the zero', () => {
+  // the run writer's shape: every at is seconds from the zero, sec is seconds, only createdAt is epoch ms
+  const created = 1795528800000;
+  const card = { kind: 'run', live: true, createdAt: created,
+    steps: [{ label: 'a', at: 1, tasks: [1] }, { label: 'b', at: null, tasks: [] }],
+    tasks: [{ id: 1, depth: 0, st: 'done', runs: [{ st: 'done', at: 2, sec: 3 }] },
+      { id: 2, depth: 0, st: 'run', runs: [{ st: 'run', at: 4, sec: 1 }] }] };
+  const t = R.timeline(card, created + 20e3);
+  assert.strictEqual(t.now, 20, 'clocked from createdAt');
+  assert.deepStrictEqual(t.lanes[0].bars, [{ from: 2, to: 5, st: 'done' }]);
+  assert.deepStrictEqual(t.lanes[1].bars, [{ from: 4, to: 20, st: 'run' }], 'a running bar reaches the now line');
+  assert.deepStrictEqual(t.steps, [{ n: 1, at: 1 }, { n: 2, at: null }]);
+  assert.strictEqual(t.end, 20);
+  const late = R.timeline({ ...card, createdAt: created + 18e3, tasks: [{ id: 2, st: 'run', runs: [{ st: 'run', at: 4, sec: 30 }] }] }, created + 20e3);
+  assert.strictEqual(late.now, 34, 'a writer started after the run never puts the now line before a running bar\'s end');
+  const ended = R.timeline({ ...card, live: false }, created + 20e3);
   assert.strictEqual(ended.now, null);
-  assert.deepStrictEqual(ended.lanes[1].bars, [{ from: 4000, to: 5000, st: 'run' }]);
-  assert.strictEqual(ended.end, 5000);
+  assert.deepStrictEqual(ended.lanes[1].bars, [{ from: 4, to: 5, st: 'run' }]);
+  assert.strictEqual(ended.end, 5);
+  // the fixture, as the run writer writes it: the axis spans its runs, not epoch time
+  const run = fixture('run.json'), f = R.timeline(run, Date.now());
+  assert.strictEqual(f.end, 2000);
+  assert.ok(f.lanes.every((l) => l.bars.every((b) => b.from >= 0 && b.to <= 2000)));
+  assert.deepStrictEqual(R.rel(-40), '−40s');
+  assert.deepStrictEqual(R.rel(185), '+3m 05s');
+});
+
+test('markGroups: step marks too close to tell apart share one mark', () => {
+  const steps = [{ n: 1, at: 0 }, { n: 2, at: 2 }, { n: 3, at: 50 }, { n: 4, at: null }, { n: 5, at: 100 }];
+  assert.deepStrictEqual(R.markGroups(steps, 100), [{ p: 0, ns: [1, 2] }, { p: 50, ns: [3] }, { p: 100, ns: [5] }]);
+});
+
+test('iconOf: the run writer\'s icon names become a logo or a glyph, never the raw name', () => {
+  const c = { logos: { appfolio: 'data:image/svg+xml;base64,PHN2Zy8+' } };
+  assert.deepStrictEqual(R.iconOf(c, 'L:appfolio'), { src: c.logos.appfolio });
+  assert.deepStrictEqual(R.iconOf(c, 'L:gmail'), { glyph: '✉️' }, 'a logo the card does not carry');
+  for (const name of ['plug', 'spark', 'users', 'mail', 'clock', 'drive', 'cal', 'voice', 'home', 'file', 'chat', 'key', 'tool', 'coin', 'phone', 'list', 'tune', 'q']) {
+    const { glyph } = R.iconOf(c, name);
+    assert.ok(glyph && glyph !== '•' && !/[a-z]/i.test(glyph), name);
+  }
+  assert.deepStrictEqual(R.iconOf(c, 'nonsense'), { glyph: '•' });
+  assert.deepStrictEqual(R.iconOf({ logos: { x: 'javascript:alert(1)' } }, 'L:x'), { glyph: '•' }, 'only data: images');
+  const run = fixture('run.json');
+  assert.ok(run.steps.every((s) => R.iconOf(run, s.icon).src || R.iconOf(run, s.icon).glyph !== '•'), 'every fixture icon resolves');
+});
+
+test('isHand: a routed note, by its text or its receiver; the channel is a fallback', () => {
+  assert.ok(R.isHand({ text: '[Routed from task 4120] booked', to: 'Email to x' }));
+  assert.ok(R.isHand({ text: 'booked', to: 'task 4127', channel: 'email' }));
+  assert.ok(R.isHand({ text: 'booked', channel: 'note' }));
+  assert.ok(!R.isHand({ text: 'Your engineer is booked.', to: 'Sms to +1 555 0100', channel: 'sms' }));
+  const out = fixture('eval-case.json').output;
+  assert.deepStrictEqual(out.map(R.isHand), [false, false, true], 'the fixture\'s routed note is a hand-off');
+});
+
+test('mailHeight: a narrower frame is taller, within bounds', () => {
+  const wide = R.mailHeight(300, 6, 1000), chat = R.mailHeight(300, 6, 600), phone = R.mailHeight(300, 6, 320);
+  assert.ok(wide < chat && chat < phone, `${wide} ${chat} ${phone}`);
+  assert.ok(R.mailHeight(1e6, 0, 600) <= 640);
 });
 
 test('lanesOf puts each step\'s tasks, with their children, under it; the rest last', () => {
@@ -101,22 +169,22 @@ test('lanesOf puts each step\'s tasks, with their children, under it; the rest l
   assert.deepStrictEqual(R.lanesOf(card).map((l) => `${l.task.id}@${l.step}`), ['b@0', 'b1@0', 'a@1', 'a1@1', 'a11@1', 'c@null']);
   const run = fixture('run.json');
   assert.strictEqual(R.lanesOf(run).length, run.tasks.length, 'every task gets one lane');
-  assert.deepStrictEqual(R.runCounts(run), { done: 9, run: 0, open: 1, wait: 1, fail: 1, part: 0 });
+  assert.deepStrictEqual(R.runCounts(run), { done: 11, run: 0, open: 1, wait: 1, fail: 1, part: 0 });
 });
 
 test('benchmark: summary, and failed cases first once it has ended', () => {
   const b = fixture('eval-bench.json');
   const s = R.benchSummary(b);
   assert.deepStrictEqual([s.done, s.total, s.turns, s.tools, s.model, s.state], [4, 4, 7, 9, 'example-model-large', 'fail']);
-  assert.deepStrictEqual(R.benchOrder(b).map((x) => x.c.run), ['bench-02', 'bench-01', 'bench-03', 'bench-04']);
+  const dirs = (xs) => xs.map((x) => x.c.runDir.split('/').pop());
+  assert.deepStrictEqual(dirs(R.benchOrder(b)), ['bench-02', 'bench-01', 'bench-03', 'bench-04']);
   const live = frame('eval-bench.json', 3);
   assert.ok(R.isLive(live));
-  assert.deepStrictEqual(R.benchOrder(live).map((x) => x.c.run), ['bench-01', 'bench-02', 'bench-03', 'bench-04'], 'file order while it runs');
+  assert.deepStrictEqual(dirs(R.benchOrder(live)), ['bench-01', 'bench-02', 'bench-03', 'bench-04'], 'file order while it runs');
 });
 
 test('row ids stay the same rows from frame to frame', () => {
-  const ids = (card, pre = '') => new Map((card.turns || []).flatMap((t, i) => [[R.turnId(pre, i), t.start],
-    ...(t.tools || []).map((x, j) => [R.toolId(pre, i, j), x.label + x.input])]));
+  const ids = (card, pre = '') => new Map((card.turns || []).flatMap((t, i) => (t.tools || []).map((x, j) => [R.toolId(pre, i, j), x.label + x.input])));
   const early = frame('eval-case.json', 2), done = frame('eval-case.json', -1);
   assert.strictEqual(early.state, 'running');
   assert.strictEqual(done.state, 'pass');
@@ -126,27 +194,39 @@ test('row ids stay the same rows from frame to frame', () => {
   const bench = [frame('eval-bench.json', 2), frame('eval-bench.json', -1)];
   const byTitle = (card) => new Map(card.cases.map((c, i) => [c.title, R.caseId(c, i)]));
   assert.deepStrictEqual(byTitle(bench[0]), byTitle(bench[1]));
+  assert.strictEqual(new Set(byTitle(bench[1]).values()).size, bench[1].cases.length, 'every case of a benchmark has its own id (each one\'s run is 1)');
   const lanes = (card) => R.lanesOf(card).map((l, i) => R.laneId(l.task, i));
   assert.deepStrictEqual(lanes(frame('run.json', 0)).sort(), lanes(frame('run.json', -1)).sort());
 });
 
-test('replay-frames rebases a run so its moment is now, and finishes with the card as written', () => {
+test('replay-frames moves only createdAt to now; a run card\'s times stay seconds from its zero', () => {
   const run = fixture('run.json');
-  const mid = frame('run.json', 4);
+  const before = Date.now(), mid = frame('run.json', 4), after = Date.now();
   assert.strictEqual(mid.live, true);
-  assert.ok(!('__at' in mid));
+  assert.ok(!('__at' in mid) && !('origin' in mid));
+  const T = 0.45 * 2000; // frame 4 of 10 over the fixture's 2,000 s
+  assert.ok(mid.createdAt >= before - T * 1000 && mid.createdAt <= after - T * 1000, 'createdAt is T seconds ago');
   const t = R.timeline(mid, Date.now());
-  assert.ok(t.now >= 0 && t.now <= t.end, 'the now line sits on the axis');
+  assert.ok(Math.abs(t.now - T) < 5, `the now line is at the frame's moment (${t.now})`);
+  assert.ok(t.now <= t.end);
   assert.ok(mid.tasks.some((x) => x.st === 'wait'), 'later tasks have not started');
+  assert.ok(mid.tasks.some((x) => x.st === 'run'), 'a task is running');
+  assert.deepStrictEqual(mid.steps.map((s) => s.label), run.steps.map((s) => s.label), 'steps keep their numbers');
+  assert.ok(mid.steps.some((s, i) => s.at == null && run.steps[i].at != null), 'a step not reached yet has no time');
+  for (const [i, s] of mid.steps.entries()) if (s.at != null) assert.strictEqual(s.at, run.steps[i].at, 'relative times stay as written');
   const last = frame('run.json', -1);
   assert.strictEqual(last.live, false);
-  assert.deepStrictEqual(last.tasks.map((x) => x.st), run.tasks.map((x) => x.st));
-  assert.strictEqual(last.steps[1].at - last.origin, run.steps[1].at - run.origin, 'times keep their distance from the origin');
+  assert.deepStrictEqual(last.tasks, run.tasks);
+  assert.deepStrictEqual(last.memory, run.memory);
+  assert.deepStrictEqual(last.steps, run.steps);
 });
 
 test('formatting helpers', () => {
   assert.deepStrictEqual([0.4, 12.7, 185, 3725, null].map(R.fmtS), ['0.4s', '12s', '3m 05s', '1h 02m', '']);
   assert.strictEqual(R.fmtMoment('2026-11-24T14:00:00Z'), 'Nov 24, 14:00 UTC');
+  assert.strictEqual(R.fmtMoment(Date.parse('2026-11-24T14:00:00Z')), 'Nov 24, 14:00 UTC');
+  assert.strictEqual(R.fmtMoment('Nov 24, 14:00 UTC'), 'Nov 24, 14:00 UTC', 'the eval writer\'s own words, as written');
+  assert.strictEqual(R.fmtMoment('24 Nov, 14:00'), '24 Nov, 14:00', 'no year: not read as 2001');
   assert.strictEqual(R.fmtMoment('last Tuesday'), 'last Tuesday');
   assert.strictEqual(R.pretty('{"a":1}'), '{\n  "a": 1\n}');
   assert.strictEqual(R.pretty('not json'), 'not json');

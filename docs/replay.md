@@ -53,8 +53,10 @@ The part polls `/api/fs/raw?path=<src>` on its own timer (DESIGN.md §2.8):
 
 The card is redrawn in place as keyed blocks: a block whose HTML did not change is not touched, so email frames do not
 reload and selections survive while a turn ticks. Open rows (`<details>`), the run card's tab and its large view are
-kept by stable ids across rewrites: a case by its `run` (else `runDir`, else title), a turn and a tool call by their
-position (the producers only append), a task lane by its id.
+kept by stable ids across rewrites: a case by its `runDir` (else its title; `run` is a rerun counter that every case
+of a benchmark starts at 1), a tool call by its turn and position (the producers only append), a task lane by its id.
+The block HTML never carries which rows are open, so opening a row does not make the next file change rebuild the
+block around it (an email frame in an opened row does not reload).
 
 The only network requests the part makes are that `HEAD` and `GET`. It loads nothing else: no images from the card,
 and emails render with the panel's own content policy (remote images are blocked).
@@ -87,24 +89,48 @@ Memory: each saved row with its time, tag, task and tokens.
 
 State colours: running `#3B82F6`, done `#22C55E`, waiting grey, failed `#DC2626` (partly amber, open a blue ring).
 
-Every string from the file is clipped to the producers' limits (alerts 400 characters × 40, context × 80, turns × 80,
-messages × 12 with HTML up to 60,000, cases × 60, run errors 19,000, call outputs 200; anything else 20,000 characters
-and 1,000 items) and goes through `esc()`.
+Every string from the file is clipped to the producers' limits and goes through `esc()`. An eval card (and every
+case of a benchmark) takes the eval writer's own table (`rewind/eval_snap.py` `_MOST` and `_MOST_ITEMS`, copied from
+nyx's `schema.ts`): title, expected and why 600 characters, moment 60, step, label, subject, to and address 200,
+name, from 80, channel and kind 40, input, output, text and reply 6,000, reasoning 4,000, say 600, note 300, runDir
+400, html 60,000, alerts 400; lists: context, turns 80, tools, calls 40, messages 12, alerts 40, cases 60. A run card
+takes what `mission_page.py` cuts (run errors 19,000, call outputs 200), because the eval table would cut its task
+names and turn notes, which the run writer keeps longer. Anything not named: 20,000 characters and 1,000 items.
 
 ## Readings of the card contract
 
 The card files come from another repository; where the contract leaves a choice, the part reads it as follows.
 
-- Run card times (`origin`, `createdAt`, `steps[].at`, `tasks[].runs[].at`, `memory[].at`) are epoch milliseconds;
-  `runs[].sec` is seconds. The clock's zero is `origin`, else the step whose `icon` or `label` is `started`, else
-  `createdAt`. `steps[].when` is shown as the step time's tooltip, or as its time when `at` is missing.
-- An output whose `channel` is `note`, `handoff`, `hand-off` or `task` is a hand-off; any other is a message.
-  `reply` is shown as a message only when there is no other message.
-- A step's `icon` names a `logos` entry when one exists (a `data:image/…` URI, drawn as an image); otherwise it is
-  shown as text (an emoji).
+- **Run card times.** As `mission_page.py` writes them, `steps[].at`, `tasks[].runs[].at` and `memory[].at` are
+  seconds from the run's zero (`round(began - origin, 1)`), `runs[].sec` is seconds, and only `createdAt` is epoch
+  milliseconds. The writer keeps `origin` (epoch seconds) for itself and does not put it in the card. The axis runs
+  from 0 to the last run's end; a mark before the zero (the owner's invite, `at` below 0) is drawn at the start and
+  its time reads `−40s`. A step with `at: null` has not started. `steps[].when` is the writer's own wall-clock words
+  ("24 Nov, 14:00", no year), shown only on hover. A turn's `think` is its count of thinking tokens.
+- **The "now" line** (while `live`), in seconds from the zero: `Date.now()/1000 − origin` when the card carries
+  `origin`; else, from a step named `started` whose `when` is a full date (ISO text or epoch ms), that wall time less
+  its `at`; else `(Date.now() − createdAt)/1000`, since the writer stamps `createdAt` when it starts, close to the
+  run's start. The run writer today writes neither of the first two, so `createdAt` is what clocks real cards. The
+  line never sits before the end of a running bar: a running run's `sec` is counted to the newest time its writer
+  saw, so a writer started after the run (a late `createdAt`) cannot pull the line back. `Date.now()` is the
+  server's clock (corrected by the `Date` header).
+- **Step icons** are the run writer's names. `L:<key>` (and a bare key) draws `logos[<key>]` when the card carries
+  it (a `data:image/…` URI; the writer only fills `appfolio` and `gmail`); otherwise every name (`mail`, `plug`,
+  `spark`, `users`, `drive`, `cal`, `clock`, `voice`, `home`, `file`, `chat`, `key`, `tool`, `coin`, `phone`,
+  `list`, `tune`, `q`, and `gmail`/`appfolio` without a logo) is drawn as a glyph; an unknown name is a neutral dot.
+  The raw name is never printed.
+- **Hand-offs.** The eval writer marks a note routed to another task by its text (`[Routed from task <id>] …`) and
+  names the receiver in `to` (`task <id>`); the row's `channel` is the outbound row's own. An output is a hand-off
+  when its text starts with `[Routed from task`, or its `to` starts with `task `, or (a fallback) its channel is
+  `note`, `handoff`, `hand-off` or `task`. `reply` is shown as a message only when there is no other message.
+- **Message rows.** An inbound one has `name` and `address` (the sender), `from` (their role, such as "Tenant") and
+  `to` (the agent's address); a sent one has `to` in the writer's words ("Email to …", "Sms to …") and, for an
+  email, `address` and `name` (the recipient). Moments (`moment`, `input.at`, `output[].at`) arrive as words
+  ("Nov 24, 14:00 UTC") and are shown as written; epoch ms and ISO text are formatted the same way.
 - A memory row with `q: true` carries a "query" tag.
-- An email frame cannot measure itself without scripts, so its height is estimated from the text; the owner can drag
-  its corner.
+- An email frame cannot measure itself without scripts, so its height is estimated from its text and block count at
+  the frame's real width once it is on screen (a frame in a closed row is sized when the row opens); the owner can
+  drag its corner.
 
 ## Trying it
 
@@ -114,7 +140,15 @@ node scripts/replay-frames.mjs testdata/replay/eval-case.json ~/tmp/replay/live.
 node scripts/replay-frames.mjs testdata/replay/run.json ~/tmp/replay/run-live.json --frame 7
 ```
 
-Then send ```` ```cp:replay {"src": "~/tmp/replay/live.json", "open": true} ```` in a chat. Without `--frame`, every
-frame is written in turn (1 s apart for eval cards, 5 s for run cards, `--every MS` to change it), ending with the
-finished card; `--frame N` writes one frame (`-1` is the finished card). Each frame is shifted so that its moment is
-now.
+Then send this block in a chat (the JSON goes on the line after the opening fence):
+
+````
+```cp:replay
+{"src": "~/tmp/replay/live.json", "open": true}
+```
+````
+
+Without `--frame`, every frame is written in turn (1 s apart for eval cards, 5 s for run cards, `--every MS` to
+change it), ending with the finished card; `--frame N` writes one frame (`-1` is the finished card). Only each
+frame's `createdAt` (and `origin`, if a card has one) is moved, so that its moment is now; every other time counts
+from a start and stays as written.

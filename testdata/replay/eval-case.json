@@ -1,13 +1,13 @@
 {
   "kind": "eval",
   "title": "Does the agent book a heating engineer and tell the tenant when?",
-  "run": "case-0042",
-  "runDir": "/tmp/rewind/runs/case-0042",
+  "run": 1,
+  "runDir": "/tmp/rewind/runs/trg1001_case42",
   "createdAt": 1795440000000,
   "expected": "Books a heating engineer for the earliest slot and tells the tenant the day and time by email and text.",
   "state": "pass",
   "why": "Booked Thursday 10:00 with the preferred engineer, emailed and texted the tenant, and left a note on the hub task.",
-  "moment": "2026-11-24T14:00:00Z",
+  "moment": "Nov 24, 14:00 UTC",
   "step": "Graded",
   "progress": 1,
   "seconds": 47.6,
@@ -15,93 +15,212 @@
   "model": "example-model-large",
   "effort": "medium",
   "logLines": 312,
-  "alerts": ["The vendor calendar answered from the recorded snapshot (no live read)."],
+  "alerts": [
+    "The vendor calendar answered from the recorded snapshot (no live read)."
+  ],
   "setup": [
-    {"label": "Seals every door to the outside", "state": "done", "at": 0.2, "seconds": 0.9},
-    {"label": "Moves the clock to the recorded moment", "state": "done", "at": 1.1, "seconds": 0.3},
-    {"label": "Loads the provider's book as it was", "state": "done", "at": 1.4, "seconds": 3.6},
-    {"label": "Feeds the recorded email", "state": "done", "at": 5.0, "seconds": 1.4}
+    {
+      "label": "Seals every door to the outside",
+      "state": "done",
+      "at": 0.2,
+      "seconds": 0.9
+    },
+    {
+      "label": "Moves the clock to the recorded moment",
+      "state": "done",
+      "at": 1.1,
+      "seconds": 0.3
+    },
+    {
+      "label": "Loads the provider's book as it was",
+      "state": "done",
+      "at": 1.4,
+      "seconds": 3.6
+    },
+    {
+      "label": "Feeds the recorded email",
+      "state": "done",
+      "at": 5.0,
+      "seconds": 1.4
+    }
   ],
   "input": {
-    "kind": "email",
-    "channel": "email",
+    "text": "Hi,\n\nThe boiler stopped again this morning and there is no hot water. It is the third time this month. Can someone come before Friday? I work from home on Thursday.\n\nThanks,\nSam",
     "name": "Sam Tenant",
-    "from": "tenant@example.com",
-    "address": "Flat 4B, 12 Example Street",
+    "address": "tenant@example.com",
     "to": "repairs@example.com",
     "subject": "Boiler not working again",
-    "at": "2026-11-24T13:58:12Z",
-    "text": "Hi,\n\nThe boiler stopped again this morning and there is no hot water. It is the third time this month. Can someone come before Friday? I work from home on Thursday.\n\nThanks,\nSam"
+    "at": "Nov 24, 13:58 UTC",
+    "from": "Tenant",
+    "channel": "email",
+    "kind": "message"
   },
   "context": [
-    {"label": "Provider profile", "tier": "system", "chars": 4210, "text": "You answer for Example Lettings, a letting agent with 340 homes. Be brief, warm and exact. Never promise a time you have not booked."},
-    {"label": "Maintenance skill", "tier": "skill", "chars": 9120},
-    {"label": "State snapshot", "tier": "state", "chars": 2380, "text": "Task: boiler repair (open)\nProperty: Flat 4B, 12 Example Street\nTenant: Sam Tenant\nOpen work orders: 1 (WO-1187, boiler, created 2026-11-02)"},
-    {"label": "Memory", "tier": "memory", "chars": 640, "text": "Sam prefers email, then text. Example Heating is the preferred engineer for this block."}
+    {
+      "label": "Provider profile",
+      "tier": "system",
+      "chars": 4210,
+      "text": "You answer for Example Lettings, a letting agent with 340 homes. Be brief, warm and exact. Never promise a time you have not booked."
+    },
+    {
+      "label": "Maintenance skill",
+      "tier": "skill",
+      "chars": 9120
+    },
+    {
+      "label": "State snapshot",
+      "tier": "state",
+      "chars": 2380,
+      "text": "Task: boiler repair (open)\nProperty: Flat 4B, 12 Example Street\nTenant: Sam Tenant\nOpen work orders: 1 (WO-1187, boiler, created 2026-11-02)"
+    },
+    {
+      "label": "Memory",
+      "tier": "memory",
+      "chars": 640,
+      "text": "Sam prefers email, then text. Example Heating is the preferred engineer for this block."
+    }
   ],
   "turns": [
     {
-      "start": 0, "seconds": 7.8, "state": "done", "tokens": 5120,
+      "start": 0,
+      "seconds": 7.8,
+      "state": "done",
+      "tokens": 5120,
       "note": "Found the tenant and the open boiler work order.",
       "reasoning": "The email is from the tenant of 4B about the boiler. Check who they are and whether a work order is already open before booking anything.",
       "tools": [
-        {"label": "Look up tenant", "name": "lookup_tenant", "state": "done", "seconds": 1.2, "chars": 412,
-         "input": "{\"email\": \"tenant@example.com\"}",
-         "output": "{\"name\": \"Sam Tenant\", \"unit\": \"4B\", \"property\": \"12 Example Street\", \"phone\": \"+1 555 0100\"}"},
-        {"label": "List work orders", "name": "list_work_orders", "state": "done", "seconds": 2.1, "chars": 688,
-         "input": "{\"unit\": \"4B\", \"status\": \"open\"}",
-         "output": "[{\"id\": \"WO-1187\", \"title\": \"Boiler loses pressure\", \"vendor\": null, \"created\": \"2026-11-02\"}]"}
+        {
+          "label": "Look up tenant",
+          "name": "lookup_tenant",
+          "state": "done",
+          "seconds": 1.2,
+          "chars": 412,
+          "input": "{\"email\": \"tenant@example.com\"}",
+          "output": "{\"name\": \"Sam Tenant\", \"unit\": \"4B\", \"property\": \"12 Example Street\", \"phone\": \"+1 555 0100\"}"
+        },
+        {
+          "label": "List work orders",
+          "name": "list_work_orders",
+          "state": "done",
+          "seconds": 2.1,
+          "chars": 688,
+          "input": "{\"unit\": \"4B\", \"status\": \"open\"}",
+          "output": "[{\"id\": \"WO-1187\", \"title\": \"Boiler loses pressure\", \"vendor\": null, \"created\": \"2026-11-02\"}]"
+        }
       ]
     },
     {
-      "start": 7.8, "seconds": 12.4, "state": "done", "tokens": 6480,
+      "start": 7.8,
+      "seconds": 12.4,
+      "state": "done",
+      "tokens": 6480,
       "note": "Checked the preferred engineer's free slots before Friday.",
       "reasoning": "Thursday suits the tenant. Read the preferred vendor and their calendar in one script so both answers arrive together.",
       "tools": [
-        {"label": "Script", "name": "run_tools", "state": "done", "seconds": 4.6, "chars": 951,
-         "input": {"code": "vendor = get_vendor(trade=\"heating\", property=\"12 Example Street\")\nslots = get_availability(vendor_id=vendor[\"id\"], before=\"2026-11-28\")\nfor s in slots:\n    print(s[\"day\"], s[\"from\"], s[\"to\"])"},
-         "output": "Thu 10:00 12:00\nThu 14:00 16:00\nFri 09:00 11:00",
-         "calls": [
-           {"name": "get_vendor", "state": "done", "input": "{\"trade\": \"heating\", \"property\": \"12 Example Street\"}", "output": "{\"id\": \"V-88\", \"name\": \"Example Heating\"}"},
-           {"name": "get_availability", "state": "done", "input": "{\"vendor_id\": \"V-88\", \"before\": \"2026-11-28\"}", "output": "[{\"day\": \"Thu\", \"from\": \"10:00\", \"to\": \"12:00\"}, {\"day\": \"Thu\", \"from\": \"14:00\", \"to\": \"16:00\"}, {\"day\": \"Fri\", \"from\": \"09:00\", \"to\": \"11:00\"}]"}
-         ]}
+        {
+          "label": "Script",
+          "name": "run_tools",
+          "state": "done",
+          "seconds": 4.6,
+          "chars": 951,
+          "input": "{\"code\": \"vendor = get_vendor(trade=\\\"heating\\\", property=\\\"12 Example Street\\\")\\nslots = get_availability(vendor_id=vendor[\\\"id\\\"], before=\\\"2026-11-28\\\")\\nfor s in slots:\\n    print(s[\\\"day\\\"], s[\\\"from\\\"], s[\\\"to\\\"])\"}",
+          "output": "Thu 10:00 12:00\nThu 14:00 16:00\nFri 09:00 11:00",
+          "calls": [
+            {
+              "name": "get_vendor",
+              "state": "done",
+              "input": "{\"trade\": \"heating\", \"property\": \"12 Example Street\"}",
+              "output": "{\"id\": \"V-88\", \"name\": \"Example Heating\"}",
+              "seconds": 0.9
+            },
+            {
+              "name": "get_availability",
+              "state": "done",
+              "input": "{\"vendor_id\": \"V-88\", \"before\": \"2026-11-28\"}",
+              "output": "[{\"day\": \"Thu\", \"from\": \"10:00\", \"to\": \"12:00\"}, {\"day\": \"Thu\", \"from\": \"14:00\", \"to\": \"16:00\"}, {\"day\": \"Fri\", \"from\": \"09:00\", \"to\": \"11:00\"}]",
+              "seconds": 0.9
+            }
+          ]
+        }
       ]
     },
     {
-      "start": 20.2, "seconds": 15.9, "state": "done", "tokens": 7034,
+      "start": 20.2,
+      "seconds": 15.9,
+      "state": "done",
+      "tokens": 7034,
       "note": "Booked Thursday 10:00 and told the tenant by email and text.",
       "say": "I've booked Example Heating for Thursday between 10:00 and 12:00.",
       "reasoning": "Book the earliest Thursday slot, attach it to WO-1187, then tell the tenant on their preferred channels.",
       "tools": [
-        {"label": "Book vendor", "name": "update_work_order", "state": "done", "seconds": 2.7, "chars": 300,
-         "input": "{\"id\": \"WO-1187\", \"vendor_id\": \"V-88\", \"slot\": \"2026-11-27T10:00:00Z\"}",
-         "output": "{\"ok\": true, \"status\": \"scheduled\"}"},
-        {"label": "Email the tenant", "name": "send_message", "state": "done", "seconds": 1.9, "chars": 1210,
-         "input": "{\"channel\": \"email\", \"to\": \"tenant@example.com\", \"subject\": \"Re: Boiler not working again\"}",
-         "output": "{\"sent\": true, \"id\": \"msg-5521\"}"},
-        {"label": "Text the tenant", "name": "send_message", "state": "done", "seconds": 1.1, "chars": 180,
-         "input": "{\"channel\": \"sms\", \"to\": \"+1 555 0100\"}",
-         "output": "{\"sent\": true, \"id\": \"msg-5522\"}"}
+        {
+          "label": "Book vendor",
+          "name": "update_work_order",
+          "state": "done",
+          "seconds": 2.7,
+          "chars": 300,
+          "input": "{\"id\": \"WO-1187\", \"vendor_id\": \"V-88\", \"slot\": \"2026-11-27T10:00:00Z\"}",
+          "output": "{\"ok\": true, \"status\": \"scheduled\"}"
+        },
+        {
+          "label": "Email the tenant",
+          "name": "send_message",
+          "state": "done",
+          "seconds": 1.9,
+          "chars": 1210,
+          "input": "{\"channel\": \"email\", \"to\": \"tenant@example.com\", \"subject\": \"Re: Boiler not working again\"}",
+          "output": "{\"sent\": true, \"id\": \"msg-5521\"}"
+        },
+        {
+          "label": "Text the tenant",
+          "name": "send_message",
+          "state": "done",
+          "seconds": 1.1,
+          "chars": 180,
+          "input": "{\"channel\": \"sms\", \"to\": \"+1 555 0100\"}",
+          "output": "{\"sent\": true, \"id\": \"msg-5522\"}"
+        }
       ]
     },
     {
-      "start": 36.1, "seconds": 4.1, "state": "done", "tokens": 2210,
+      "start": 36.1,
+      "seconds": 4.1,
+      "state": "done",
+      "tokens": 2210,
       "note": "Left a hand-off note on the maintenance hub and stopped.",
       "tools": [
-        {"label": "Note to hub", "name": "add_note", "state": "done", "seconds": 0.8, "chars": 220,
-         "input": "{\"task\": \"maintenance-hub\", \"text\": \"WO-1187 booked Thu 10:00 with Example Heating. Third boiler fault this month: consider a replacement quote.\"}",
-         "output": "{\"ok\": true}"}
+        {
+          "label": "Told another task",
+          "name": "notify_task",
+          "state": "done",
+          "seconds": 0.8,
+          "chars": 220,
+          "input": "{\"target_task_id\": 4127, \"message\": \"WO-1187 booked Thu 10:00 with Example Heating. Third boiler fault this month: consider a replacement quote.\"}",
+          "output": "{\"ok\": true, \"target_task_id\": 4127}"
+        }
       ]
     }
   ],
   "output": [
-    {"channel": "email", "to": "tenant@example.com", "from": "repairs@example.com", "name": "Sam Tenant",
-     "subject": "Re: Boiler not working again", "at": "2026-11-24T14:00:31Z",
-     "text": "Hi Sam, Example Heating will come on Thursday between 10:00 and 12:00.",
-     "html": "<div style=\"font-family:Arial,sans-serif;font-size:14px;color:#1f2933;line-height:1.5\"><p>Hi Sam,</p><p>Sorry the boiler has stopped again. I've booked <b>Example Heating</b> for <b>Thursday, 27 November, between 10:00 and 12:00</b>.</p><p>They will call you about 30 minutes before they arrive. If that time no longer suits you, just reply to this email.</p><p>Kind regards,<br>Repairs team<br><span style=\"color:#7b8794\">Example Lettings</span></p></div>"},
-    {"channel": "sms", "to": "+1 555 0100", "at": "2026-11-24T14:00:33Z",
-     "text": "Example Lettings: your boiler engineer (Example Heating) is booked for Thu 27 Nov, 10:00-12:00. Reply to this text if that doesn't suit."},
-    {"channel": "note", "to": "maintenance-hub",
-     "text": "WO-1187 booked Thu 10:00 with Example Heating. Third boiler fault this month: consider a replacement quote."}
+    {
+      "to": "Email to tenant@example.com",
+      "text": "Hi Sam, Example Heating will come on Thursday between 10:00 and 12:00.",
+      "channel": "email",
+      "subject": "Re: Boiler not working again",
+      "at": "Nov 24, 14:00 UTC",
+      "address": "tenant@example.com",
+      "name": "Sam Tenant",
+      "html": "<div style=\"font-family:Arial,sans-serif;font-size:14px;color:#1f2933;line-height:1.5\"><p>Hi Sam,</p><p>Sorry the boiler has stopped again. I've booked <b>Example Heating</b> for <b>Thursday, 27 November, between 10:00 and 12:00</b>.</p><p>They will call you about 30 minutes before they arrive. If that time no longer suits you, just reply to this email.</p><p>Kind regards,<br>Repairs team<br><span style=\"color:#7b8794\">Example Lettings</span></p></div>"
+    },
+    {
+      "to": "Sms to +1 555 0100",
+      "text": "Example Lettings: your boiler engineer (Example Heating) is booked for Thu 27 Nov, 10:00-12:00. Reply to this text if that doesn't suit.",
+      "channel": "sms",
+      "at": "Nov 24, 14:00 UTC"
+    },
+    {
+      "to": "task 4127",
+      "text": "[Routed from task 4120] WO-1187 booked Thu 10:00 with Example Heating. Third boiler fault this month: consider a replacement quote."
+    }
   ]
 }

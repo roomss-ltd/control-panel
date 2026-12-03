@@ -7,20 +7,29 @@
 {
   // ---- pure helpers ----
 
-  // The producer's limits (DESIGN.md §4 replay): string fields and lists, by field name. Anything not named is
-  // clipped to the generous defaults, so a runaway file can't stall the page.
-  const STR = { alerts: 400, html: 60000, err: 19000, out: 200 };
-  const ARR = { alerts: 40, context: 80, turns: 80, output: 12, cases: 60 };
+  // The producers' limits, by field name: an eval card (and a benchmark) takes the eval writer's own table
+  // (rewind/eval_snap.py _MOST and _MOST_ITEMS, copied from nyx's schema.ts; alerts 400), a run card what
+  // mission_page.py cuts (err 19000, a call's out 200). Anything not named is clipped to the generous defaults, so a
+  // runaway file can't stall the page. The run card keeps its own table because the eval one would cut its task
+  // names (80) and turn notes (300), which the run writer keeps longer.
+  const EVAL_STR = {
+    title: 600, moment: 60, expected: 600, why: 600, step: 200, reply: 6000, runDir: 400, label: 200, name: 80,
+    input: 6000, output: 6000, reasoning: 4000, to: 200, from: 80, channel: 40, subject: 200, text: 6000, say: 600,
+    note: 300, kind: 40, address: 200, html: 60000, alerts: 400,
+  };
+  const EVAL_ARR = { context: 80, turns: 80, tools: 40, calls: 40, output: 12, alerts: 40, cases: 60 };
+  const RUN_STR = { err: 19000, out: 200 };
   const STR_MAX = 20000, ARR_MAX = 1000;
   const clipStr = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
-  // clipCard returns a copy of a parsed card with every string and list cut to its limit.
-  function clipCard(v, key = '') {
-    if (typeof v === 'string') return clipStr(v, STR[key] ?? STR_MAX);
-    if (Array.isArray(v)) return v.slice(0, ARR[key] ?? ARR_MAX).map((x) => clipCard(x, key));
-    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clipCard(x, k)]));
+  function clipTo(v, key, str, arr) {
+    if (typeof v === 'string') return clipStr(v, str[key] ?? STR_MAX);
+    if (Array.isArray(v)) return v.slice(0, arr[key] ?? ARR_MAX).map((x) => clipTo(x, key, str, arr));
+    if (v && typeof v === 'object') return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, clipTo(x, k, str, arr)]));
     return v;
   }
+  // clipCard returns a copy of a parsed card with every string and list cut to its limit.
+  const clipCard = (c) => (c?.kind === 'run' ? clipTo(c, '', RUN_STR, {}) : clipTo(c, '', EVAL_STR, EVAL_ARR));
 
   // stateOf maps any state word of the producers (eval, setup, turn, tool, task, run) to one of the five looks.
   const STATE = {
@@ -52,9 +61,21 @@
 
   const num = (x) => (x !== null && x !== '' && Number.isFinite(+x) ? +x : null);
   const isStarted = (s) => /^started$/i.test(String(s?.icon ?? '')) || /^started$/i.test(String(s?.label ?? ''));
+  // wallMs: a time written as epoch ms or as ISO text with its date; null for anything else, such as the run writer's
+  // "24 Nov, 14:00" (no year: Date.parse would read it as 2001).
+  const wallMs = (x) => (typeof x === 'number' ? x : /^\d{4}-\d\d-\d\d/.test(String(x ?? '')) ? Date.parse(x) || null : null);
 
-  // runZero is the run card's clock origin: origin, else the "started" step's mark, else createdAt.
-  const runZero = (c) => num(c.origin) ?? num((c.steps || []).find(isStarted)?.at) ?? num(c.createdAt) ?? 0;
+  // runClock is where a run card's clock stands at wall time `wall` (epoch ms), in seconds from the run's zero:
+  // every time in a run card (steps[].at, tasks[].runs[].at, memory[].at) is seconds from that zero, and only
+  // createdAt is epoch ms. The zero's wall time comes from `origin` (epoch seconds) when the card has one, else from
+  // a step named "started" whose `when` is a full date (its wall time less its `at`), else from createdAt (the
+  // moment the writer started, close to the run's start). The run writer today writes neither of the first two.
+  function runClock(c, wall) {
+    if (num(c.origin) != null) return wall / 1000 - c.origin;
+    const s = (c.steps || []).find(isStarted), w = wallMs(s?.when);
+    if (w != null && num(s.at) != null) return (wall - w) / 1000 + s.at;
+    return (wall - (num(c.createdAt) ?? wall)) / 1000;
+  }
 
   // lanesOf orders the tasks for the time line: under each step its tasks, each followed by its children (the
   // tasks after it in the file with a greater depth); tasks no step names come last, in file order.
@@ -74,24 +95,36 @@
     return out;
   }
 
-  // timeline is the run card's geometry in ms from its zero: one bar per task run, the steps' marks, the "now"
-  // line while live, and the axis end. now is the server's clock (the browser's corrected by the Date header).
-  function timeline(c, now) {
-    const zero = runZero(c), live = c.live === true, t = now - zero;
+  // timeline is the run card's geometry in seconds from its zero: one bar per task run, the steps' marks, the
+  // "now" line while live, and the axis end. wall is the server's clock in epoch ms (the browser's, corrected by the
+  // Date header). The now line never sits before what the card already reports: a running run's `sec` is counted
+  // up to the newest time its writer saw, so a writer started after the run (a late createdAt) can't pull it back.
+  function timeline(c, wall) {
+    const live = c.live === true;
     const lanes = lanesOf(c).map(({ task, step }) => ({
       task, step,
-      bars: (task?.runs || []).filter((r) => num(r?.at) != null).map((r) => {
-        const from = r.at - zero, st = stateOf(r.st);
-        let to = from + (num(r.sec) ?? 0) * 1000;
-        if (st === 'run' && live) to = Math.max(to, t);
-        return { from, to, st };
-      }),
+      bars: (task?.runs || []).filter((r) => num(r?.at) != null)
+        .map((r) => ({ from: +r.at, to: +r.at + (num(r.sec) ?? 0), st: stateOf(r.st) })),
     }));
-    const steps = (c.steps || []).map((s, i) => ({ n: i + 1, at: num(s?.at) != null ? s.at - zero : null }));
-    const end = Math.max(1000, ...lanes.flatMap((l) => l.bars.map((b) => b.to)), ...steps.map((s) => s.at ?? 0), live ? t : 0);
-    return { zero, end, now: live ? t : null, lanes, steps };
+    const running = lanes.flatMap((l) => l.bars.filter((b) => b.st === 'run').map((b) => b.to));
+    const now = live ? Math.max(runClock(c, wall), ...running) : null;
+    if (now != null) for (const l of lanes) for (const b of l.bars) if (b.st === 'run') b.to = Math.max(b.to, now);
+    const steps = (c.steps || []).map((s, i) => ({ n: i + 1, at: num(s?.at) }));
+    const end = Math.max(1, ...lanes.flatMap((l) => l.bars.map((b) => b.to)), ...steps.map((s) => s.at ?? 0), now ?? 0);
+    return { end, now, lanes, steps };
   }
   const pct = (x, end) => Math.max(0, Math.min(100, (x / end) * 100));
+
+  // markGroups puts step marks closer than `near` percent of the axis into one mark ("1·2"), so a mark never hides
+  // under its neighbour. Marks are taken in time order; a step with no time has no mark.
+  function markGroups(steps, end, near = 6) {
+    const out = [];
+    for (const s of steps.filter((x) => x.at != null).sort((a, b) => a.at - b.at)) {
+      const p = pct(s.at, end), last = out.at(-1);
+      if (last && p - last.p < near) last.ns.push(s.n); else out.push({ p, ns: [s.n] });
+    }
+    return out;
+  }
 
   // runCounts tallies the tasks by state: done, running, open, not started, failed.
   function runCounts(c) {
@@ -100,10 +133,10 @@
     return n;
   }
 
-  // Stable row ids: a case by its run (else folder, else title), a turn and a tool call by position (the producers
+  // Stable row ids: a case by its run folder (else its title, else its place; `run` is a rerun counter that every
+  // case of a benchmark starts at 1, so it can't tell them apart), a tool call by its turn and place (the producers
   // only append), a task lane by its id. Open rows are remembered by these ids across rewrites of the file.
-  const caseId = (c, i) => 'c:' + (c?.run || c?.runDir || c?.title || i);
-  const turnId = (pre, i) => `${pre}t${i}`;
+  const caseId = (c, i) => 'c:' + (c?.runDir || c?.title || i);
   const toolId = (pre, i, j) => `${pre}t${i}.${j}`;
   const laneId = (t, i) => 'k:' + (t?.id ?? i);
 
@@ -143,12 +176,37 @@
     return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`;
   }
   const fmtK = (n) => ((n = num(n)) == null ? '' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(Math.round(n)));
-  // fmtMoment: a recorded moment (ms or ISO text) as "Nov 24, 14:00 UTC"; anything else as written.
+  // rel: seconds from the run's zero as "+3m 05s" (a mark before the zero, such as the invite, as "−40s").
+  const rel = (x) => (num(x) == null ? '' : (x < 0 ? '−' : '+') + fmtS(Math.abs(x)));
+  // fmtMoment: a moment as "Nov 24, 14:00 UTC". The eval writer already writes its moments in these words; epoch
+  // ms and ISO text are formatted, anything else is shown as written.
   function fmtMoment(m) {
-    const d = new Date(typeof m === 'number' ? m : String(m ?? ''));
-    if (m == null || m === '' || isNaN(d)) return String(m ?? '');
-    return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' }) + ' UTC';
+    const w = wallMs(m);
+    if (w == null) return String(m ?? '');
+    return new Date(w).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'UTC' }) + ' UTC';
   }
+  // GLYPH: the run writer's icon names (mission_page.py _POINTS and _SCREENS, and its invite step) as glyphs.
+  const GLYPH = {
+    appfolio: '🏢', gmail: '✉️', mail: '✉️', drive: '📁', cal: '📅', plug: '🔌', spark: '✨', users: '👥', voice: '🎙️',
+    home: '🏠', file: '📄', chat: '💬', key: '🔑', tool: '🔧', coin: '🪙', phone: '📞', list: '📋', tune: '🎚️', q: '❓',
+    clock: '🕒',
+  };
+  // iconOf: a step's icon name as {src} (the card's own logo, for "L:<key>" or a bare key in `logos`) or {glyph}.
+  // A name with no glyph gets a neutral dot: the raw name is never shown.
+  function iconOf(c, name) {
+    const k = String(name ?? '').replace(/^L:/, ''), src = c?.logos?.[k];
+    if (/^data:image\/(png|jpeg|gif|webp|svg\+xml)[;,]/.test(src ?? '')) return { src };
+    return { glyph: GLYPH[k] || '•' };
+  }
+  // isHand: a note the run routed to another task. The eval writer marks one by its text ("[Routed from task …")
+  // and names the receiver in `to` ("task <id>"); its channel is the outbound row's own, so it is only a fallback.
+  const isHand = (m) => /^\[Routed from task/.test(String(m?.text ?? '')) || /^task /i.test(String(m?.to ?? '')) ||
+    /^(note|handoff|hand-off|task)$/i.test(String(m?.channel ?? ''));
+  // mailHeight: an email frame can't measure itself without scripts, so its height is estimated from its text at
+  // the frame's real width. The writer's HTML is plain paragraphs at the browser's 16 px (about 7.5 px a letter, an
+  // 18 px line plus a 16 px margin a block); 22 px a line and a line a block or break leave a little room to spare.
+  const mailHeight = (chars, breaks, width) =>
+    Math.round(Math.min(640, 40 + 22 * (chars / Math.max(20, (width - 16) / 7.5) + breaks)));
   // pretty: JSON text indented, other text as it is.
   function pretty(v) {
     if (v == null) return '';
@@ -168,13 +226,15 @@
   const mark = (s) => `<i class="rp-m s-${s}"></i>`;
   const word = (raw) => { const s = String(raw ?? ''); return s ? s[0].toUpperCase() + s.slice(1) : 'Waiting'; };
   const sep = (xs) => xs.filter((x) => x !== '' && x != null).map(esc).join(' · ');
-  const det = (rid, open, cls, head, body) =>
-    `<details class="${cls}" data-rid="${esc(rid)}"${open ? ' open' : ''}><summary>${head}</summary>${body}</details>`;
+  // det: a row that opens. Its HTML never carries `open`: sync sets that from the remembered ids, so opening or
+  // closing a row does not change the HTML and the next file change does not rebuild the block around it.
+  const det = (rid, cls, head, body) => `<details class="${cls}" data-rid="${esc(rid)}"><summary>${head}</summary>${body}</details>`;
   const pre = (label, v, code) => (v == null || v === '' ? '' : `<div class="rp-k">${esc(label)}</div><pre class="rp-pre">${
     code && typeof hl === 'function' ? hl(String(v), 'py').join('\n') : esc(pretty(v))}</pre>`);
   const io = (i, o) => pre('Input', i) + pre('Output', o);
   const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
-  const logo = (c, k) => (/^data:image\/(png|jpeg|gif|webp|svg\+xml)[;,]/.test(c.logos?.[k] ?? '') ? `<img class="rp-logo" src="${esc(c.logos[k])}" alt="">` : '');
+  const icon = (c, k) => { const x = iconOf(c, k); return x.src ? `<img class="rp-logo" src="${esc(x.src)}" alt="">` : esc(x.glyph); };
+  const logo = (c, k) => (iconOf(c, k).src ? icon(c, k) : ''); // a call's source: its logo only, the name follows
 
   // evalPill: the line a case closes to (DESIGN.md §4: state mark, question, turns, tool calls, seconds, model, effort).
   function evalPill(c, title) {
@@ -186,57 +246,73 @@
 
   // toolHtml: one tool call; it opens to its real input and output. A run_tools call shows the Python, the calls it
   // made, then what it printed.
-  function toolHtml(x, rid, open) {
+  function toolHtml(x, rid) {
     const s = stateOf(x.state), code = x.name === 'run_tools' ? codeOf(x.input) : null;
     const head = `${mark(s)}<span class="rp-tl">${esc(x.label || x.name || 'tool')}</span>` +
       (x.label && x.name && x.label !== x.name ? `<code>${esc(x.name)}</code>` : '') +
       (x.note ? `<span class="rp-sub">${esc(x.note)}</span>` : '') +
       `<span class="rp-r">${sep([x.chars != null ? fmtK(x.chars) + ' chars' : '', fmtS(x.seconds)])}</span>`;
-    const calls = (x.calls || []).map((k, n) => det(`${rid}.${n}`, open.has(`${rid}.${n}`), 'rp-tool rp-inner',
-      `${mark(stateOf(k.state))}<span class="rp-tl">${esc(k.name || 'call')}</span>${k.note ? `<span class="rp-sub">${esc(k.note)}</span>` : ''}`,
+    const calls = (x.calls || []).map((k, n) => det(`${rid}.${n}`, 'rp-tool rp-inner',
+      `${mark(stateOf(k.state))}<span class="rp-tl">${esc(k.name || 'call')}</span>${k.note ? `<span class="rp-sub">${esc(k.note)}</span>` : ''}` +
+      `<span class="rp-r">${esc(fmtS(k.seconds))}</span>`,
       `<div class="rp-tb">${io(k.input, k.output)}</div>`)).join('');
     const inner = calls ? `<div class="rp-k">Calls</div><div class="rp-tools">${calls}</div>` : '';
     const body = code != null ? pre('Code', code, true) + inner + pre('Printed', x.output) : io(x.input, x.output) + inner;
-    return det(rid, open.has(rid), 'rp-tool', head, `<div class="rp-tb">${body || '<p class="rp-none">No input or output recorded</p>'}</div>`);
+    return det(rid, 'rp-tool', head, `<div class="rp-tb">${body || '<p class="rp-none">No input or output recorded</p>'}</div>`);
   }
 
   // turnHtml: one model turn (note, number, tokens, seconds, what it said, the reasoning, a row per tool call).
-  function turnHtml(t, i, pfx, open) {
+  function turnHtml(t, i, pfx) {
     const s = stateOf(t.state);
     const meta = sep([`Turn ${i + 1}`, t.tokens != null ? fmtK(t.tokens) + ' tokens' : '', fmtS(t.seconds), num(t.start) != null ? 'at ' + fmtS(t.start) : '']);
-    const tools = (t.tools || []).map((x, j) => toolHtml(x, toolId(pfx, i, j), open)).join('');
+    const tools = (t.tools || []).map((x, j) => toolHtml(x, toolId(pfx, i, j))).join('');
     return `<section class="rp-turn s-${s}"><div class="rp-th">${mark(s)}<span class="rp-note">${esc(t.note || (s === 'run' ? 'Working…' : ''))}</span>` +
       `<span class="rp-r">${meta}</span></div>${t.say ? `<blockquote class="rp-say">${esc(t.say)}</blockquote>` : ''}` +
       (t.reasoning ? `<p class="rp-why">${esc(t.reasoning)}</p>` : '<p class="rp-why rp-none">No reasoning summary</p>') +
       (tools ? `<div class="rp-tools">${tools}</div>` : '') + '</section>';
   }
 
-  const HAND = /^(note|handoff|hand-off|task)$/i;
   const who = (name, addr) => (name && addr && name !== addr ? `${name} <${addr}>` : name || addr || '');
+  // The eval writer's message rows: an inbound one has name and address (the sender), from (their role, such as
+  // "Tenant") and to (the agent's address); a sent one has to ("Email to …", "Sms to …"), and an email also address
+  // and name (the recipient) and from (the agent's address).
+  const sender = (m) => { const w = who(m.name, m.address); return w && m.from ? `${w} (${m.from})` : w || m.from || ''; };
+  const recipient = (m) => (m.address ? 'To ' + who(m.name, m.address) : m.to || '');
   // bubble: a text, chat or call message; in = it came to the agent (left, grey), else the agent sent it (right).
   function bubble(m, inbound) {
     const ch = String(m.channel || m.kind || '').toLowerCase();
     const look = /sms|text/.test(ch) ? 'rp-sms' : /whatsapp/.test(ch) ? 'rp-wa' : /call|phone|voice/.test(ch) ? 'rp-call' : '';
-    const meta = sep([inbound ? who(m.name, m.from) : m.to ? 'To ' + who(m.name, m.to) : '', ch, m.at ? fmtMoment(m.at) : '']);
+    const meta = sep([inbound ? sender(m) : recipient(m), ch, m.at ? fmtMoment(m.at) : '']);
     return `<div class="rp-bw${inbound ? ' rp-in' : ''}"><div class="rp-bub ${look}">${esc(m.text || '')}</div><div class="rp-bm">${meta}</div></div>`;
   }
   // mailHtml: an email in its own look; its HTML in a frame sandboxed with no permissions (no scripts, an opaque
-  // origin). The frame can't size itself without scripts, so its height is estimated and the owner can drag it.
+  // origin). The frame can't size itself, so fitMail sets its height (mailHeight) once its width is known; the
+  // owner can drag its corner.
   function mailHtml(m, inbound) {
-    const meta = sep([inbound ? 'From ' + who(m.name, m.from) : m.from ? 'From ' + m.from : '', m.to ? 'To ' + (inbound ? m.to : who(m.name, m.to)) : '',
-      m.address || '', m.at ? fmtMoment(m.at) : '']);
-    // ponytail: height from text length and block tags, not measured; a real measure needs a scripted frame
-    const h = m.html ? Math.round(Math.min(560, 32 + 24 * (String(m.html).replace(/<[^>]*>/g, '').length / 120 + (String(m.html).match(/<(p|div|li|tr|h\d)\b/gi)?.length || 0)))) : 0;
-    const body = m.html
-      ? `<div class="rp-mfw" style="height:${h}px"><iframe class="rp-mf" sandbox srcdoc="${esc(m.html)}" title="${esc(m.subject || 'Email')}"></iframe></div>`
+    const meta = sep([inbound ? 'From ' + sender(m) : recipient(m), inbound ? (m.to ? 'To ' + m.to : '') : (m.from ? 'From ' + m.from : ''),
+      m.at ? fmtMoment(m.at) : '']);
+    const html = String(m.html || ''), chars = html.replace(/<[^>]*>/g, '').length;
+    const breaks = html.match(/<(p|div|li|tr|h\d|br)\b/gi)?.length || 0;
+    const body = html
+      ? `<div class="rp-mfw" data-fit data-chars="${chars}" data-breaks="${breaks}" style="height:${mailHeight(chars, breaks, 600)}px">` +
+        `<iframe class="rp-mf" sandbox srcdoc="${esc(html)}" title="${esc(m.subject || 'Email')}"></iframe></div>`
       : `<div class="rp-mt">${esc(m.text || '')}</div>`;
     return `<div class="rp-mail"><div class="rp-mh"><b>${esc(m.subject || '(no subject)')}</b><span>${meta}</span></div>${body}</div>`;
+  }
+  // fitMail sizes each email frame not sized yet from its real width; a frame in a closed row has none, and is
+  // sized when its row opens.
+  function fitMail(root) {
+    for (const w of root.querySelectorAll('.rp-mfw[data-fit]')) {
+      if (!w.clientWidth) continue;
+      w.style.height = mailHeight(+w.dataset.chars, +w.dataset.breaks, w.clientWidth) + 'px';
+      delete w.dataset.fit;
+    }
   }
   const isMail = (m) => /mail/i.test(String(m.channel || m.kind || ''));
 
   // evalBlocks: an open case's rows in the order of ref/run-cards.md. pfx makes row ids unique inside a benchmark.
-  function evalBlocks(c, pfx, open) {
-    const o = (id) => open.has(pfx + id), b = [];
+  function evalBlocks(c, pfx) {
+    const b = [];
     if (c.why || c.expected) {
       b.push({ k: 'vd', html: `<div class="rp-vd s-${stateOf(c.state)}">${c.why ? `<p><b>${esc(word(c.state))}.</b> ${esc(c.why)}</p>` : ''}` +
         `${c.expected ? `<p class="rp-exp"><span>Expected</span> ${esc(c.expected)}</p>` : ''}</div>` });
@@ -246,28 +322,28 @@
       const rows = (c.setup || []).map((s) => `<div class="rp-row">${mark(stateOf(s.state))}<span>${esc(s.label)}</span>` +
         `<span class="rp-r">${sep([num(s.at) != null ? 'at ' + fmtS(s.at) : '', fmtS(s.seconds)])}</span></div>`).join('');
       const moment = c.moment ? `Rewound the twin to ${fmtMoment(c.moment)}` : '';
-      b.push({ k: 'rw', html: det(pfx + 'rw', o('rw'), 'rp-sec', `<span class="rp-h">Rewind</span><span class="rp-sub">${esc(moment)}</span>` +
+      b.push({ k: 'rw', html: det(pfx + 'rw', 'rp-sec', `<span class="rp-h">Rewind</span><span class="rp-sub">${esc(moment)}</span>` +
         `<span class="rp-r">${sep([c.setup?.length ? plural(c.setup.length, 'step') : '', fmtS(c.rewindSeconds)])}</span>`,
-        `<div class="rp-sb">${moment ? `<p class="rp-mo">${esc(moment)}</p>` : ''}${rows}</div>`) });
+        `<div class="rp-sb">${rows || '<p class="rp-none">No setup stages recorded</p>'}</div>`) });
     }
     if (c.input) {
-      const x = c.input, kinds = [...new Set([x.kind, x.channel].filter(Boolean).map(word))].join(' · ') || 'Event';
-      b.push({ k: 'in', html: det(pfx + 'in', o('in'), 'rp-sec', `<span class="rp-h">Input</span><span class="rp-sub">${sep([kinds, who(x.name, x.from), x.subject])}</span>`,
+      const x = c.input, kinds = [x.kind, x.channel].filter(Boolean).map(word);
+      b.push({ k: 'in', html: det(pfx + 'in', 'rp-sec', `<span class="rp-h">Input</span><span class="rp-sub">${sep([...new Set([...(kinds.length ? kinds : ['Event']), sender(x), x.subject])])}</span>`,
         `<div class="rp-sb">${isMail(x) ? mailHtml(x, true) : bubble(x, true)}</div>`) });
     }
     if (c.context?.length) {
       const total = c.context.reduce((n, x) => n + (num(x.chars) ?? 0), 0);
       const rows = c.context.map((x, i) => {
         const head = `<span>${esc(x.label)}</span><span class="rp-tag">${esc(x.tier || '')}</span><span class="rp-r">${esc(fmtK(x.chars))} chars</span>`;
-        return x.text ? det(`${pfx}x${i}`, o('x' + i), 'rp-tool', head, `<div class="rp-tb"><pre class="rp-pre">${esc(x.text)}</pre></div>`)
+        return x.text ? det(`${pfx}x${i}`, 'rp-tool', head, `<div class="rp-tb"><pre class="rp-pre">${esc(x.text)}</pre></div>`)
           : `<div class="rp-row rp-ctx">${head}</div>`;
       }).join('');
-      b.push({ k: 'cx', html: det(pfx + 'cx', o('cx'), 'rp-sec', `<span class="rp-h">Context</span><span class="rp-sub">${sep([plural(c.context.length, 'part'), fmtK(total) + ' chars'])}</span>`,
+      b.push({ k: 'cx', html: det(pfx + 'cx', 'rp-sec', `<span class="rp-h">Context</span><span class="rp-sub">${sep([plural(c.context.length, 'part'), fmtK(total) + ' chars'])}</span>`,
         `<div class="rp-sb">${rows}</div>`) });
     }
-    (c.turns || []).forEach((t, i) => b.push({ k: 't' + i, html: turnHtml(t, i, pfx, open) }));
+    (c.turns || []).forEach((t, i) => b.push({ k: 't' + i, html: turnHtml(t, i, pfx) }));
     if (!c.turns?.length && isLive(c)) b.push({ k: 'wt', html: `<p class="rp-msg">${esc(c.step || 'Waiting for the first turn…')}</p>` });
-    const out = c.output || [], msgs = out.filter((m) => !HAND.test(m.channel || '')), hands = out.filter((m) => HAND.test(m.channel || ''));
+    const out = c.output || [], msgs = out.filter((m) => !isHand(m)), hands = out.filter(isHand);
     if (!msgs.length && c.reply) msgs.push({ channel: 'chat', text: c.reply });
     if (msgs.length) {
       b.push({ k: 'ms', html: `<section class="rp-msgs"><div class="rp-h2">Messages</div>${msgs.map((m) => (isMail(m) ? mailHtml(m) : bubble(m))).join('')}</section>` });
@@ -280,35 +356,39 @@
   }
 
   // runView: the Timeline (steps, then a lane per task with its bars and the "now" line) or the Memory rows.
-  function runView(c, tl, st) {
-    const end = tl.end, sec = (ms) => fmtS(ms / 1000);
-    if (st.tab === 'memory') {
+  function runView(c, tl, tab) {
+    const end = tl.end;
+    if (tab === 'memory') {
       const names = new Map((c.tasks || []).map((t) => [t.id, t.short || t.name || t.id]));
       const rows = [...(c.memory || [])].sort((a, b) => (num(a.at) ?? 0) - (num(b.at) ?? 0)).map((m) =>
-        `<tr><td class="rp-r">${num(m.at) != null ? '+' + esc(sec(m.at - tl.zero)) : ''}</td><td>${m.tag ? `<span class="rp-tag">${esc(m.tag)}</span>` : ''}` +
+        `<tr><td class="rp-r">${esc(rel(m.at))}</td><td>${m.tag ? `<span class="rp-tag">${esc(m.tag)}</span>` : ''}` +
         `${m.q ? '<span class="rp-tag rp-tq" title="saved from a query">query</span>' : ''}</td><td>${esc(m.text)}</td>` +
         `<td>${esc(names.get(m.task) ?? m.task ?? '')}</td><td class="rp-r">${esc(fmtK(m.tok))}</td></tr>`).join('');
       return `<div class="rp-view">${rows ? `<table class="rp-mem"><thead><tr><th>Time</th><th>Tag</th><th>Memory</th><th>Task</th><th>Tokens</th></tr></thead><tbody>${rows}</tbody></table>`
         : '<p class="rp-msg">No memory rows yet.</p>'}</div>`;
     }
-    const steps = (c.steps || []).map((s, i) => `<li><span class="rp-sn">${i + 1}</span><span class="rp-si">${logo(c, s.icon) || esc(s.icon || '')}</span>` +
-      `<b>${esc(s.label)}</b><span class="rp-sd">${esc(s.detail || '')}</span><time title="${esc(s.when || '')}">${tl.steps[i].at != null ? '+' + esc(sec(tl.steps[i].at)) : esc(s.when || '')}</time></li>`).join('');
-    const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => `<span style="left:${f * 100}%">${esc(sec(end * f))}</span>`).join('') +
-      tl.steps.filter((s) => s.at != null).map((s) => `<b class="rp-smk" style="left:${pct(s.at, end)}%">${s.n}</b>`).join('');
+    // A step's time is its mark from the zero; a step with no time has not started (`when` is the writer's own
+    // wall-clock words, shown on hover).
+    const steps = (c.steps || []).map((s, i) => `<li><span class="rp-sn">${i + 1}</span><span class="rp-si">${icon(c, s.icon)}</span>` +
+      `<b>${esc(s.label)}</b><span class="rp-sd">${esc(s.detail || '')}</span><time title="${esc(s.when || '')}">${tl.steps[i].at != null ? esc(rel(tl.steps[i].at)) : 'Not started'}</time></li>`).join('');
+    const ticks = [0, 0.25, 0.5, 0.75, 1].map((f) => `<span style="left:${f * 100}%">${esc(fmtS(end * f))}</span>`).join('') +
+      markGroups(tl.steps, end).map((g) => `<b class="rp-smk" style="left:${g.p}%">${g.ns.join('·')}</b>`).join('');
     let last;
     const lanes = tl.lanes.map(({ task: t, step, bars }, i) => {
       const group = step !== last && step != null ? `<div class="rp-lg">${step + 1}. ${esc(c.steps[step]?.label || '')}</div>` : step !== last && c.steps?.length ? '<div class="rp-lg">Other tasks</div>' : '';
       last = step;
       const id = laneId(t, i), d = Math.max(0, Math.min(2, num(t.depth) ?? 0));
       const bar = bars.map((b) => `<i class="rp-bar s-${b.st}" style="left:${pct(b.from, end)}%;width:${Math.max(0.4, pct(b.to, end) - pct(b.from, end))}%"></i>`).join('');
-      const runs = (t.runs || []).map((r) => `<div class="rp-r1">${mark(stateOf(r.st))}<span>${sep([r.model, fmtS(r.sec), num(r.at) != null ? 'at +' + sec(r.at - tl.zero) : ''])}</span>` +
+      const runs = (t.runs || []).map((r) => `<div class="rp-r1">${mark(stateOf(r.st))}<span>${sep([r.model, fmtS(r.sec), num(r.at) != null ? 'at ' + rel(r.at) : ''])}</span>` +
         `${r.reply ? `<p>${esc(r.reply)}</p>` : ''}${r.err ? `<pre class="rp-pre rp-err">${esc(r.err)}</pre>` : ''}` +
-        (r.turns || []).map((u) => `<div class="rp-u"><span class="rp-r">${esc(fmtS(u.sec))}</span> ${esc(u.note || '')}${u.think ? `<p class="rp-why">${esc(u.think)}</p>` : ''}` +
-          (u.calls || []).map((k) => `<div class="rp-c1">${logo(c, k.sys)}<code>${esc(k.sys || '')}</code> ${esc(k.label || '')} <span class="rp-sub">${esc(sep([k.detail,
-            (k.in || []).map((p) => (Array.isArray(p) ? p.join('=') : String(p))).join(', '), k.out ? '→ ' + k.out : '']))}</span>` +
+        // a turn's `think` is its count of thinking tokens (the run writer reads it from the model's usage)
+        (r.turns || []).map((u) => `<div class="rp-u"><span class="rp-r">${sep([fmtS(u.sec), num(u.think) ? fmtK(u.think) + ' thinking tokens' : ''])}</span> ${esc(u.note || '')}` +
+          // the writer builds a call's detail from its input pairs, so the pairs are shown only when there is none
+          (u.calls || []).map((k) => `<div class="rp-c1">${logo(c, k.sys)}<code>${esc(k.sys || '')}</code> ${esc(k.label || '')} <span class="rp-sub">${sep([
+            k.detail || (k.in || []).map((p) => (Array.isArray(p) ? p.join('=') : String(p))).join(', '), k.out ? '→ ' + k.out : ''])}</span>` +
             `${k.err ? ` <span class="rp-errt">${esc(k.err)}</span>` : ''}${k.size != null ? `<span class="rp-r">${esc(fmtK(k.size))} B</span>` : ''}</div>`).join('') + '</div>').join('') + '</div>').join('');
       const qs = (t.qs || []).map((q) => `<div class="rp-q1"><b>${esc(q.q)}</b> → ${esc(q.res)}</div>`).join('');
-      return group + det(id, st.open.has(id), 'rp-lane', `<span class="rp-ln" style="--d:${d}">${mark(stateOf(t.st))}<span>${esc(t.short || t.name || t.id)}</span></span>` +
+      return group + det(id, 'rp-lane', `<span class="rp-ln" style="--d:${d}">${mark(stateOf(t.st))}<span>${esc(t.short || t.name || t.id)}</span></span>` +
         `<span class="rp-tr">${bar}</span>`, `<div class="rp-lx"><b>${esc(t.name || t.id)}</b>${runs || '<p class="rp-none">Not started</p>'}${qs}</div>`);
     }).join('');
     const now = tl.now != null ? `<i class="rp-now" style="--x:${pct(tl.now, end) / 100}"><b>now</b></i>` : '';
@@ -321,8 +401,9 @@
     const tl = timeline(c, now), n = runCounts(c), live = c.live === true;
     const s = live ? 'run' : n.fail ? 'fail' : 'done';
     const reads = {};
-    for (const t of c.tasks || []) for (const r of t.runs || []) for (const u of r.turns || []) for (const k of u.calls || []) if (k.sys) reads[k.sys] = (reads[k.sys] || 0) + 1;
-    const ran = live ? tl.now : Math.max(0, ...tl.lanes.flatMap((l) => l.bars.map((b) => b.to)));
+    // records read from each source; the run writer files memory saves and sent messages as "save" and "send"
+    for (const t of c.tasks || []) for (const r of t.runs || []) for (const u of r.turns || []) for (const k of u.calls || []) if (k.sys && !/^(save|send)$/.test(k.sys)) reads[k.sys] = (reads[k.sys] || 0) + 1;
+    const ran = live ? tl.now : Math.max(0, ...tl.lanes.flatMap((l) => l.bars.map((b) => b.to))); // seconds
     const tab = (v, l) => `<button type="button" role="tab" data-rp-tab="${v}" aria-selected="${st.tab === v}">${l}</button>`;
     return [
       { k: 'h', html: `<div class="rp-rh">${mark(s)}<b class="rp-rt">${esc(title || c.title || 'Run')}</b><span class="rp-rs">${live ? 'live' : 'ended'}</span>` +
@@ -331,10 +412,10 @@
       ...(c.note ? [{ k: 'n', html: `<p class="rp-rn">${esc(c.note)}</p>` }] : []),
       { k: 'ct', html: `<div class="rp-counts">${[['done', 'done'], ['run', 'running'], ['open', 'open'], ['wait', 'not started'], ['fail', 'failed']]
         .filter(([k]) => k !== 'fail' || n.fail).map(([k, l]) => `<span>${mark(k)}<b>${n[k]}</b> ${l}</span>`).join('')}</div>` },
-      { k: 'ov', html: `<div class="rp-ov">${sep(['Run time ' + fmtS(ran / 1000), plural((c.tasks || []).length, 'task'),
+      { k: 'ov', html: `<div class="rp-ov">${sep(['Run time ' + fmtS(ran), plural((c.tasks || []).length, 'task'),
         c.base ? `${c.base.label || 'Base'}: ${fmtK(c.base.rows)} rows, ${fmtK(c.base.tokens)} tokens` : '',
         ...Object.entries(reads).map(([k, v]) => `${k} ${plural(v, 'read')}`), plural((c.memory || []).length, 'memory row')])}</div>` },
-      { k: 'v:' + st.tab, html: runView(c, tl, st) },
+      { k: 'v:' + st.tab, html: runView(c, tl, st.tab) },
     ];
   }
 
@@ -345,21 +426,23 @@
     if (!c) return err.length ? err : [{ k: 'ld', html: '<p class="rp-msg">Loading the replay card…</p>' }];
     if (c.kind === 'run') return [...err, { k: 'run', html: '<div class="rp-runc"><div class="rp-body"></div></div>', body: runBlocks(c, st, title, now) }];
     const shell = (cls) => `<details class="${cls}"><summary></summary><div class="rp-body"></div></details>`;
-    if (!isBench(c)) return [...err, { k: 'card', html: shell('rp-card'), open: st.open.has('card'), head: evalPill(c, title), body: evalBlocks(c, '', st.open) }];
+    if (!isBench(c)) return [...err, { k: 'card', html: shell('rp-card'), head: evalPill(c, title), body: evalBlocks(c, '') }];
     const sum = benchSummary(c);
     const head = `<span class="rp-st s-${sum.state}">${mark(sum.state)}${sum.done}/${sum.total} done</span><span class="rp-q">${esc(title || c.title || 'Benchmark')}</span>` +
       `<span class="rp-stats">${sep([plural(sum.turns, 'turn'), plural(sum.tools, 'tool call'), sum.model])}</span>`;
     const cases = benchOrder(c).map(({ c: x, i }) => {
       const id = caseId(x, i);
-      return { k: id, html: shell('rp-case'), open: st.open.has(id), head: evalPill(x), body: evalBlocks(x, id + '/', st.open) };
+      return { k: id, html: shell('rp-case'), head: evalPill(x), body: evalBlocks(x, id + '/') };
     });
-    return [...err, { k: 'card', html: shell('rp-card rp-bench'), open: st.open.has('card'), head, body: cases }];
+    return [...err, { k: 'card', html: shell('rp-card rp-bench'), head, body: cases }];
   }
 
   // sync makes host's children match blocks without touching a child whose HTML did not change, so an email frame
   // is not reloaded and a selection is not lost while the rest of the card ticks. A block is {k, html} or a shell
-  // {k, html, open, head, body}: its <summary> gets head and its .rp-body is synced with body.
-  function sync(host, blocks) {
+  // {k, html, head, body}: its <summary> gets head and its .rp-body is synced with body; a shell's row id is its key.
+  // The HTML never says which rows are open (det): a kept node keeps what the owner opened, and a rebuilt one takes
+  // its rows' state from `open`, the ids remembered by the toggle listener.
+  function sync(host, blocks, open) {
     const old = new Map([...host.children].map((n) => [n.dataset.k, n]));
     blocks.forEach((b, i) => {
       let n = old.get(b.k);
@@ -370,20 +453,20 @@
         const m = t.content.firstElementChild;
         m.dataset.k = b.k;
         m.__rp = b.html;
-        if ('open' in b) m.dataset.rid = b.k; // a shell's open state is remembered under its key
-        if (b.open) m.open = true;
+        if (b.head != null) m.dataset.rid = b.k;
+        for (const d of [m, ...m.querySelectorAll('details[data-rid]')]) if (d.dataset.rid && open.has(d.dataset.rid)) d.open = true;
         n?.remove();
         n = m;
       }
       if (host.children[i] !== n) host.insertBefore(n, host.children[i] || null);
       const sum = b.head != null && n.querySelector(':scope > summary');
       if (sum && sum.__rp !== b.head) { sum.innerHTML = b.head; sum.__rp = b.head; }
-      if (b.body) sync(n.querySelector(':scope > .rp-body'), b.body);
+      if (b.body) sync(n.querySelector(':scope > .rp-body'), b.body, open);
     });
     old.forEach((n) => n.remove());
   }
 
-  const draw = (st) => { st.drawn = Date.now(); sync(st.root, blocksOf(st, Date.now() + st.skew)); };
+  const draw = (st) => { st.drawn = Date.now(); sync(st.root, blocksOf(st, Date.now() + st.skew), st.open); fitMail(st.root); };
 
   // big moves the run card into a modal dialog above the chat (the large view) and back; the figure keeps a line.
   function big(st, on) {
@@ -456,6 +539,7 @@
     root.addEventListener('toggle', (e) => { // remember open rows by their stable id (the event does not bubble: capture)
       const id = e.target.dataset?.rid;
       if (id) (e.target.open ? st.open.add(id) : st.open.delete(id));
+      if (e.target.open) fitMail(e.target); // an email in a row that was closed gets its width only now
     }, true);
     root.addEventListener('click', (e) => {
       const tab = e.target.closest('[data-rp-tab]');
@@ -477,8 +561,8 @@
   }
 
   if (typeof module === 'object') {
-    module.exports = { clipCard, stateOf, isLive, nextPoll, runZero, lanesOf, timeline, runCounts, caseId, turnId, toolId, laneId,
-      evalCounts, benchSummary, benchOrder, fmtS, fmtMoment, pretty, codeOf, FAST, SLOW, STALE, AFTER };
+    module.exports = { clipCard, stateOf, isLive, nextPoll, runClock, lanesOf, timeline, markGroups, runCounts, caseId, toolId, laneId,
+      evalCounts, benchSummary, benchOrder, fmtS, rel, fmtMoment, iconOf, isHand, mailHeight, pretty, codeOf, FAST, SLOW, STALE, AFTER };
   }
   if (typeof window === 'object') (window.CPC_PARTS ||= []).push(['replay', { mount, unmount }]);
 }

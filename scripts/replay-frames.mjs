@@ -6,14 +6,13 @@
 //
 // An eval case shows its setup, then its turns appear one by one (state rewinding → running → its grade); a
 // benchmark runs its cases one after another; a run card's tasks, steps and memory appear as its clock moves.
-// Each frame is shifted so that its "now" is the wall clock. --frame N writes only frame N (0 is the first, -1 the
-// finished card) and exits; without it every frame is written in turn, --every MS apart (default 1000 for eval
-// cards, 5000 for run cards, as the producers do), ending with the finished card. Writes are atomic (temp + rename).
-// No dependencies; the timeline origin comes from the component's own helper.
+// Each frame's createdAt (and origin, when the card has one) is shifted so that the moment it shows is the wall
+// clock; every other time in a card is seconds from the run's or the invocation's start and stays as written.
+// --frame N writes only frame N (0 is the first, -1 the finished card) and exits; without it every frame is written
+// in turn, --every MS apart (default 1000 for eval cards, 5000 for run cards, as the producers do), ending with the
+// finished card. Writes are atomic (temp + rename). No dependencies.
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
-import { createRequire } from 'node:module';
 
-const { runZero } = createRequire(import.meta.url)('../web/parts/comp-replay.js');
 const num = (x) => (Number.isFinite(+x) && x !== null && x !== '' ? +x : null);
 
 // evalFrames: a case from its rewind to its grade. Each frame carries __at, the moment of the original run it shows.
@@ -43,38 +42,37 @@ function benchFrames(b) {
   return frames;
 }
 
-// runFrames: the run card at ten points of its clock, then finished. A run that has started but not ended is shown
-// running, with the seconds it has had so far.
+// runFrames: the run card at ten points of its clock, then finished. A run card's times are seconds from the run's
+// zero (mission_page.py), so frame T keeps the runs and memory rows with `at` <= T; a run that has started but not
+// ended is shown running, with the seconds it has had so far. A step not reached yet is kept, not started (no
+// time), so the steps keep their numbers from frame to frame.
+// The writer's createdAt is close to the zero: the frame's moment is createdAt + T seconds.
 function runFrames(r, n = 10) {
-  const zero = runZero(r);
+  const t0 = num(r.createdAt) ?? 0;
   const runs = (r.tasks || []).flatMap((t) => t.runs || []);
-  const end = Math.max(1000, ...runs.map((x) => (num(x.at) ?? zero) + (num(x.sec) ?? 0) * 1000 - zero), ...(r.steps || []).map((s) => (num(s.at) ?? zero) - zero));
+  const end = Math.max(1, ...runs.map((x) => (num(x.at) ?? 0) + (num(x.sec) ?? 0)), ...(r.steps || []).map((s) => num(s.at) ?? 0));
   const at = (T) => ({
-    ...r, live: true, __at: T,
-    steps: (r.steps || []).filter((s) => (num(s.at) ?? zero) <= T),
-    memory: (r.memory || []).filter((m) => (num(m.at) ?? zero) <= T),
+    ...r, live: true, __at: t0 + T * 1000,
+    steps: (r.steps || []).map((s) => (num(s.at) != null && s.at > T ? { ...s, at: null, when: '' } : s)),
+    memory: (r.memory || []).filter((m) => (num(m.at) ?? 0) <= T),
     tasks: (r.tasks || []).map((t) => {
-      const rs = (t.runs || []).filter((x) => num(x.at) <= T).map((x) => (num(x.at) + (num(x.sec) ?? 0) * 1000 > T
-        ? { ...x, st: 'run', sec: Math.round((T - x.at) / 1000), reply: '', err: '', turns: [] } : x));
+      const rs = (t.runs || []).filter((x) => num(x.at) <= T).map((x) => (num(x.at) + (num(x.sec) ?? 0) > T
+        ? { ...x, st: 'run', sec: Math.round(T - x.at), reply: '', err: '', turns: [] } : x));
       return { ...t, runs: rs, st: rs.some((x) => x.st === 'run') ? 'run' : rs.length ? t.st : 'wait' };
     }),
   });
-  const frames = Array.from({ length: n }, (_, i) => at(zero + ((i + 0.5) / n) * end));
-  frames.push({ ...r, __at: zero + end });
+  const frames = Array.from({ length: n }, (_, i) => at(((i + 0.5) / n) * end));
+  frames.push({ ...r, __at: t0 + end * 1000 });
   return frames;
 }
 
-// rebase shifts every clock time of a frame so that the moment it shows (__at) is now.
+// rebase shifts a frame's wall-clock times (createdAt in ms, origin in seconds) so that the moment it shows (__at)
+// is now. Every other time in a card counts from a start, and moves with it.
 function rebase(f, now) {
   const d = now - f.__at, sh = (x) => (num(x) != null ? num(x) + d : x);
   const out = { ...f, createdAt: sh(f.createdAt) };
   delete out.__at;
-  if (f.kind === 'run') {
-    if (f.origin != null) out.origin = sh(f.origin);
-    out.steps = (f.steps || []).map((s) => ({ ...s, at: sh(s.at) }));
-    out.memory = (f.memory || []).map((m) => ({ ...m, at: sh(m.at) }));
-    out.tasks = (f.tasks || []).map((t) => ({ ...t, runs: (t.runs || []).map((x) => ({ ...x, at: sh(x.at) })) }));
-  }
+  if (num(f.origin) != null) out.origin = f.origin + d / 1000;
   if (Array.isArray(f.cases)) out.cases = f.cases.map((c) => ({ ...c, createdAt: sh(c.createdAt) }));
   return out;
 }
