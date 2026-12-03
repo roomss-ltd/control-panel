@@ -41,12 +41,15 @@
 
 /* Every nav mark is a bare icon: no tile under it in any state (resting, current page, hover, the collapsed rail's
    fan). The page you are on shows by its icon's colour and its bold label. */
-.nav-mk,
+.nav-btn .nav-mk,
 .nav-btn[aria-current="page"] .nav-mk,
 .nav-btn:not([aria-current]):hover .nav-mk,
 body.nav-mini .nav-btn.fanned .nav-mk,
 body.nav-mini .nav-btn[aria-current].fanned .nav-mk { background: none; box-shadow: none; border-radius: 0; }
 .nav-btn[aria-current="page"] .nav-mk { color: #a9b4ff; }
+/* J.A.R.V.I.S's eyes draw with their own fill, not the icon colour: the page you are on tints them the same lavender
+   (a red mood still wins) */
+.nav-btn[data-view="ai"][aria-current="page"] .eyt:not([data-mood="blocked"]):not([data-mood="error"]) { --fill-on: #a9b4ff; }
 /* the eyes are a little wider than the expanded rail's 1.5rem mark: centre them on it instead of letting them hang
    off its top edge (the grid's track grows to the eyes and would sit at the start) */
 .nav-btn[data-view="ai"] .nav-mk { place-content: center; }
@@ -68,6 +71,9 @@ body.nav-mini .nav-btn[aria-current].fanned .nav-mk { background: none; box-shad
   .nav-q .nq-t { padding: 0.3125rem 0.5rem; column-gap: 0.4375rem; font-size: 0.71875rem; }
   .nav-q .nq-t em { font-size: 0.625rem; }
   .nav-q .nq-t > .orbc { transform: scale(.78); transform-origin: center; }
+  /* every chat is listed, so the list scrolls on its own and the page rows under it (Browser, Files, CI, the
+     machine's rings) stay in view; .nav-list still scrolls when even those don't fit */
+  #nav-q-term { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 }
 
 /* No shape behind a nav row in any state (hover, the page you are on, the collapsed rail's open fan): the icon

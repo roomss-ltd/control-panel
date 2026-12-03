@@ -208,7 +208,7 @@ function onMessage(m) {
     S.data.res = m.data.res;
   } else {
     S.data[m.view] = m.data;
-    if (m.view === 'term') prefetchPRs(m.data);
+    if (m.view === 'term') { prefetchPRs(m.data); navQuick(); } // the sidebar's chats wear the states this list just brought
   }
   // Re-rendering mid-tap swaps the element under the finger and the click is lost: wait for the release.
   if (held()) S.stale = true;
@@ -1951,9 +1951,16 @@ const agentWord = () => (isCodex() ? 'Codex' : 'Claude');
 const modelsOf = () => (isCodex() ? CODEX_MODELS : MODELS);
 const effortsOf = () => (isCodex() ? CODEX_EFFORTS : EFFORTS);
 const modelName = (id) => (MODELS.concat(CODEX_MODELS).find(([m]) => m === id) || [0, String(id || '').replace(/^claude-/, '').replace(/-(\d+)-(\d+)(-\d{8})?$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase())])[1];
+// /model's own answer ("Set model to `Haiku 5.5` and saved …") applies at once; the next reply only confirms it
 function currentModel() {
-  for (let i = D.items.length - 1; i >= 0; i--) if (D.items[i].k === 'model') return { id: D.items[i].text, effort: D.items[i].name };
-  return null;
+  let set = null;
+  const id = (name) => MODELS.find(([, n]) => n === name)?.[0] || name;
+  for (let i = D.items.length - 1; i >= 0; i--) {
+    const it = D.items[i];
+    if (it.k === 'model') return { id: set ? id(set) : it.text, effort: it.name };
+    if (!set && it.k === 'note') set = /^Set model to `?([^`]+?)`?(?: and saved\b[\s\S]*)?$/.exec(it.text)?.[1] || null;
+  }
+  return set && { id: id(set) };
 }
 // the pill: the model's name and five small bars for its effort
 // how full the context window is, as of the agent's latest request
@@ -2466,7 +2473,7 @@ async function setModel(id, effort) {
     return;
   }
   const text = id ? `/model ${id}` : `/effort ${effort}`;
-  if (await sendInput({ text, enter: true })) toast(id ? `Asked Claude to switch to ${modelName(id)}: confirm in the chat` : `Effort set to ${EFF_NAMES[effort] || effort}, and saved as the default for new sessions`); // Claude Code's /effort saves it
+  if (await sendInput({ text, enter: true })) toast(id ? `Asked Claude to switch to ${modelName(id)}: confirm in the chat. Claude Code also saves it as the default for new sessions` : `Effort set to ${EFF_NAMES[effort] || effort}, and saved as the default for new sessions`); // Claude Code's /model and /effort save it
 }
 addEventListener('pointerdown', (e) => { if (!$('#dr-models').hidden && !e.target.closest('#dr-models, #dr-model')) toggleModels(false); }, true);
 
