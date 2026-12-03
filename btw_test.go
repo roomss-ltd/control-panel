@@ -653,7 +653,7 @@ func TestBtwFailedFirstTurnKeepsContext(t *testing.T) {
 		t.Fatalf("reply = %d %v", code, out)
 	}
 	th := v.wait(t, id)
-	if in := v.fake.calls[1].stdin; in != btwCarryOn+"\n\ngo on" || !slices.Contains(v.fake.calls[1].args, id) {
+	if in := v.fake.calls[1].stdin; in != btwCarryOn+"\n\ngo on"+btwReplyTail(id) || !slices.Contains(v.fake.calls[1].args, id) {
 		t.Fatalf("the reply after the stop sent %q", in)
 	}
 	digest := filepath.Join(filepath.Dir(v.s.cfg.auditFile), "btw", btwParent+".md")
