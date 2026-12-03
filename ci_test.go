@@ -175,7 +175,7 @@ func TestCIRunnersFleets(t *testing.T) {
 	if strings.Join(names, " ") != want {
 		t.Fatalf("runners:\n%s\nwant\n%s", strings.Join(names, " "), want)
 	}
-	if len(got.Fleets) != 3 || got.Fleets[0] != (CIFleet{"Stage host", 1, 1, 0}) || got.Fleets[1] != (CIFleet{"Production build", 0, 1, 1}) || got.Fleets[2] != (CIFleet{"Other", 0, 1, 0}) {
+	if len(got.Fleets) != 3 || got.Fleets[0] != (CIFleet{"Stage host", 1, 1, 0, 0}) || got.Fleets[1] != (CIFleet{"Production build", 0, 1, 1, 0}) || got.Fleets[2] != (CIFleet{"Other", 0, 1, 0, 0}) {
 		t.Fatalf("fleets: %+v", got.Fleets)
 	}
 	b := got.Runners[0]
@@ -185,6 +185,17 @@ func TestCIRunnersFleets(t *testing.T) {
 	}
 	if p := b.Progress; p == nil || p.Completed != 1 || p.Total != 3 || p.Status != "in_progress" || p.CheckedAt == 0 {
 		t.Fatalf("step progress: %+v", p)
+	}
+
+	// GitHub stops answering: past ciStaleAfter nothing is busy or idle any more, as far as the page knows
+	old := c.view(time.Now().Add(ciStaleAfter + time.Second))
+	for _, r := range old.Runners {
+		if r.State != "stale" || r.Job != "" || r.Seen == 0 {
+			t.Fatalf("a runner GitHub has not listed for %v: %+v", ciStaleAfter, r)
+		}
+	}
+	if old.Fleets[0] != (CIFleet{"Stage host", 0, 0, 0, 2}) || old.Fleets[2] != (CIFleet{"Other", 0, 0, 0, 1}) {
+		t.Fatalf("stale fleets: %+v", old.Fleets)
 	}
 }
 
@@ -245,31 +256,63 @@ var ciDonePages = map[string]string{
 }
 
 func TestCINotifyOnlyOwnRuns(t *testing.T) {
-	ciFakeGH(t, ciDonePages)
+	gh := ciFakeGH(t, ciDonePages)
 	now := time.Date(2026, 11, 5, 13, 0, 0, 0, time.UTC)
-	got := ciTestTracker(t, `{"repos":["example-org/app"]}`).poll(now, true)
-	if len(got.Recent) != 3 || len(got.Notify) != 0 {
+	before := time.Date(2026, 11, 5, 9, 0, 0, 0, time.UTC) // a panel started before the fixtures' runs ended
+	c := ciTestTracker(t, `{"repos":["example-org/app"]}`)
+	c.start = before
+	if got := c.poll(now, true); len(got.Recent) != 3 || len(got.Notify) != 0 {
 		t.Fatalf("without notify nobody's runs raise notes: recent %d, notify %d", len(got.Recent), len(got.Notify))
 	}
-	got = ciTestTracker(t, `{"repos":["example-org/app"],"notify":{"actors":["OWNER"]}}`).poll(now, true)
+	c = ciTestTracker(t, `{"repos":["example-org/app"],"notify":{"actors":["OWNER"]}}`)
+	c.start = before
 	var ids []int64
-	for _, j := range got.Notify {
+	for _, j := range c.poll(now, true).Notify {
 		ids = append(ids, j.ID)
 	}
 	if len(ids) != 2 || ids[0] != 31 || ids[1] != 11 {
 		t.Fatalf("notify = the owner's runs and the run the owner re-ran: %v", ids)
 	}
 
-	// the notifier sees a teammate's failure on the page and stays quiet
+	// As server.tick runs it: GitHub answers in the background, so the notifier's first look (which primes it) has
+	// nothing from GitHub. GitHub's first answer is history, the owner's old failures included, and raises no note;
+	// of two failures that end after the panel started, the owner's raises exactly one and the teammate's none.
+	c = ciTestTracker(t, `{"repos":["example-org/app"],"notify":{"actors":["owner"]}}`)
+	c.start = time.Date(2026, 11, 5, 12, 30, 0, 0, time.UTC) // after the fixtures' runs ended
+	var queued []func()
+	c.spawn = func(f func()) { queued = append(queued, f) }
+	answer := func() {
+		for _, f := range queued {
+			f()
+		}
+		queued = nil
+	}
 	n := newNotifier(filepath.Join(t.TempDir(), "notes.json"))
 	said := func(TPane) string { return "" }
-	n.observe(now, Terminals{}, CI{}, Resources{}, said) // primed: what was already there is not news
-	n.observe(now, Terminals{}, got, Resources{}, said)
+	look := func(at time.Time) { n.observe(at, Terminals{}, c.poll(at, true), Resources{}, said) }
+	look(now)
+	answer()
+	look(now.Add(5 * time.Second))
+	if len(n.Notes) != 0 {
+		t.Fatalf("GitHub's first answer is history, not news: %+v", n.Notes)
+	}
+	list := "repos/example-org/app/actions/runs?status=completed&per_page=30"
+	gh.mu.Lock()
+	gh.pages[list] = strings.Replace(ciDonePages[list], "[", `[
+		{"id":4,"run_attempt":1,"name":"CI","display_title":"Later","event":"push","head_branch":"feat/c","actor":{"login":"owner"},"triggering_actor":{"login":"owner"},"pull_requests":[]},
+		{"id":5,"run_attempt":1,"name":"CI","display_title":"Theirs, later","event":"push","head_branch":"feat/d","actor":{"login":"teammate"},"triggering_actor":{"login":"teammate"},"pull_requests":[]},`, 1)
+	gh.pages["repos/example-org/app/actions/runs/4/jobs?per_page=100"] = `{"jobs":[{"id":41,"name":"test","runner_name":"aws-ec2-be-1","status":"completed","conclusion":"failure","started_at":"2026-11-05T12:50:00Z","completed_at":"2026-11-05T13:01:00Z"}]}`
+	gh.pages["repos/example-org/app/actions/runs/5/jobs?per_page=100"] = `{"jobs":[{"id":51,"name":"test","runner_name":"aws-ec2-be-2","status":"completed","conclusion":"failure","started_at":"2026-11-05T12:55:00Z","completed_at":"2026-11-05T13:01:30Z"}]}`
+	gh.mu.Unlock()
+	look(now.Add(2 * time.Minute))
+	answer()
+	look(now.Add(2*time.Minute + 5*time.Second))
+	look(now.Add(2*time.Minute + 10*time.Second))
 	var titles []string
 	for _, x := range n.Notes {
 		titles = append(titles, x.Title+" ("+x.Body+")")
 	}
-	if strings.Join(titles, ", ") != "CI failed: Deploy / ship (example-org/app main · Re-run), CI failed: CI / test (example-org/app PR #5 · Mine)" {
+	if strings.Join(titles, ", ") != "CI failed: CI / test (example-org/app feat/c · Later)" {
 		t.Fatalf("notes: %v", titles)
 	}
 }

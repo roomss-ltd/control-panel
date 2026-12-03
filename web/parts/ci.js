@@ -88,9 +88,12 @@
     return '<div class="ci-fleets">' + (c.fleets || []).map((f) => {
       const mine = runners.filter((r) => r.fleet === f.label);
       const rest = mine.filter((r) => r.state !== 'busy'), st = stem(mine.map((r) => r.name));
-      const chips = rest.map((r) => `<span class="ci-chip${r.state === 'offline' ? ' off' : ''}" title="${esc(r.name + ' · ' + r.repo + ' · ' + r.state)}">${esc(r.name.slice(st.length))}</span>`).join('');
+      const said = (r) => (r.state === 'stale' ? 'GitHub last answered ' + ago(r.seen) : r.state);
+      const chips = rest.map((r) => `<span class="ci-chip${r.state === 'offline' ? ' off' : r.state === 'stale' ? ' stale' : ''}" title="${esc(r.name + ' · ' + r.repo + ' · ' + said(r))}">${esc(r.name.slice(st.length))}</span>`).join('');
+      // a repo GitHub has stopped answering for: its runners' last state is old news, so the page does not repeat it
+      const seen = Math.min(...mine.filter((r) => r.state === 'stale').map((r) => r.seen));
       return `<div class="card ci-fleet">
-        <div class="ci-fleet-h"><b>${esc(f.label)}</b><span class="pill ${f.busy ? 'busy' : ''}">${f.busy} busy</span><span class="muted">${f.idle} idle</span>${f.offline ? `<span class="bad">${f.offline} offline</span>` : ''}${st ? `<span class="spacer"></span><span class="mono faint">${esc(st)}…</span>` : ''}</div>
+        <div class="ci-fleet-h"><b>${esc(f.label)}</b><span class="pill ${f.busy ? 'busy' : ''}">${f.busy} busy</span><span class="muted">${f.idle} idle</span>${f.offline ? `<span class="bad">${f.offline} offline</span>` : ''}${f.stale ? `<span class="ci-stale">${f.stale} stale · GitHub last answered ${esc(ago(seen))}</span>` : ''}${st ? `<span class="spacer"></span><span class="mono faint">${esc(st)}…</span>` : ''}</div>
         ${mine.filter((r) => r.state === 'busy').map((r) => busyRow(r, st)).join('')}${chips ? `<div class="ci-chips">${chips}</div>` : ''}</div>`;
     }).join('') + '</div>';
   }
@@ -127,9 +130,9 @@
   function recent(c) {
     const jobs = (c.recent || []).filter((j) => !pick || j.meta?.repo === pick).slice(0, 30);
     if (!jobs.length) return `<div class="empty">${c.ghAt ? 'No finished jobs yet.' : 'Asking GitHub…'}</div>`;
-    return '<div class="list">' + jobs.map((j) => {
+    return '<div class="list ci-recent">' + jobs.map((j) => {
       const m = j.meta || {};
-      return `<div class="li"><span class="pill ci-res ${RESULT[j.result] || ''}">${esc(j.result.toLowerCase())}</span>
+      return `<div class="li"><span class="pill ci-res ${RESULT[j.result] || ''}" title="${esc(j.result)}">${esc(j.result.toLowerCase())}</span>
         <div class="main"><div class="t">${m.workflow ? `<span class="muted">${esc(m.workflow)} · </span>` : ''}${jobLink(m, j.id, j.name)}</div>
           <div class="d">${repoShort(m.repo)} · ${where(m) || '–'}${j.runner ? ` · <span class="mono">${esc(j.runner)}</span>` : ''}${m.actor ? ' · ' + esc(m.actor) : ''}</div></div>
         <div class="side"><div class="num">${fmtDur(j.end - j.start)}</div><div>${esc(ago(j.end))}</div></div></div>`;
@@ -157,11 +160,12 @@
   window.viewCI = (c) => {
     if (!c.configured) return (c.err ? `<div class="card ci-err">${ic('alert-triangle')}<span>${esc(c.err)}</span></div>` : '') + howTo(c);
     const runners = c.runners || [];
-    const busy = runners.filter((r) => r.state === 'busy').length, off = runners.filter((r) => r.state === 'offline').length;
+    const count = (st) => runners.filter((r) => r.state === st).length;
+    const busy = count('busy'), off = count('offline'), stale = count('stale');
     const accts = c.accounts || [];
     return (c.err ? `<div class="card ci-err">${ic('alert-triangle')}<span>${esc(c.err)}</span></div>` : '') +
       (accts.length ? `<div>${sec('Accounts', `${plural(accts.length, 'AWS account')} · runner hosts`, '', 'server')}<div class="ci-accts">${accts.map(account).join('')}</div></div>` : '') +
-      `<div>${sec('Runner fleets', `${busy} busy · ${runners.length - busy - off} idle${off ? ` · <span class="bad">${off} offline</span>` : ''}`, '', 'layers-alt')}${fleets(c)}</div>` +
+      `<div>${sec('Runner fleets', `${busy} busy · ${count('idle')} idle${off ? ` · <span class="bad">${off} offline</span>` : ''}${stale ? ` · <span class="ci-stale">${stale} stale</span>` : ''}`, '', 'layers-alt')}${fleets(c)}</div>` +
       `<div>${sec('Queue', (c.queue || []).length ? `${(c.queue || []).length} waiting for a runner` : 'nothing waiting', '', 'clock-circle')}${queue(c)}</div>` +
       `<div>${sec('Recent', `the last 30 finished jobs${pick ? ' of ' + repoShort(pick) : ''}`, '', 'history')}${picks(c)}<div class="card flush scroll" data-keep-scroll="ci-recent">${recent(c)}</div></div>` +
       `<div>${sec('Totals', 'jobs seen finishing', '', 'activity')}${totals(c)}</div>` +

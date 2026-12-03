@@ -29,6 +29,10 @@ import (
 // ciGHBudget is the most GitHub calls that cost quota the CI page makes in any hour.
 const ciGHBudget = 1200
 
+// ciStaleAfter is how old a repo's live lists may get (three missed rounds) before its runners show as stale: a
+// failing gh or the budget would otherwise leave old busy runners on the page and in the ciBusy badge.
+const ciStaleAfter = 3 * time.Minute
+
 // ciMaxRuns bounds the finished runs whose jobs are kept.
 const ciMaxRuns = 2000
 
@@ -369,9 +373,12 @@ func (c *ciTracker) viewGitHubLocked(now time.Time, out *CI) {
 	var all []Job
 	for _, repo := range set.Repos {
 		lv := c.gh.live[repo]
+		stale := now.Sub(lv.at) > ciStaleAfter
 		for _, r := range lv.runners {
-			rn := Runner{Name: trunc(r.Name, 100), Repo: repo, Fleet: set.fleetOf(r.Name), State: "idle"}
+			rn := Runner{Name: trunc(r.Name, 100), Repo: repo, Fleet: set.fleetOf(r.Name), State: "idle", Seen: lv.at.Unix()}
 			switch {
+			case stale:
+				rn.State = "stale"
 			case r.Status != "online":
 				rn.State = "offline"
 			case r.Busy:
@@ -395,6 +402,8 @@ func (c *ciTracker) viewGitHubLocked(now time.Time, out *CI) {
 				f.Busy++
 			case "idle":
 				f.Idle++
+			case "stale":
+				f.Stale++
 			default:
 				f.Offline++
 			}
@@ -437,9 +446,11 @@ func (c *ciTracker) viewGitHubLocked(now time.Time, out *CI) {
 			out.Recent = append(out.Recent, j)
 		}
 	}
-	who := ciLower(set.Notify.Actors)
+	// The notifier learns what it sees on its first look, but GitHub answers after that look: its first answer is
+	// the last 30 runs of each repo, history that would come out as fresh failures on every restart.
+	who, since := ciLower(set.Notify.Actors), c.start.Unix()
 	for _, j := range all {
-		if len(out.Notify) < 200 && j.Meta != nil && (who[strings.ToLower(j.Meta.Actor)] || who[strings.ToLower(j.Meta.Trigger)]) {
+		if len(out.Notify) < 200 && j.End >= since && j.Meta != nil && (who[strings.ToLower(j.Meta.Actor)] || who[strings.ToLower(j.Meta.Trigger)]) {
 			out.Notify = append(out.Notify, j)
 		}
 	}

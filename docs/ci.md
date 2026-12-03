@@ -11,10 +11,14 @@ From top to bottom:
   and when it was launched. A host whose `ExpiresAt` tag is in the past gets a warning.
 - **Runner fleets**: the runners grouped by name into the fleets of the settings (the rest under "Other"), with
   busy, idle and offline counts. A busy runner shows its job: repository, workflow, job, branch or pull request,
-  how long it has run, and its steps (how many are done, the one running now, and the full list).
+  how long it has run, and its steps (how many are done, the one running now, and the full list). When GitHub has
+  not answered for a repository in 3 minutes (`gh` fails, or the budget is used up), that repository's runners
+  show as stale, with when GitHub last answered, and count as neither busy nor idle.
 - **Queue**: the jobs waiting for a runner, with the labels they ask for and how long they have waited.
-- **Recent**: the last 30 jobs that finished: result, workflow and job, repository, branch or pull request, runner,
-  who started the run, how long it took and when it ended.
+- **Recent**: the newest 30 jobs that finished across the repositories: result, workflow and job, repository, branch
+  or pull request, runner, who started the run, how long it took and when it ended. Above the list, a chip per
+  repository says when its last job ended and narrows the list to that repository's last 30 jobs, so a quiet
+  repository's jobs stay one click away next to a busy one.
 - **Totals** for the last 24 hours and 7 days, and **By workflow**, over every finished job the panel has seen.
 - In small print, how many GitHub calls the page used in the last hour.
 
@@ -43,7 +47,7 @@ It is re-read within seconds when it changes. Without it the page says how to wr
 | `repos` | `owner/name` of each repository whose runners and runs to show. Runners are registered per repository. |
 | `fleets` | Runner groups: a runner belongs to the first fleet whose `match` (a Go regular expression) matches its name, else to "Other". |
 | `aws` | AWS accounts: the `aws` CLI `profile` and `region` to use, and the EC2 `filters` (as `aws ec2 describe-instances --filters` takes them in JSON) that pick the runner hosts. Without filters, every instance in the region is listed. |
-| `notify.actors` | GitHub logins whose failed runs raise a "CI failed" note (the run's actor, or whoever re-ran it). Leave it out and no CI failure raises a note, so a teammate's failure never pings you. |
+| `notify.actors` | GitHub logins whose failed runs raise a "CI failed" note (the run's actor, or whoever re-ran it), for jobs that end while the panel runs: a restart never announces old failures again. Leave it out and no CI failure raises a note, so a teammate's failure never pings you. |
 
 A test panel (one started with `-insecure-no-access`) does not read the default path, so it never asks GitHub or
 AWS on its own; give it `-ci-config <file>` to show a page.

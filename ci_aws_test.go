@@ -139,7 +139,7 @@ func TestCIAWSSSOExpired(t *testing.T) {
 	for _, msg := range []string{
 		"Error when retrieving token from sso: Token has expired and refresh failed",
 		"The SSO session associated with this profile has expired or is otherwise invalid. To refresh this SSO session run aws sso login with the corresponding profile.",
-		"Error loading SSO Token: Token for alven does not exist",
+		"Error loading SSO Token: Token for example does not exist",
 	} {
 		ciFakeAWSWith(t, func(p, cmd string, args []string) (string, error) {
 			if p == "example-stage" {

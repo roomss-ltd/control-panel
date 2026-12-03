@@ -50,7 +50,8 @@ type Runner struct {
 	Name     string         `json:"name"`
 	Repo     string         `json:"repo"`  // runners are registered per repo
 	Fleet    string         `json:"fleet"` // the label of the first fleet whose pattern matches the name, else "Other"
-	State    string         `json:"state"` // busy, idle, offline
+	State    string         `json:"state"` // busy, idle, offline; stale when GitHub has not answered for its repo in ciStaleAfter
+	Seen     int64          `json:"seen"`  // when GitHub last listed it
 	Job      string         `json:"job,omitempty"`
 	JobID    int64          `json:"jobId,omitempty"`
 	Since    int64          `json:"since,omitempty"`
@@ -64,6 +65,7 @@ type CIFleet struct {
 	Busy    int    `json:"busy"`
 	Idle    int    `json:"idle"`
 	Offline int    `json:"offline"`
+	Stale   int    `json:"stale,omitempty"` // runners whose state is not known any more (see Runner.State)
 }
 
 // CIQueued is a job waiting for a runner: the labels it asks for and since when it waits.
@@ -113,7 +115,7 @@ type CI struct {
 	All         Totals         `json:"all"` // every job the panel has seen finish (the last runs of each repo, then on)
 	ByWorkflow  []WorkflowStat `json:"byWorkflow"`
 	Recent      []Job          `json:"recent"` // the newest 30 finished jobs of each repo, newest first
-	Notify      []Job          `json:"-"`      // the finished jobs of runs notify.actors started: the only ones notes.go announces
+	Notify      []Job          `json:"-"`      // the jobs of runs notify.actors started that ended since the panel started: the only ones notes.go announces
 	FailedDay   int            `json:"failedDay"`
 	GHCallsHour int            `json:"ghCallsHour"` // GitHub calls that cost quota in the last hour (ciGHBudget caps it)
 	GHAt        int64          `json:"ghAt,omitempty"`
@@ -141,6 +143,7 @@ type ciFleetCfg struct {
 type ciTracker struct {
 	path  string       // the settings file; "" reads none
 	spawn func(func()) // starts a background fetch (go f()); tests run it inline
+	start time.Time    // when the panel started: jobs that ended before are history, never news (see CI.Notify)
 
 	mu     sync.Mutex
 	stamp  [2]int64 // the settings file's mtime and size as last read
@@ -161,7 +164,7 @@ func newCITracker(cfg config) *ciTracker {
 	if cfg.insecure && path != "" && filepath.Clean(path) == ciDefaultConfig(cfg.home) {
 		path = ""
 	}
-	return &ciTracker{path: path, spawn: func(f func()) { go f() }, aws: map[string]*ciAWSState{}}
+	return &ciTracker{path: path, spawn: func(f func()) { go f() }, start: time.Now(), aws: map[string]*ciAWSState{}}
 }
 
 // poll re-reads the settings when they changed, starts whatever background fetches are due and returns the CI
