@@ -79,10 +79,12 @@ Selecting text shows a small toolbar at the selection, naming the lines (`L41–
 Ask and Edit show when the editor has a chat to send to (`ctx.send`) and, in a Claude pane, even without one,
 because there they start side threads. Every action goes through one function,
 `CODE.ask(kind, anchor, text, ctx, at, bar)`, with `kind` `ask`, `edit` or `comment`, `anchor` `{path, from, to,
-quote}` (whole lines), `at` the selection's `DOMRect` and `bar` the editor's bar, which the popover never covers.
-`at` and `bar` are additions to DESIGN.md §2.11's four arguments. In a Claude pane, Ask, Edit and Comment all start
-btw threads (see [btw.md](btw.md) § Where threads start); elsewhere Ask and Edit go to the chat as messages. The
-editor still arms the merge view for an Edit, whoever carries it out.
+quote, around}` (whole lines; `around` is `{from, text}`, the selection with up to 20 lines on each side, which a side
+thread gets as context: [btw.md](btw.md)), `at` the selection's `DOMRect` (where `BTW.open` puts the comment's
+popover) and `bar` the editor's bar, which the popover never covers. `at` and `bar` are additions to DESIGN.md
+§2.11's four arguments. In a Claude pane, Ask, Edit and Comment all start btw threads (see [btw.md](btw.md) § Where
+threads start); elsewhere Ask and Edit go to the chat as messages. The editor still arms the merge view for an Edit,
+whoever carries it out.
 
 ## `cp:code`
 

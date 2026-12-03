@@ -1,10 +1,13 @@
 // Unit tests for the btw side-thread wiring (btw-wire): which threads the code editor's gutter marks, how a selection
-// action starts a thread (web/parts/code.js), and the artefact pins' thread states (web/artside.js).
+// action starts a thread (web/parts/code.js), the artefact pins' thread states (web/artside.js), and the Figma-style
+// thread: the owner's words split from the model's context (code.js, artside.js) and the entries (web/parts/btw.js).
 // Run: node --test btw-wire_test.js
 const test = require('node:test');
 const assert = require('node:assert');
+global.esc = require('./web/lib.js').esc; // btw.js escapes with the page's esc
 const C = require('./web/parts/code.js');
-const { asThreadMarks } = require('./web/artside.js');
+const { asThreadMarks, asBtwFirst } = require('./web/artside.js');
+const B = require('./web/parts/btw.js');
 
 test('codeThreads marks one thread per first line, on this file and pane, newest first', () => {
   const th = (id, path, from, key = 's:0', kind = 'lines') => ({ id, key, anchor: { path, kind, from, to: from + 2 } });
@@ -15,21 +18,90 @@ test('codeThreads marks one thread per first line, on this file and pane, newest
   assert.deepStrictEqual(C.codeThreads(undefined, '/r/a.py', 's:0'), []);
 });
 
-test('codeBtw: a long selection still starts a thread, and Ask carries the lines as selected', () => {
-  const quote = Array.from({ length: 120 }, (_, i) => `    total += line_${i}.price * line_${i}.qty  # é`).join('\n');
-  const sel = { path: '/r/app.py', from: 10, to: 129, quote };
+test('codeBtw: the thread shows only the owner\'s words; the fork gets the lines with 20 around them, numbered', () => {
+  const file = Array.from({ length: 200 }, (_, i) => `line_${i + 1} = ${i + 1}  # é`);
+  const quote = file.slice(9, 129).join('\n'); // lines 10-129: a long selection
+  const sel = { path: '/r/app.py', from: 10, to: 129, quote, around: { from: 1, text: file.slice(0, 149).join('\n') } };
   const ask = C.codeBtw('ask', sel, ' Why? ', '/r', '/home/o');
   // btw.go answers 400 "bad anchor" to a quote over 4,000 bytes: the anchor carries none
-  assert.deepStrictEqual(ask.anchor, { path: '/r/app.py', kind: 'lines', from: 10, to: 129 });
-  assert.ok(Buffer.byteLength(JSON.stringify(ask.anchor)) < 4000);
-  // the thread reads the disk; the editor may hold unsaved lines, so the message quotes them
-  assert.strictEqual(ask.text, C.codeAskPrompt(sel, 'Why?', '/r', '/home/o'));
-  assert.ok(ask.text.includes(quote) && ask.text.startsWith('```python app.py:L10-129\n') && ask.text.endsWith('\nWhy?'));
-  assert.strictEqual(C.codeBtw('edit', sel, 'use sum()', '/r', '').text, 'Edit only lines 10-129 of app.py: use sum(). Change nothing else.');
-  assert.deepStrictEqual(C.codeBtw('comment', sel, '', '/r', ''), { anchor: ask.anchor, text: '' });
-  // lines too long to quote within btw.go's 64 KB message are named instead
-  const huge = C.codeBtw('ask', { ...sel, quote: 'x'.repeat(300).concat('\n').repeat(120) }, 'Why?', '/r', '');
-  assert.strictEqual(huge.text, 'About lines 10-129 of app.py: Why?');
+  assert.deepStrictEqual(ask.anchor, { path: '/r/app.py', kind: 'lines', from: 10, to: 129, label: 'app.py:L10-129 “line_10 = 10  # é”' });
+  assert.strictEqual(ask.text, 'Why?');
+  const c = ask.context;
+  assert.ok(c.startsWith('The owner is reviewing app.py (/r/app.py) in the code editor beside the chat, and selected lines 10-129.'), c.slice(0, 120));
+  assert.ok(c.includes('```python app.py:L1-149\n') && c.endsWith("Answer the owner's question about these lines."));
+  assert.ok(c.includes('    9  line_9 = 9') && c.includes('>  10  line_10 = 10') && c.includes('> 129  line_129') && c.includes('  130  line_130'));
+  assert.ok(!c.includes('Why?')); // the words come after the context, from btw.go
+  const edit = C.codeBtw('edit', sel, 'use sum()', '/r', '');
+  assert.strictEqual(edit.text, 'use sum()');
+  assert.ok(edit.context.endsWith('Edit only lines 10-129 of app.py, as the owner asks below. Change nothing else.'));
+  const com = C.codeBtw('comment', sel, '', '/r', '');
+  assert.strictEqual(com.text, '');
+  assert.ok(com.context.includes('>  10  line_10') && !com.context.includes('Answer the owner'));
+  // the selection alone when there is nothing around it; named only when even that is too long for btw.go's 64 KB
+  const bare = C.codeBtw('ask', { path: '/r/a.py', from: 3, to: 3, quote: 'x = 1' }, 'Why?', '/r', '');
+  assert.ok(bare.context.includes('The lines, as the editor shows them') && bare.context.includes('> 3  x = 1'));
+  const huge = C.codeBtw('ask', { ...sel, quote: 'x'.repeat(300).concat('\n').repeat(120), around: { from: 1, text: 'y'.repeat(20000) } }, 'Why?', '/r', '');
+  assert.strictEqual(huge.text, 'Why?');
+  assert.ok(!huge.context.includes('```') && huge.context.includes('selected lines 10-129'));
+});
+
+test('asBtwFirst: a mark\'s thread shows the comment; the element, its HTML and the mark go to the fork only', () => {
+  const m = { id: 'mk1', kind: 'pin', target: '<span.price> "$12" under "The offer"', text: 'Is $12 fair?' };
+  const f = asBtwFirst(m, '<div class="card"><span class="price">$12</span></div>', '/h/o/page.html');
+  assert.strictEqual(f.text, 'Is $12 fair?');
+  assert.strictEqual(f.label, '<span.price> "$12" under "The offer"');
+  for (const want of ['/h/o/page.html in the artefact panel', 'Comment on: <span.price> "$12"', '```html\n<div class="card">', 'id mk1 in /h/o/page.html.comments.json',
+    'Change the page only if the comment asks for a change.']) assert.ok(f.context.includes(want), want);
+  assert.ok(!f.context.includes('Is $12 fair?'));
+  // a highlight names its element and the words; Ask answers without changing the page; a drawing has no words
+  const hl = asBtwFirst({ id: 'h', kind: 'hl', target: '<p> "One plan" under "The offer"', quote: 'One  plan\nfor every team', text: 'Explain this passage.', ask: true }, '', '/p.html');
+  assert.strictEqual(hl.label, '<p> “One plan for every team”');
+  assert.ok(hl.context.includes('The text they marked: "One plan for every team"') && hl.context.includes('the page needs no change') && !hl.context.includes('```'));
+  assert.strictEqual(asBtwFirst({ id: 'd', kind: 'pen', target: 'a drawing over <h2>' }, '', '/p.html').text, '(no words: see the mark)');
+});
+
+test('btwEntries: one entry per owner message and per reply; plumbing tool calls left out; edits kept', () => {
+  const items = [
+    { k: 'user', t: 100, text: 'Is $12 fair?' },
+    { k: 'tool', t: 101, name: 'Read', id: 'r1', path: '/p.html' }, { k: 'result', t: 101, id: 'r1' },
+    { k: 'text', t: 102, text: 'Let me check.' }, { k: 'text', t: 110, text: 'Yes: `$12` sits mid-range.' },
+    { k: 'user', t: 200, text: 'Make it $15' },
+    { k: 'tool', t: 201, name: 'Edit', id: 'e1', path: '/p.html', diff: '-$12\n+$15', add: 1, del: 1 },
+    { k: 'tool', t: 202, name: 'Edit', id: 'e2', path: '/q.html', diff: '-a\n+b', add: 1, del: 1 }, { k: 'result', t: 202, id: 'e2', err: true },
+    { k: 'text', t: 205, text: 'Changed it to $15.' },
+  ];
+  const e = B.btwEntries(items, '', 300);
+  assert.deepStrictEqual(e.map((x) => [x.who, x.t]), [['owner', 100], ['claude', 110], ['owner', 200], ['claude', 205]]);
+  assert.deepStrictEqual(e[1].parts, [{ k: 'text', text: 'Let me check.' }, { k: 'text', text: 'Yes: `$12` sits mid-range.' }]);
+  assert.deepStrictEqual(e[3].parts.map((p) => [p.k, p.path, p.refused]), [['edit', '/p.html', false], ['edit', '/q.html', true], ['text', undefined, undefined]]);
+  // a message sent and not in the transcript yet shows once, as sending
+  assert.deepStrictEqual(B.btwEntries(items, ' Thanks ', 300).at(-1), { who: 'owner', t: 300, text: 'Thanks', sending: true });
+  assert.strictEqual(B.btwEntries(items, 'Make it $15', 300).length, 4);
+  assert.deepStrictEqual(B.btwEntries([{ k: 'tool', t: 1, name: 'Bash', id: 'b' }], '', 2), []); // a turn that has only run commands so far
+});
+
+test('btwEntryHTML: avatar, name, time and the words, no bubbles; the owner\'s as typed, Claude\'s as markdown', () => {
+  const md = (t) => `<p>${esc(t)}</p>`;
+  const own = B.btwEntryHTML({ who: 'owner', t: 1000, text: 'Is <b>$12</b> fair?\nReally?' }, { me: 'AZ', now: 1130, mdf: md });
+  assert.ok(own.includes('<span class="btw-av">AZ</span>') && own.includes('<b>You</b><time>2m</time>'));
+  assert.ok(own.includes('<div class="btw-et">Is &lt;b&gt;$12&lt;/b&gt; fair?\nReally?</div>') && !own.includes('bubble') && !own.includes('<b>$12'));
+  const cl = B.btwEntryHTML({ who: 'claude', t: 1000, parts: [{ k: 'text', text: 'Yes <i>' }, { k: 'edit', path: '/r/page.html', add: 1, del: 2 }] }, { now: 1000 + 7200, mdf: md });
+  assert.ok(cl.includes('btw-av btw-cl') && cl.includes('<svg') && cl.includes('<b>Claude</b><time>2h</time>'));
+  assert.ok(cl.includes('<div class="btw-et md"><p>Yes &lt;i&gt;</p></div>') && cl.includes('<span>Edited</span><code>page.html</code><b class="add">+1</b><b class="del">−2</b>'));
+  const late = B.btwEntryHTML({ who: 'claude', t: 1, parts: [{ k: 'edit', path: '/a', add: 1, del: 0 }, { k: 'text', text: 'Done.' }] }, { now: 1, mdf: md });
+  assert.ok(late.indexOf('Done.') < late.indexOf('Edited')); // the edits sit under the words
+  assert.ok(B.btwEntryHTML({ who: 'claude', t: 1, parts: [{ k: 'edit', path: '/r/x.go', refused: true }] }, { now: 1 }).includes('Edit refused'));
+  assert.ok(B.btwEntryHTML({ who: 'owner', t: 1, text: 'hi', sending: true }, { now: 1 }).includes('btw-e owner sending'));
+});
+
+test('btwAgo, btwInitials, btwCount', () => {
+  assert.deepStrictEqual([0, 59, 60, 3599, 3600, 86399, 86400, 7 * 86400].map((s) => B.btwAgo(1e6 - s, 1e6)), ['now', 'now', '1m', '59m', '1h', '23h', '1d', '1w']);
+  assert.deepStrictEqual(['owner.name@example.com', 'owner@example.com', 'o_x-y@e.com', '', undefined, '42@e.com'].map(B.btwInitials), ['ON', 'O', 'OY', 'Y', 'Y', 'Y']);
+  assert.strictEqual(B.btwCount({ said: 2, turns: 1, state: 'running' }), 3);
+  assert.strictEqual(B.btwCount({ said: 2, turns: 2, state: 'idle' }), 4);
+  assert.strictEqual(B.btwCount({ turns: 1, state: 'idle' }), 2); // a thread from before `said`
+  assert.strictEqual(B.btwCount({ turns: 0, state: 'running' }), 1);
+  assert.strictEqual(B.btwCount(null), 0);
 });
 
 test('threaded marks: pin states, and done following the thread (resolved since last seen; reopened by a reply)', () => {

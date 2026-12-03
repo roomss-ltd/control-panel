@@ -6,9 +6,12 @@
 // A mark: {id, kind, at, x, y, pts?, target, quote?, text, label?, done?, ask?, thread?, replies?: [{by: 'owner' |
 // 'agent', text, at}]}. The agent answers on the page by appending to a mark's replies; they come in live
 // (op 'loaded') and show in the pin's pop, where you can reply in turn ({op:'save', reply: <mark id>, text}).
-// A mark with a thread is a side thread with the chat's Claude (artside.js, btw.js): its pin shows the thread's state
-// (op 'threads': {states: {<mark id>: 'running' | 'replied' | 'failed' | 'resolved'}}), and a click on it asks the
-// panel to open the thread's popover over the pin ({op:'open', id, rect}) instead of the pop here.
+// A mark with a thread is a side thread with the chat's Claude (artside.js, btw.js): its pin is a Figma-style one
+// showing the thread (op 'threads': {states: {<mark id>: 'running' | 'replied' | 'failed' | 'resolved'}, counts:
+// {<mark id>: entries}, unread: {<mark id>: true}}): its number of entries, a fill when replies are unread (it pulses
+// once as each arrives), a green check once resolved. A click on it asks the panel to open the thread's popover over
+// the pin ({op:'open', id, rect}) instead of the pop here. Each save carries html: {<mark id>: the HTML of the
+// element a mark made here is on}, which the panel hands to the thread as context (never saved with the marks).
 // Everything lives in a shadow root, so the page's own CSS can't reach it and it can't reach the page's.
 (() => {
   if (window.parent === window || window.__cpReview) return;
@@ -29,7 +32,12 @@ svg.on{pointer-events:auto;cursor:crosshair}
 .pin.flash{animation:f 1s 2}@keyframes f{50%{transform:scale(1.4)}}
 .pin b{position:absolute;right:-5px;top:-5px;width:11px;height:11px;border-radius:50%;box-shadow:0 0 0 2px #fff}
 .pin b.running{background:#fbbf24;animation:p 1.2s ease-in-out infinite}@keyframes p{50%{opacity:.35}}
-.pin b.replied{background:#34d399}.pin b.failed{background:#f87171}.pin b.resolved{display:none}
+.pin b.failed{background:#f87171}
+.pin.th{width:30px;height:30px;margin-top:-30px;border-radius:15px 15px 15px 3px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.1),0 4px 14px rgba(0,0,0,.35);transform-origin:0 100%}
+.pin.th>span{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:#3d3d3d;color:#fff;font:700 11px/1 ui-sans-serif,system-ui,sans-serif}
+.pin.th.unread>span{background:${C}}.pin.th.done>span{background:#8a8a8a}
+.pin.th.resolved{transform:scale(.82)}.pin.th.resolved>span{background:#16a34a}.pin.th svg{position:static}
+.pin.th.pulse{animation:pu .9s cubic-bezier(.23,1,.32,1) 1}@keyframes pu{0%{transform:scale(1)}35%{transform:scale(1.3)}100%{transform:scale(1)}}
 .pop{position:absolute;width:290px;padding:10px;border-radius:12px;background:#1c1c1c;color:#e5e5e5;box-shadow:0 0 0 1px rgba(255,255,255,.12),0 16px 40px rgba(0,0,0,.6);display:flex;flex-direction:column;gap:8px}
 .pop small{color:#a3a3a3;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pop q{color:#d8ccff;font-style:italic;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
@@ -52,7 +60,10 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
   const $ = (s) => root.querySelector(s);
   const svg = $('.ink');
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  let marks = [], tool = '', pop = null, popId = '', cur = null, threads = {};
+  let marks = [], tool = '', pop = null, popId = '', cur = null, threads = {}, counts = {}, unread = {};
+  const pulsed = new Set(); // "<mark id>:<entries>" whose unread pin already pulsed
+  const outerOf = new Map(); // mark id → the HTML of the element it is on (marks made since this page loaded)
+  const CHECK = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const T_SAYS = { running: 'Claude is on it', replied: 'Claude replied', failed: 'The thread failed', resolved: 'Resolved' };
   const docW = () => Math.max(document.documentElement.scrollWidth, 1);
   const docH = () => Math.max(document.documentElement.scrollHeight, 1);
@@ -70,12 +81,21 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     if (h && !h.contains(el)) bits.push(`under "${h.textContent.replace(/\s+/g, ' ').trim().slice(0, 60)}"`);
     return bits.join(' ');
   }
-  const at = (px, py) => { // the page's element at a page point (our own layer stepped aside)
+  const elAt = (px, py) => { // the page's element at a page point (our own layer stepped aside)
     host.style.display = 'none';
     const el = document.elementFromPoint(px - scrollX, py - scrollY);
     host.style.display = '';
-    return describe(el);
+    return el;
   };
+  const at = (px, py) => describe(elAt(px, py));
+  // outer: the element a mark is on as HTML, for its side thread: climbing to the first that says enough to find it
+  // (200 characters, never past a child of the body), cut at 3,000
+  function outer(el) {
+    const top = (e) => !e.parentElement || e.parentElement === document.body || e.parentElement === document.documentElement;
+    if (!el || el === document.body || el === document.documentElement) return '';
+    while (el.outerHTML.length < 200 && !top(el)) el = el.parentElement;
+    return el.outerHTML.length > 3000 ? el.outerHTML.slice(0, 3000) + '…' : el.outerHTML;
+  }
 
   // highlights: the quoted text found again in the page after a reload, painted with the CSS Custom Highlight API
   const hlStyle = document.createElement('style');
@@ -126,12 +146,19 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     svg.innerHTML = marks.filter((m) => !m.done).map(shape).join('') + (cur ? shape(cur) : '');
     $('.pins').innerHTML = marks.map((m, i) => {
       const [x, y] = anchor(m), n = Array.isArray(m.replies) ? m.replies.length : 0, t = m.thread ? threads[m.id] : '';
-      const badge = t ? `<b class="${esc(t)}" title="${esc(T_SAYS[t] || '')}"></b>` : n ? `<i title="${n} ${n === 1 ? 'reply' : 'replies'}">${n}</i>` : '';
+      if (t in T_SAYS) { // a side thread's pin: its entries, unread replies filled (a pulse as each arrives), resolved a check
+        const k = +counts[m.id] || 1, un = !!unread[m.id] && t !== 'resolved', key = m.id + ':' + k, pulse = un && !pulsed.has(key);
+        if (pulse) pulsed.add(key);
+        const say = t === 'resolved' ? T_SAYS[t] : `${un ? 'Unread reply' : T_SAYS[t]} · ${k} ${k === 1 ? 'entry' : 'entries'}`;
+        return `<div class="pin th ${t}${un ? ' unread' : ''}${m.done && t !== 'resolved' ? ' done' : ''}${pulse ? ' pulse' : ''}" data-i="${i}" style="left:${x}px;top:${y}px" title="${esc(say)}">` +
+          `<span>${t === 'resolved' ? CHECK : k}</span>${t === 'running' || t === 'failed' ? `<b class="${t}"></b>` : ''}</div>`;
+      }
+      const badge = n ? `<i title="${n} ${n === 1 ? 'reply' : 'replies'}">${n}</i>` : '';
       return m.done && m.kind !== 'pin' && !n && !m.thread ? '' : `<div class="pin${m.done ? ' done' : ''}" data-i="${i}" style="left:${x}px;top:${y}px">${i + 1}${badge}</div>`;
     }).join('');
     paintHighlights();
   }
-  const save = () => { post({ op: 'save', comments: marks }); draw(); };
+  const save = () => { post({ op: 'save', comments: marks, html: Object.fromEntries(outerOf) }); draw(); };
   const close = () => { pop?.remove(); pop = null; popId = ''; post({ op: 'busy', busy: false }); };
 
   function openPop(x, y, html) {
@@ -216,8 +243,9 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     if (e.composedPath().includes(host)) return;
     if (tool !== 'pin' && tool !== 'text') return;
     e.preventDefault(); e.stopPropagation();
-    const m = newMark(tool, e);
-    m.target = at(e.pageX, e.pageY);
+    const m = newMark(tool, e), el = elAt(e.pageX, e.pageY);
+    m.target = describe(el);
+    outerOf.set(m.id, outer(el));
     if (tool === 'pin') return ask(m, e.pageX, e.pageY, false);
     const p = openPop(e.pageX, e.pageY, `<small>Text on the page, at ${esc(m.target)}</small><textarea placeholder="The words to put here"></textarea><div class="row"><button type="button" data-p="x">Cancel</button><button type="button" class="go" data-p="ok">Add</button></div>`);
     const ta = p.querySelector('textarea');
@@ -232,8 +260,9 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     const sel = getSelection(), q = String(sel || '').replace(/\s+/g, ' ').trim();
     if (!q || !sel.rangeCount) return;
     const r = sel.getRangeAt(0).getBoundingClientRect();
-    const m = newMark('hl', e);
-    Object.assign(m, { x: (r.left + scrollX) / docW(), y: r.top + scrollY, quote: q.slice(0, 400), target: describe(sel.anchorNode?.parentElement) });
+    const m = newMark('hl', e), el = sel.anchorNode?.parentElement;
+    Object.assign(m, { x: (r.left + scrollX) / docW(), y: r.top + scrollY, quote: q.slice(0, 400), target: describe(el) });
+    outerOf.set(m.id, outer(el));
     sel.removeAllRanges();
     if (!asking) return ask(m, r.left + scrollX, r.bottom + scrollY, false);
     Object.assign(m, { ask: true, text: 'Explain this passage.' });
@@ -293,6 +322,7 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     if (m.kind === 'pen' && m.pts.length > 60) m.pts = m.pts.filter((_, i) => i % Math.ceil(m.pts.length / 60) === 0 || i === m.pts.length - 1);
     const mid = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
     m.target = m.kind === 'arrow' ? `from ${at(...p[0])} to ${at(...p[p.length - 1])}` : m.kind === 'box' ? `a box around ${at(...mid)}` : `a drawing over ${at(...mid)}`;
+    outerOf.set(m.id, outer(elAt(...(m.kind === 'arrow' ? p[p.length - 1] : mid)))); // an arrow is about what it points at
     draw();
     ask(m, e.pageX, e.pageY, true);
   });
@@ -313,7 +343,11 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
       close();
     }
     if (m.op === 'show') { const i = marks.findIndex((x) => x.id === m.id); if (i >= 0) { show(i); root.querySelector(`.pin[data-i="${i}"]`)?.classList.add('flash'); } }
-    if (m.op === 'threads') { threads = m.states && typeof m.states === 'object' ? m.states : {}; draw(); }
+    if (m.op === 'threads') {
+      const obj = (o) => (o && typeof o === 'object' ? o : {});
+      [threads, counts, unread] = [obj(m.states), obj(m.counts), obj(m.unread)];
+      draw();
+    }
   });
   (document.body || document.documentElement).append(host);
   draw();

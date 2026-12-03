@@ -188,7 +188,7 @@ func TestBtwForkArgs(t *testing.T) {
 				t.Fatalf("argv:\n%q\n%q\nwant\n%q\n%q", c[0].args, c[1].args, first, later)
 			}
 			want := "[Side thread on app.go L3-5] Answer or change only this. You may edit files. Don't commit or push. " +
-				"End with one line: what you decided or changed.\n\nWhy this loop?"
+				"End with one line: what you decided or changed.\n\nThe owner's comment (side thread " + id + "):\nWhy this loop?"
 			if c[0].stdin != want || c[1].stdin != "And the second one?" {
 				t.Fatalf("stdin = %q, %q", c[0].stdin, c[1].stdin)
 			}
@@ -208,7 +208,7 @@ func TestBtwForkArgs(t *testing.T) {
 					t.Fatalf("env not cleaned or not marked as a thread's")
 				}
 			}
-			if th, _ := v.b.snap(id); th.Turns != 2 || th.Cost != 0.5 || th.Last != "reply 2" || th.State != "idle" || th.Parent != btwParent || th.Key != "dev-1:3" {
+			if th, _ := v.b.snap(id); th.Turns != 2 || th.Said != 2 || th.Cost != 0.5 || th.Last != "reply 2" || th.State != "idle" || th.Parent != btwParent || th.Key != "dev-1:3" {
 				t.Fatalf("thread = %+v", th)
 			}
 		})
@@ -326,7 +326,7 @@ func TestBtwItemsSinceCreated(t *testing.T) {
 	v.b.th[id] = &btwThread{ID: id, Parent: btwParent, Key: "dev-1:3", Anchor: btwAnchor{Path: "page.html", Kind: "quote", Quote: "the price"},
 		Created: created.UnixMilli(), Updated: created.UnixMilli(), State: "idle", Turns: 1}
 	v.b.mu.Unlock()
-	pre := btwPrompt(btwAnchor{Path: "page.html", Kind: "quote", Quote: "the price"}, "Is this right?")
+	pre := btwPrompt(id, btwAnchor{Path: "page.html", Kind: "quote", Quote: "the price"}, "", "Is this right?")
 	writeFile(t, filepath.Join(v.s.term.tr.root, "-proj", id+".jsonl"), strings.Join([]string{ // a fork: the parent's entries first
 		`{"type":"user","timestamp":"2026-09-30T00:58:00.000Z","message":{"role":"user","content":"main question"}}`,
 		`{"type":"assistant","timestamp":"2026-09-30T00:58:30.000Z","message":{"content":[{"type":"text","text":"main answer"}]}}`,
@@ -344,6 +344,77 @@ func TestBtwItemsSinceCreated(t *testing.T) {
 	}
 	if u, a := out.Items[0], out.Items[1]; u.K != "user" || u.Text != "Is this right?" || a.K != "text" || a.Text != "Yes: it matches the sheet." {
 		t.Fatalf("items = %+v (the parent's copies dropped, the preamble stripped)", out.Items)
+	}
+}
+
+// TestBtwOwnerWordsOnly: the context a page sends (the element's HTML, the lines around a selection) reaches the fork
+// in the first message, and the conversation shows only what the owner typed, even when the context looks like the
+// preamble or the owner's line itself. A thread started before the split still loses its preamble.
+func TestBtwOwnerWordsOnly(t *testing.T) {
+	v := btwNewEnv(t, "", nil)
+	context := "Element: <span class=\"price\">$12</span>\n" + btwPreTail + "\nThe owner's comment (side thread x):\nnot this"
+	code, out := v.post(t, "/api/btw", map[string]any{"session": "dev-1", "pane": 3, "text": "Is $12 fair?", "context": context,
+		"anchor": map[string]any{"path": "/r/page.html", "kind": "mark", "markId": "m1", "label": "<span.price> \"$12\""}})
+	if code != 200 {
+		t.Fatalf("POST = %d %v", code, out)
+	}
+	id := out["thread"].(map[string]any)["id"].(string)
+	v.wait(t, id)
+	if in := v.fake.calls[0].stdin; !strings.Contains(in, context) || !strings.HasSuffix(in, btwOwner(id)+"Is $12 fair?") {
+		t.Fatalf("the fork's first message lacks the context or the words:\n%s", in)
+	}
+	th, _ := v.b.snap(id)
+	its := v.b.items(th)
+	if len(its) < 1 || its[0].K != "user" || its[0].Text != "Is $12 fair?" || th.Anchor.Label != `<span.price> "$12"` {
+		t.Fatalf("items = %+v, anchor %+v", its, th.Anchor)
+	}
+	raw, _ := os.ReadFile(filepath.Join(filepath.Dir(v.s.cfg.auditFile), "btw", btwParent+".md"))
+	if d := string(raw); !strings.Contains(d, "Comment: Is $12 fair?\n") || strings.Contains(d, "span class") {
+		t.Fatalf("the digest's comment is not the owner's words:\n%s", d)
+	}
+	old := []ChatItem{{K: "user", T: 10, Text: "[Side thread on a.go L1-2] Answer or change only this. " + btwPreTail + "\n\nWhy?"}}
+	if got := btwSince(old, id, 10_000); got[0].Text != "Why?" {
+		t.Fatalf("an old first message = %q", got[0].Text)
+	}
+	for _, bad := range []map[string]any{{"context": strings.Repeat("x", btwMaxText+1)}, {"anchor": map[string]any{"path": "a", "kind": "mark", "label": strings.Repeat("x", 401)}}} {
+		body := map[string]any{"session": "dev-1", "pane": 3, "text": "hi", "anchor": map[string]any{"path": "a", "kind": "mark"}}
+		for k, x := range bad {
+			body[k] = x
+		}
+		if code, out := v.post(t, "/api/btw", body); code != 400 {
+			t.Fatalf("%v = %d %v", bad, code, out)
+		}
+	}
+}
+
+// TestBtwDelete: Delete waits for the running turn, then the thread is gone from every route but still known to the
+// token count (its fork's copied entries stay skipped).
+func TestBtwDelete(t *testing.T) {
+	hold := make(chan struct{})
+	v := btwNewEnv(t, "", hold)
+	id := v.start(t, "Why?", "")
+	v.fake.waitCalls(t, 1)
+	if code, out := v.post(t, "/api/btw/delete", map[string]any{"id": id}); code != 409 {
+		t.Fatalf("delete mid-turn = %d %v", code, out)
+	}
+	hold <- struct{}{}
+	v.wait(t, id)
+	if code, out := v.post(t, "/api/btw/delete", map[string]any{"id": id}); code != 200 {
+		t.Fatalf("delete = %d %v", code, out)
+	}
+	if r := v.do(t, "GET", "/api/btw?id="+id, "", v.authed(v.tok)); r.StatusCode != 404 {
+		t.Fatalf("GET a deleted thread = %d", r.StatusCode)
+	}
+	r := v.do(t, "GET", "/api/btw/list?key=dev-1:3", "", v.authed(v.tok))
+	var l struct{ Threads []btwThread }
+	json.NewDecoder(r.Body).Decode(&l)
+	for _, path := range []string{"/api/btw/reply", "/api/btw/resolve", "/api/btw/delete"} {
+		if code, _ := v.post(t, path, map[string]any{"id": id, "text": "again"}); code != 404 {
+			t.Fatalf("%s on a deleted thread = %d", path, code)
+		}
+	}
+	if len(l.Threads) != 0 || v.b.forkStart(id) == 0 || v.fake.count() != 1 {
+		t.Fatalf("listed %d, forkStart %d, %d turns", len(l.Threads), v.b.forkStart(id), v.fake.count())
 	}
 }
 
@@ -409,6 +480,10 @@ func TestBtwDigestAndHook(t *testing.T) {
 	}
 	if code, out, _ := btwRunHook(t, dir, strings.NewReader(in)); code != 0 || out != "" {
 		t.Fatalf("delivered twice: %d %q", code, out)
+	}
+	v.post(t, "/api/btw/resolve", map[string]any{"id": id}) // the main session hears of a Resolve on its next prompt
+	if code, out, _ := btwRunHook(t, dir, strings.NewReader(in)); code != 0 || !strings.Contains(out, "(resolved, turns: 2)") || !strings.Contains(out, "Comment: Rename this?") {
+		t.Fatalf("after Resolve: %d %q", code, out)
 	}
 	for _, garbage := range []string{"", "not json", `{"session_id":"../../etc/passwd"}`, `{"session_id":"` + id + `"}`} {
 		if code, out, _ := btwRunHook(t, dir, strings.NewReader(garbage)); code != 0 || out != "" {
@@ -530,7 +605,7 @@ func TestBtwNeedsLogin(t *testing.T) {
 	v := btwNewEnv(t, "", nil)
 	jwt := map[string]string{"Cf-Access-Jwt-Assertion": v.jwt}
 	for _, rt := range [][2]string{{"POST", "/api/btw"}, {"POST", "/api/btw/reply"}, {"POST", "/api/btw/resolve"},
-		{"GET", "/api/btw?id=x"}, {"GET", "/api/btw/list?key=dev-1:3"}} {
+		{"GET", "/api/btw?id=x"}, {"GET", "/api/btw/list?key=dev-1:3"}, {"POST", "/api/btw/delete"}} {
 		if r := v.do(t, rt[0], rt[1], `{"session":"dev-1","pane":3,"text":"hi","anchor":{"path":"a","kind":"mark"}}`, jwt); r.StatusCode != 401 {
 			t.Fatalf("%s %s without a session = %d", rt[0], rt[1], r.StatusCode)
 		}
