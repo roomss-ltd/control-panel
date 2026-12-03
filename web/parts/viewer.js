@@ -23,7 +23,9 @@
     const dir = tilde(t.path).replace(/[^/]*$/, '');
     $('#dr-preview .pv-h').innerHTML = `<button type="button" class="icon-btn ghost sm" data-cpv="close" aria-label="Back to the chat" title="Back (Esc)">${ic('angle-left')}</button>` +
       `${fxBadge(t.name)}<div class="pv-t"><b title="${esc(t.path)}">${esc(t.name)}</b><span>${esc(dir)}${t.meta ? ' · ' + esc(t.meta) : ''}</span></div>` +
-      (t.lead ? `<span class="cpv-lead">${t.lead}</span>` : '') + // files.js builds it (mode switch, Fit / 100%), escaped there
+      // files.js builds the lead (mode switch, Fit / 100%), escaped there; its data-mode is renamed, because the drawer
+      // reads every [data-mode] under #drawer as its chat / terminal switch (and clears their aria-pressed each render)
+      (t.lead ? `<span class="cpv-lead">${t.lead.replaceAll('data-mode=', 'data-cpv-mode=')}</span>` : '') +
       (t.dirty ? `<button type="button" class="btn sm primary" data-fa="save">${ic('check')}<span>Save</span></button>` : '') +
       `<button type="button" class="btn sm" data-fcopy>${ic('copy')}<span>Copy path</span></button>` +
       `<a class="btn sm" href="${fmRaw(t.path, 1)}" download>${ic('download2')}<span>Download</span></a>` +
@@ -74,13 +76,13 @@
   const pv = $('#dr-preview');
   pv?.addEventListener('click', (e) => {
     if (!cur) return;
-    const b = e.target.closest('[data-cpv], [data-fa], [data-mode]');
+    const b = e.target.closest('[data-cpv], [data-fa], [data-cpv-mode]');
     if (!b) return;
-    e.stopPropagation(); // the drawer's own handler reads data-mode as the chat / terminal switch
+    e.stopPropagation(); // the pane's own buttons: nothing for the drawer's click handler
     if (b.dataset.cpv === 'close') return askClose();
     if (b.dataset.cpv === 'files') { const p = cur.t.path; return askClose().then((ok) => ok && fmShow(p)); }
     if (b.dataset.fa) return fmFileAct(b.dataset.fa, cur.t, b); // save, fit, send (fmCard), from files.js
-    return fmMode(cur.t, b.dataset.mode); // Markdown: Preview / Split / Source; CSV: Table / Source
+    return fmMode(cur.t, b.dataset.cpvMode); // Markdown: Preview / Split / Source; CSV: Table / Source
   });
   // Esc over unsaved edits asks first; otherwise app.js's Esc (on window, after this) closes the pane. Not an Esc
   // the editor used (its search panel, a completion): that one is defaultPrevented.
