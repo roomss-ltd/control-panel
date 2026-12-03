@@ -127,7 +127,10 @@ $('#login-form').addEventListener('submit', async (e) => {
   btn.disabled = true;
   try {
     const r = await api('/api/login', { pin: $('#pin').value });
-    if (r.status === 200) return startApp();
+    if (r.status === 200) {
+      if (r.home) window.cpHome = r.home; // as the boot's /api/me sets it, which answered 401 before this login
+      return startApp();
+    }
     $('#pin').value = '';
     $('#login-err').textContent =
       r.status === 429 ? `Too many wrong PINs. Try again in ${fmtDur(r.retryIn)}.` :
