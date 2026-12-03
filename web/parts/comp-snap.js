@@ -74,7 +74,7 @@
   function full(path, title) {
     const o = document.createElement('div');
     o.className = 'snap-full';
-    o.innerHTML = `<header><b>${esc(title)}</b><button type="button" class="icon-btn ghost sm" data-snapx title="Close" aria-label="Close">${ic('xmark')}</button></header>${frame(path, title)}`;
+    o.innerHTML = `<header><b>${esc(title)}</b><span class="snap-x"><kbd>Esc</kbd><button type="button" class="icon-btn" data-snapx title="Close (Esc)" aria-label="Close">${ic('xmark')}</button></span></header>${frame(path, title)}`;
     const done = () => { o.remove(); removeEventListener('keydown', key); };
     const key = (e) => { if (e.key === 'Escape') done(); };
     o.addEventListener('click', (e) => { if (e.target.closest('[data-snapx]')) done(); });

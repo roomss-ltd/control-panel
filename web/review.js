@@ -88,10 +88,10 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     if (p && r?.width && r.height) m.el = { p, fx: +((px - scrollX - r.left) / r.width).toFixed(4), fy: +((py - scrollY - r.top) / r.height).toFixed(4) };
   }
   // where: the page point mark m is about now and the size of what it is on, [x, y, w, h] (w, h 0 for a quote), from
-  // its quote or its element; null when neither is on the page
+  // its quote (its end, where a highlight's pin sits) or its element; null when neither is on the page
   function where(m) {
     const at = (r, fx = 0, fy = 0) => (r && (r.width || r.height) ? [r.left + scrollX + fx * r.width, r.top + scrollY + fy * r.height, r.width, r.height] : null);
-    if (m.kind === 'hl' && m.quote) { const p = at(findText(m.quote)?.getBoundingClientRect()); if (p) return [p[0], p[1], 0, 0]; }
+    if (m.kind === 'hl' && m.quote) { const p = at(lastRect(findText(m.quote)), 1, 1); if (p) return [p[0], p[1], 0, 0]; }
     if (typeof m.el?.p !== 'string') return null;
     let e = null;
     try { e = document.querySelector(m.el.p); } catch {} // a path the page's markup no longer parses
@@ -177,6 +177,9 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     try { r.setStart(...map[i]); r.setEnd(en, eo + 1); } catch { return null; }
     return r;
   }
+  // lastRect: the box of a range's last line. A highlight's pin sits at its end, as Figma's text comments do: the
+  // bubble rises over the words after the passage, not over the line above its start.
+  function lastRect(r) { const rs = r?.getClientRects(); return rs?.length ? rs[rs.length - 1] : r?.getBoundingClientRect(); }
   function paintHighlights() {
     if (!window.CSS?.highlights || typeof Highlight === 'undefined') return;
     const rs = marks.filter((m) => m.kind === 'hl' && !m.done && m.quote).map((m) => findText(m.quote)).filter(Boolean);
@@ -288,14 +291,18 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     });
   }
   // a threaded mark: its pin brought into view at once, then the panel opens the thread's popover at the pin's rect
+  // (a highlight's: the pin and the whole passage, so the popover sits clear of the words it asks about)
   function openThread(m, y) {
     close();
     const pinOf = () => $(`.pin[data-i="${marks.indexOf(m)}"]`);
     const r0 = pinOf()?.getBoundingClientRect();
     if (!r0 || r0.top < 0 || r0.bottom > innerHeight) scrollTo({ top: Math.max(0, y - innerHeight / 3) });
     requestAnimationFrame(() => {
-      const r = pinOf()?.getBoundingClientRect();
-      if (r) post({ op: 'open', id: m.id, rect: { x: r.left, y: r.top, width: r.width, height: r.height } });
+      const r = pinOf()?.getBoundingClientRect(), q = m.kind === 'hl' && m.quote ? findText(m.quote)?.getBoundingClientRect() : null;
+      if (!r) return;
+      const [x0, y0] = q ? [Math.min(r.left, q.left), Math.min(r.top, q.top)] : [r.left, r.top];
+      const [x1, y1] = q ? [Math.max(r.right, q.right), Math.max(r.bottom, q.bottom)] : [r.right, r.bottom];
+      post({ op: 'open', id: m.id, rect: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 } });
     });
   }
   const newMark = (kind, e) => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, at: new Date().toISOString(), x: e.pageX / docW(), y: e.pageY, text: '' });
@@ -322,9 +329,9 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
   const comment = (e, asking) => {
     const sel = getSelection(), q = String(sel || '').replace(/\s+/g, ' ').trim();
     if (!q || !sel.rangeCount) return;
-    const r = sel.getRangeAt(0).getBoundingClientRect();
+    const r = sel.getRangeAt(0).getBoundingClientRect(), end = lastRect(sel.getRangeAt(0));
     const m = newMark('hl', e), el = sel.anchorNode?.parentElement;
-    pinTo(m, el, r.left + scrollX, r.top + scrollY);
+    pinTo(m, el, end.right + scrollX, end.bottom + scrollY);
     Object.assign(m, { quote: q.slice(0, 400), target: describe(el) });
     outerOf.set(m.id, outer(el));
     sel.removeAllRanges();

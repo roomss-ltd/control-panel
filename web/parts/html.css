@@ -15,6 +15,9 @@ figure.cpc-snap, figure.cpc-artifact { flex: none; border-radius: 1rem; backgrou
 .snap-full { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; background: var(--bg); }
 .snap-full header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.5rem 0.5rem 0.5rem 1rem; border-bottom: 1px solid var(--border); padding-top: max(0.5rem, env(safe-area-inset-top)); }
 .snap-full iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+.snap-x { display: flex; align-items: center; gap: 0.5rem; }
+.snap-x .icon-btn { color: var(--text); }
+@media (hover: none) { .snap-x kbd { display: none; } }
 @media (max-width: 599px) { .snap-h .btn { padding: 0.25rem 0.5rem; } .snap-h .btn:not([data-snap="side"]) { font-size: 0; gap: 0; } .snap-h .btn .i { width: 1rem; height: 1rem; } }
 
 /* artifact: title, who and when, comments, Open; the note and path; the page at a quarter scale */
