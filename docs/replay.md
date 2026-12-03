@@ -39,33 +39,47 @@ id, so an old card stays as it was.
 
 ## How it stays live
 
-The part polls `/api/fs/raw?path=<src>` on its own timer (DESIGN.md §2.8):
+The part polls `/api/fs/raw?path=<src>` on its own timer:
 
 - every second it sends a `HEAD` and compares `X-Mtime`; only a changed file is fetched with `GET`;
 - an eval card is live while its state is `waiting`, `rewinding` or `running` (a benchmark while any case is); a run
   card while `live` is `true`;
 - after the card ends it polls every 20 s for 10 minutes (grades and notes still arrive), then stops;
-- a card that says it is live but has not changed for 2 minutes is treated as ended: its producer was killed;
+- a card that says it is live but has not changed for 2 minutes is treated as ended (its producer was killed, by a
+  Ctrl-C on a case for example): it is polled every 20 s and drawn **stalled**: its running marks turn grey and stop
+  pulsing, a run card loses its "now" line, and the pill or header reads "No update since <time>";
 - a tick is skipped while the figure is off the page or the tab is hidden; `unmount` clears the timer;
 - ages and the run card's "now" line use the server's clock (the `Date` header), so a laptop with a wrong clock still
   draws the right picture;
-- a missing file shows "Waiting for the card file …" and is polled every 20 s for 10 minutes.
+- a missing file shows "Waiting for the card file …" and is looked for every second for the first minute (a run
+  writes it just after it starts, so a block sent right away goes live at once), then every 20 s up to 10 minutes;
+- a failed read (the panel restarting, a 502, the laptop waking up) shows a note above the card, which clears at the
+  next good read; a file that does not parse keeps its note above the last good card until the file changes; a card
+  the drawing cannot handle is replaced by a note, and the tail goes on, so a corrected file is picked up. A field of
+  the wrong type (a list that is not a list, a hole in a list) draws as empty instead.
 
 The card is redrawn in place as keyed blocks: a block whose HTML did not change is not touched, so email frames do not
-reload and selections survive while a turn ticks. Open rows (`<details>`), the run card's tab and its large view are
+reload. A turn and each of its tool rows are shells whose parts are blocks of their own, so while a turn runs only
+its header line and its running tool's row head are rebuilt each second: what it said, its reasoning and an opened
+tool's Input and Output keep their scroll and selection. (A live run card's Timeline is rebuilt every 5 s, as its
+"now" line moves; its opened lanes stay open.) Open rows (`<details>`), the run card's tab and its large view are
 kept by stable ids across rewrites: a case by its `runDir` (else its title; `run` is a rerun counter that every case
 of a benchmark starts at 1), a tool call by its turn and position (the producers only append), a task lane by its id.
 The block HTML never carries which rows are open, so opening a row does not make the next file change rebuild the
 block around it (an email frame in an opened row does not reload).
 
-The only network requests the part makes are that `HEAD` and `GET`. It loads nothing else: no images from the card,
-and emails render with the panel's own content policy (remote images are blocked).
+The only network requests the part makes are that `HEAD` and `GET`. Email HTML loads nothing: each email frame's
+document starts with its own content policy (`default-src 'none'; img-src data:`), so neither remote images nor
+images from the panel's own origin are fetched; inline styles and `data:` images still show. Step logos are `data:`
+URIs from the card. The one other request drawing a card can cause is the panel's own Geist Mono font
+(`/GeistMono-Variable.woff2`, from `app.css`), which the browser fetches the first time any mono text is on screen
+if nothing on the page used it yet.
 
 ## What it draws
 
 **Eval card** (one case). The pill: the state, the question, turns, tool calls, seconds, model and effort (and the
-current step and a progress line while it runs). Opened: the verdict (`why`, `expected`), alerts, then the rows of
-`ref/run-cards.md`:
+current step and a progress line while it runs); on a phone the figures move to a second line. Opened: the verdict
+(`why`, `expected`), alerts, then these rows:
 
 1. **Rewind**: "Rewound the twin to <moment>", then each setup stage with its `at` and seconds.
 2. **Input**: the event by kind and channel, in its channel's look.
@@ -84,7 +98,7 @@ row per case that opens to the full case. Once it has ended, failed cases come f
 it in a large view above the chat. The header carries the counts (done, running, open, not started, failed) and an
 overview (run time, tasks, the base source's rows and tokens, reads per source, memory rows). Timeline: the numbered
 steps (icon, answer, time from the start), then a lane per task, under its step and indented by depth, with a bar per
-run and a blue "now" line. A lane opens to its runs (model, time, reply, error, turns and calls) and its queries.
+run and a blue "now" line. A step's answer (`detail`) is shown whole, one line per line the writer wrote. A lane opens to its runs (model, time, reply, error, turns and calls) and its queries.
 Memory: each saved row with its time, tag, task and tokens.
 
 State colours: running `#3B82F6`, done `#22C55E`, waiting grey, failed `#DC2626` (partly amber, open a blue ring).
@@ -117,8 +131,9 @@ The card files come from another repository; where the contract leaves a choice,
 - **Step icons** are the run writer's names. `L:<key>` (and a bare key) draws `logos[<key>]` when the card carries
   it (a `data:image/…` URI; the writer only fills `appfolio` and `gmail`); otherwise every name (`mail`, `plug`,
   `spark`, `users`, `drive`, `cal`, `clock`, `voice`, `home`, `file`, `chat`, `key`, `tool`, `coin`, `phone`,
-  `list`, `tune`, `q`, and `gmail`/`appfolio` without a logo) is drawn as a glyph; an unknown name is a neutral dot.
-  The raw name is never printed.
+  `list`, `tune`, `q`, and `gmail`/`appfolio` without a logo) is drawn as one of the panel's own icons (`ic()` in
+  `web/icons.js`); an unknown name, a prototype name such as `constructor` included, is a neutral dot. The raw name
+  is never printed.
 - **Hand-offs.** The eval writer marks a note routed to another task by its text (`[Routed from task <id>] …`) and
   names the receiver in `to` (`task <id>`); the row's `channel` is the outbound row's own. An output is a hand-off
   when its text starts with `[Routed from task`, or its `to` starts with `task `, or (a fallback) its channel is

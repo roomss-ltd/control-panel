@@ -13,6 +13,7 @@
   {
    "icon": "mail",
    "label": "Invite from the owner",
+   "detail": "The owner invited the agent to Example Lettings.",
    "at": -40.0,
    "when": "24 Nov, 13:59",
    "tasks": []
@@ -20,6 +21,7 @@
   {
    "icon": "L:appfolio",
    "label": "PMS connected",
+   "detail": "340 homes in 52 blocks; 612 tenants on 318 leases.",
    "at": 5.0,
    "when": "24 Nov, 14:00",
    "tasks": [
@@ -29,6 +31,7 @@
   {
    "icon": "L:gmail",
    "label": "Mailbox connected",
+   "detail": "41 threads read.\n6 need an answer: 2 repairs, 3 viewings and a fee question.",
    "at": 360.0,
    "when": "24 Nov, 14:06",
    "tasks": [
@@ -38,6 +41,7 @@
   {
    "icon": "drive",
    "label": "Shared drive connected",
+   "detail": "Read 14 documents: leases, the fee table, the inventory template.",
    "at": 372.0,
    "when": "24 Nov, 14:06",
    "tasks": [
@@ -47,6 +51,7 @@
   {
    "icon": "cal",
    "label": "Calendar connected",
+   "detail": "Saturday viewings, 10:00 to 12:00.",
    "at": 910.0,
    "when": "24 Nov, 14:15",
    "tasks": [
@@ -56,6 +61,7 @@
   {
    "icon": "plug",
    "label": "Another system connected",
+   "detail": "128 leads in the Example CRM; 9 asked for a viewing this week.",
    "at": 1480.0,
    "when": "24 Nov, 14:24",
    "tasks": [
@@ -65,6 +71,7 @@
   {
    "icon": "users",
    "label": "The team writes to the agent",
+   "detail": "Booked the heating engineer at 12 Example Street for Thursday 10:00.\nBooked a viewing on Example Road for Saturday 10:30.\nAsked the owner how to split the inventory fee.",
    "at": 840.0,
    "when": "24 Nov, 14:14",
    "tasks": [

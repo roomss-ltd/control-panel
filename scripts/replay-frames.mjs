@@ -53,7 +53,7 @@ function runFrames(r, n = 10) {
   const end = Math.max(1, ...runs.map((x) => (num(x.at) ?? 0) + (num(x.sec) ?? 0)), ...(r.steps || []).map((s) => num(s.at) ?? 0));
   const at = (T) => ({
     ...r, live: true, __at: t0 + T * 1000,
-    steps: (r.steps || []).map((s) => (num(s.at) != null && s.at > T ? { ...s, at: null, when: '' } : s)),
+    steps: (r.steps || []).map((s) => (num(s.at) != null && s.at > T ? { ...s, at: null, when: '', detail: undefined } : s)),
     memory: (r.memory || []).filter((m) => (num(m.at) ?? 0) <= T),
     tasks: (r.tasks || []).map((t) => {
       const rs = (t.runs || []).filter((x) => num(x.at) <= T).map((x) => (num(x.at) + (num(x.sec) ?? 0) > T

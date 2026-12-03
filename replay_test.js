@@ -64,11 +64,16 @@ test('clipCard cuts strings and lists to the producer limits, by field name', ()
   assert.strictEqual(run.turns[0].calls[0].out.length, 200);
   assert.strictEqual(run.turns[0].calls[0].in[0][1].length, 20000);
   assert.deepStrictEqual(R.clipCard({ n: 3, b: true, z: null }), { n: 3, b: true, z: null });
+  // a field named like a prototype member gets the default, not Object's own function
+  const proto = R.clipCard(JSON.parse(`{"kind":"eval","constructor":"${long(30000)}","toString":[${'1,'.repeat(1500)}1]}`));
+  assert.strictEqual(proto.constructor.length, 20000);
+  assert.strictEqual(proto.toString.length, 1000);
 });
 
 test('stateOf maps every producer state word to one of the looks', () => {
   const cases = { running: 'run', rewinding: 'run', run: 'run', waiting: 'wait', wait: 'wait', done: 'done', pass: 'done',
-    error: 'fail', fail: 'fail', failed: 'fail', partly: 'part', open: 'open', '': 'wait', undefined: 'wait', nonsense: 'wait', RUNNING: 'run' };
+    error: 'fail', fail: 'fail', failed: 'fail', partly: 'part', open: 'open', '': 'wait', undefined: 'wait', nonsense: 'wait', RUNNING: 'run',
+    constructor: 'wait', toString: 'wait', __proto__: 'wait' };
   for (const [k, v] of Object.entries(cases)) assert.strictEqual(R.stateOf(k === 'undefined' ? undefined : k), v, k);
 });
 
@@ -134,18 +139,20 @@ test('markGroups: step marks too close to tell apart share one mark', () => {
   assert.deepStrictEqual(R.markGroups(steps, 100), [{ p: 0, ns: [1, 2] }, { p: 50, ns: [3] }, { p: 100, ns: [5] }]);
 });
 
-test('iconOf: the run writer\'s icon names become a logo or a glyph, never the raw name', () => {
+test('iconOf: the run writer\'s icon names become a logo or a panel icon, never the raw name', () => {
+  const sprite = fs.readFileSync(path.join(__dirname, 'web/icons.js'), 'utf8');
   const c = { logos: { appfolio: 'data:image/svg+xml;base64,PHN2Zy8+' } };
   assert.deepStrictEqual(R.iconOf(c, 'L:appfolio'), { src: c.logos.appfolio });
-  assert.deepStrictEqual(R.iconOf(c, 'L:gmail'), { glyph: '✉️' }, 'a logo the card does not carry');
-  for (const name of ['plug', 'spark', 'users', 'mail', 'clock', 'drive', 'cal', 'voice', 'home', 'file', 'chat', 'key', 'tool', 'coin', 'phone', 'list', 'tune', 'q']) {
-    const { glyph } = R.iconOf(c, name);
-    assert.ok(glyph && glyph !== '•' && !/[a-z]/i.test(glyph), name);
+  assert.deepStrictEqual(R.iconOf(c, 'L:gmail'), { icon: 'message-text' }, 'a logo the card does not carry');
+  for (const name of ['appfolio', 'gmail', 'plug', 'spark', 'users', 'mail', 'clock', 'drive', 'cal', 'voice', 'home', 'file', 'chat', 'key', 'tool', 'coin', 'phone', 'list', 'tune', 'q']) {
+    const { icon } = R.iconOf({}, name);
+    assert.ok(icon && sprite.includes(`'${icon}':`), `${name} → ${icon} is in the panel's icon set`);
   }
-  assert.deepStrictEqual(R.iconOf(c, 'nonsense'), { glyph: '•' });
-  assert.deepStrictEqual(R.iconOf({ logos: { x: 'javascript:alert(1)' } }, 'L:x'), { glyph: '•' }, 'only data: images');
+  assert.deepStrictEqual(R.iconOf(c, 'nonsense'), { icon: null });
+  for (const name of ['constructor', 'toString', '__proto__', 'L:hasOwnProperty']) assert.deepStrictEqual(R.iconOf(c, name), { icon: null }, name);
+  assert.deepStrictEqual(R.iconOf({ logos: { x: 'javascript:alert(1)' } }, 'L:x'), { icon: null }, 'only data: images');
   const run = fixture('run.json');
-  assert.ok(run.steps.every((s) => R.iconOf(run, s.icon).src || R.iconOf(run, s.icon).glyph !== '•'), 'every fixture icon resolves');
+  assert.ok(run.steps.every((s) => R.iconOf(run, s.icon).src || R.iconOf(run, s.icon).icon), 'every fixture icon resolves');
 });
 
 test('isHand: a routed note, by its text or its receiver; the channel is a fallback', () => {
@@ -235,7 +242,7 @@ test('formatting helpers', () => {
   assert.strictEqual(R.codeOf('print(1)'), null);
 });
 
-test('the spec has the DESIGN.md 2.3 fields and its examples fit the schema', () => {
+test('the spec has the fields the component registry reads and its examples fit the schema', () => {
   const s = JSON.parse(fs.readFileSync(path.join(__dirname, 'web/components/replay.json'), 'utf8'));
   assert.strictEqual(s.name, 'replay');
   assert.strictEqual(s.body, 'json');
@@ -254,4 +261,148 @@ test('the fixtures carry no real-looking contact data', () => {
   const all = ['eval-case.json', 'eval-bench.json', 'run.json'].map((n) => fs.readFileSync(path.join(__dirname, 'testdata/replay', n), 'utf8')).join('\n');
   for (const m of all.matchAll(/[\w.+-]+@([\w-]+\.)+\w+/g)) assert.match(m[0], /@example\.com$/, m[0]);
   for (const m of all.matchAll(/\+1 \d{3} \d{4}/g)) assert.match(m[0], /^\+1 555 01\d\d$/, m[0]);
+});
+
+// The drawing needs lib.js's esc; poll and blocksOf touch no DOM, so node drives them.
+globalThis.esc = require('./web/lib.js').esc;
+const flat = (bs) => bs.map((b) => b.html + (b.head || '') + flat(b.body || [])).join('');
+const card = (st) => flat(R.blocksOf({ data: {}, err: '', bad: '', stale: false, tab: 'timeline', big: null, skew: 0, mtime: '0', ...st }, Date.now()));
+
+test('blocksOf draws malformed cards instead of throwing, and prints no prototype member', () => {
+  const bad = [
+    { kind: 'eval', state: 'running', setup: {}, alerts: 'x', context: [null, 3], input: 'hi', output: 'x', turns: [null, { tools: 'x' }, { tools: [null, { calls: 'y' }] }] },
+    { kind: 'eval', cases: [null, { turns: 'x', state: 'constructor' }, 7] },
+    { kind: 'run', live: true, createdAt: 'x', steps: 'x', tasks: [null, { runs: 'x', qs: 3 }, { runs: [null, { turns: [null, { calls: [null, { sys: 'toString', in: 'x' }] }] }] }], memory: {} },
+    { kind: 'run', steps: [null, { icon: 'constructor', tasks: 'x' }, { icon: 'L:toString' }], logos: 'x', base: 'x' },
+  ];
+  for (const c of bad) {
+    const html = card({ card: R.clipCard(c) });
+    assert.ok(html.length > 0);
+    assert.doesNotMatch(html, /native code|\[object /, JSON.stringify(c));
+  }
+  const memory = card({ card: R.clipCard(bad[2]), tab: 'memory' });
+  assert.match(memory, /No memory rows yet/);
+});
+
+test('every fixture draws, in both run views, with a step answer and no raw icon name', () => {
+  for (const n of ['eval-case.json', 'eval-bench.json']) assert.match(card({ card: R.clipCard(fixture(n)) }), /rp-card/);
+  const run = R.clipCard(fixture('run.json')), html = card({ card: run });
+  assert.match(html, /<span class="rp-sd">41 threads read\.\n6 need an answer/, 'a step\'s answer is kept whole, line breaks included');
+  for (const s of run.steps) assert.ok(!html.includes(`>${s.icon}<`), s.icon);
+  assert.match(card({ card: run, tab: 'memory' }), /<table class="rp-mem">/);
+});
+
+test('a live card nobody rewrites is drawn stalled: no "Running", no now line', () => {
+  const t0 = Date.parse('2026-11-24T14:00:00Z');
+  const ev = R.clipCard({ kind: 'eval', state: 'running', progress: 0.5, step: 'Turn 2', turns: [{ state: 'running', tools: [] }] });
+  const live = card({ card: ev, mtime: String(t0) });
+  assert.match(live, /Running/);
+  assert.match(live, /rp-prog/);
+  const stalled = card({ card: ev, mtime: String(t0), stale: true });
+  assert.match(stalled, /No update since/);
+  assert.doesNotMatch(stalled, /Running|rp-prog/);
+  const run = R.clipCard({ kind: 'run', live: true, createdAt: t0, tasks: [{ id: 1, st: 'run', runs: [{ st: 'run', at: 0, sec: 5 }] }] });
+  assert.match(card({ card: run, mtime: String(t0) }), /rp-now/);
+  const sr = card({ card: run, mtime: String(t0), stale: true });
+  assert.doesNotMatch(sr, /rp-now|>live</);
+  assert.match(sr, /No update since/);
+  const bench = R.clipCard({ kind: 'eval', cases: [{ state: 'pass' }, { state: 'running' }] });
+  assert.match(card({ card: bench, mtime: String(t0), stale: true }), /No update since/);
+});
+
+// fakeFetch answers HEAD with the file's mtime (or a failure from `fail`) and GET with its text; it counts GETs.
+function fakeFetch(file) {
+  return async (url, o) => {
+    if (o?.method === 'HEAD') {
+      const f = file.fail?.shift();
+      if (f === 'reject') throw new TypeError('Failed to fetch');
+      if (f) return { ok: false, status: f, headers: new Headers() };
+      return { ok: true, status: 200, headers: new Headers({ 'X-Mtime': String(file.mtime) }) };
+    }
+    file.gets++;
+    const g = file.getFail?.shift();
+    if (g) return { ok: false, status: g, headers: new Headers(), text: async () => '' };
+    return { ok: true, status: 200, headers: new Headers(), text: async () => file.text };
+  };
+}
+const newSt = (born = Date.now()) => ({ url: '/api/fs/raw?path=x', data: { src: '~/x.json' }, skew: 0, born, mtime: null, card: null, err: '', bad: '', stale: false, drawn: 0 });
+
+test('poll: a failed read clears at the next good HEAD, even when the file did not change', async () => {
+  const real = globalThis.fetch;
+  const file = { mtime: Date.now() - 1000, text: JSON.stringify({ kind: 'eval', state: 'pass', turns: [] }), gets: 0, fail: [] };
+  globalThis.fetch = fakeFetch(file);
+  try {
+    const st = newSt();
+    await R.poll(st);
+    assert.strictEqual(st.card.state, 'pass');
+    assert.strictEqual(st.err, '');
+    for (const f of ['reject', 502, 401]) {
+      file.fail = [f];
+      st.dirty = false;
+      await R.poll(st);
+      assert.ok(st.err && st.dirty, `${f}: the failure is shown`);
+      st.dirty = false;
+      await R.poll(st);
+      assert.strictEqual(st.err, '', `${f}: the next good HEAD clears it`);
+      assert.ok(st.dirty, `${f}: and redraws`);
+    }
+    assert.strictEqual(file.gets, 1, 'the unchanged file is not fetched again');
+    // a GET that fails is tried again at the next tick
+    file.mtime += 1000;
+    file.getFail = [500];
+    await R.poll(st);
+    assert.match(st.err, /HTTP 500/);
+    await R.poll(st);
+    assert.strictEqual(st.err, '');
+    assert.strictEqual(file.gets, 3);
+    // a file that does not parse keeps its note until the file changes, and is not fetched again meanwhile
+    file.mtime += 1000;
+    file.text = '{"kind":';
+    await R.poll(st);
+    await R.poll(st);
+    assert.match(st.bad, /not valid JSON/);
+    assert.strictEqual(file.gets, 4);
+    assert.strictEqual(st.card.state, 'pass', 'the last good card stays under the note');
+    file.mtime += 1000;
+    file.text = JSON.stringify({ kind: 'eval', state: 'fail', turns: [] });
+    await R.poll(st);
+    assert.strictEqual(st.bad, '');
+    assert.strictEqual(st.card.state, 'fail');
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('poll: a missing card file is looked for every second for a minute, then every 20 s', async () => {
+  const real = globalThis.fetch;
+  globalThis.fetch = fakeFetch({ fail: [404, 404, 404] });
+  try {
+    const fresh = newSt();
+    assert.strictEqual(await R.poll(fresh), R.FAST);
+    assert.match(fresh.err, /Waiting for the card file/);
+    assert.strictEqual(await R.poll(newSt(Date.now() - R.FIRST - 1000)), R.SLOW);
+    const old = newSt(Date.now() - R.AFTER - 1000);
+    assert.strictEqual(await R.poll(old), 0);
+    assert.match(old.err, /No card file/);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('poll: a live card that stops changing turns stalled, and polls slowly', async () => {
+  const real = globalThis.fetch;
+  const file = { mtime: Date.now() - R.STALE - 5000, text: JSON.stringify({ kind: 'eval', state: 'running', turns: [] }), gets: 0 };
+  globalThis.fetch = fakeFetch(file);
+  try {
+    const st = newSt();
+    assert.strictEqual(await R.poll(st), R.SLOW);
+    assert.strictEqual(st.stale, true);
+    file.mtime = Date.now();
+    st.dirty = false;
+    assert.strictEqual(await R.poll(st), R.FAST);
+    assert.strictEqual(st.stale, false);
+    assert.ok(st.dirty, 'a producer that comes back redraws the card live');
+  } finally {
+    globalThis.fetch = real;
+  }
 });

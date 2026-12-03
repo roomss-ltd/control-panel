@@ -55,11 +55,14 @@
 .rp-turn { padding: 0.375rem 0 0.375rem 0.75rem; border-left: 2px solid var(--border); }
 .rp-turn.s-run { border-left-color: var(--rp-run); }
 .rp-turn.s-fail { border-left-color: var(--rp-fail); }
-.rp-th { display: flex; align-items: center; gap: 0.5rem; }
-.rp-note { color: var(--text); font-weight: 550; min-width: 0; }
+/* the header line wraps on a narrow pane: the note keeps a readable width and the figures drop under it */
+.rp-th { display: flex; flex-wrap: wrap; align-items: center; gap: 0.125rem 0.5rem; }
+.rp-note { flex: 1 1 12rem; color: var(--text); font-weight: 550; min-width: 0; }
 .rp-say { margin: 0.375rem 0 0; padding: 0.375rem 0.625rem; border-radius: 0.5rem; background: rgba(109, 124, 255, .1); color: var(--text); }
 .rp-why { margin: 0.375rem 0 0; color: var(--muted); font-size: 0.7812rem; }
 .rp-tools { display: flex; flex-direction: column; gap: 0.125rem; margin-top: 0.375rem; }
+.rp-turn > .rp-body > .rp-tool { margin-top: 0.125rem; } /* a turn's tool rows are its own keyed blocks */
+.rp-turn > .rp-body > .rp-why + .rp-tool { margin-top: 0.375rem; }
 .rp-tool { border-radius: 0.5rem; }
 .rp-tool > summary { display: flex; align-items: center; gap: 0.5rem; padding: 0.3125rem 0.5rem; border-radius: 0.5rem; }
 .rp-tool > summary:hover, .rp-tool[open] > summary { background: rgba(255, 255, 255, .04); }
@@ -104,21 +107,23 @@
 .rp-tabs { margin-left: auto; display: inline-flex; padding: 0.125rem; border-radius: 0.5rem; background: #f3f4f6; }
 .rp-tabs button { border: 0; background: none; padding: 0.25rem 0.75rem; border-radius: 0.375rem; color: #4b5563; font: inherit; font-weight: 550; cursor: pointer; }
 .rp-tabs button[aria-selected="true"] { background: #fff; color: #111827; box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
-.rp-x { border: 1px solid #e5e7eb; background: #fff; color: #374151; width: 1.875rem; height: 1.875rem; border-radius: 0.5rem; font-size: 0.9375rem; cursor: pointer; }
+.rp-x { display: inline-grid; place-items: center; padding: 0; border: 1px solid #e5e7eb; background: #fff; color: #374151; width: 1.875rem; height: 1.875rem; border-radius: 0.5rem; font-size: 0.9375rem; cursor: pointer; }
 .rp-x:hover { background: #f9fafb; }
 .rp-rn { margin: 0; color: #4b5563; }
 .rp-counts { display: flex; flex-wrap: wrap; gap: 1rem; }
 .rp-counts span { display: inline-flex; align-items: center; gap: 0.375rem; color: #4b5563; }
+.rp-counts .rp-m { animation: none; } /* a legend: it does not run */
 .rp-counts b { color: #111827; font-variant-numeric: tabular-nums; }
 .rp-ov { padding: 0.5rem 0.75rem; border-radius: 0.5rem; background: #f9fafb; color: #4b5563; }
 .rp-view { display: flex; flex-direction: column; gap: 0.875rem; }
 .rp-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0.25rem; }
-.rp-steps li { display: grid; grid-template-columns: 1.375rem 1.5rem minmax(0, max-content) minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; padding: 0.25rem 0; border-bottom: 1px solid #f3f4f6; }
+.rp-steps li { display: grid; grid-template-columns: 1.375rem 1.5rem minmax(0, max-content) minmax(0, 1fr) auto; align-items: baseline; gap: 0.125rem 0.5rem; padding: 0.25rem 0; border-bottom: 1px solid #f3f4f6; }
 .rp-steps li > b { min-width: 0; overflow-wrap: anywhere; }
 .rp-sn { width: 1.375rem; height: 1.375rem; display: grid; place-items: center; border-radius: 50%; background: #eff6ff; color: #1d4ed8; font-size: 0.6875rem; font-weight: 700; }
-.rp-si { text-align: center; }
-.rp-sd { color: #4b5563; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rp-steps time { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.rp-si { text-align: center; color: #4b5563; font-size: 1rem; }
+/* a step's answer, whole: it wraps, and keeps the writer's line breaks (one line per message it sent) */
+.rp-sd { color: #4b5563; min-width: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.rp-steps time { grid-column: -2; color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
 .rp-logo { width: 1rem; height: 1rem; object-fit: contain; vertical-align: -0.1875rem; margin-right: 0.25rem; }
 .rp-chart { position: relative; --lw: 12rem; padding-top: 1.125rem; } /* the top strip holds the now label */
 .rp-axis, .rp-lane > summary { display: grid; grid-template-columns: var(--lw) minmax(0, 1fr); align-items: center; }
@@ -157,18 +162,28 @@
 .rp-mem td:first-child { width: 5rem; } .rp-mem td:nth-child(2) { width: 9rem; } .rp-mem td:last-child { width: 4rem; text-align: right; }
 .rp-tq { margin-left: 0.25rem; background: #eff6ff !important; color: #1d4ed8 !important; }
 
+/* a stalled card (it says it is live, but its file stopped changing: the producer was killed): nothing runs or
+   pulses any more; the pill or header says since when */
+.rp-stale .rp-m.s-run, .rp-stale .rp-bar.s-run { background: var(--rp-wait); animation: none; }
+.rp-stale .rp-st.s-run { color: var(--muted); background: rgba(255, 255, 255, .05); }
+.rp-stale .rp-turn.s-run { border-left-color: var(--border); }
+.rp-stale .rp-wk { display: none; }
+
 /* the large view: the run card moved into a modal dialog above the chat */
 .rp-dlg { width: 94vw; max-width: 94vw; height: 92vh; max-height: 92vh; padding: 0; border: 0; background: transparent; overflow: auto; }
 .rp-dlg::backdrop { background: rgba(0, 0, 0, .6); }
 .rp-dlg .rp-runc { min-height: 100%; }
 .rp-dlg .rp-chart { --lw: 16rem; }
 /* a phone: the same specificity as the large view's rule, so it wins there too; the opened lane uses the full
-   width; the header wraps; the axis keeps only its two end labels */
+   width; a pill's figures and a step's answer move to a line of their own; the header wraps; the axis keeps only
+   its two end labels */
 @media (max-width: 640px) {
   .rp-chart, .rp-dlg .rp-chart { --lw: 7.5rem; }
   .rp-lx { margin-left: 0; }
   .rp-steps li { grid-template-columns: 1.375rem 1.5rem minmax(0, 1fr) auto; }
-  .rp-sd, .rp-stats { display: none; }
+  .rp-sd { grid-column: 3 / -1; grid-row: 2; }
+  .rp-card > summary, .rp-case > summary { flex-wrap: wrap; row-gap: 0.125rem; }
+  .rp-stats { order: 1; flex: 1 0 100%; white-space: normal; } /* after the chevron: the second line */
   .rp-rh { flex-wrap: wrap; }
   .rp-rt { flex: 1 1 12rem; white-space: normal; }
   .rp-axis .rp-tr span:nth-child(2), .rp-axis .rp-tr span:nth-child(3), .rp-axis .rp-tr span:nth-child(4) { display: none; }
