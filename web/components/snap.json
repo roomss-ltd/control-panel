@@ -7,11 +7,13 @@
     "height": {"type": "integer", "minimum": 120, "maximum": 2000, "description": "fixed height in px; default: fits the content up to 1200"}}},
   "summary": "A live HTML canvas in the chat for a quick visual: a design preview, a small interactive explainer, a layout or colour study, a one-off visualisation.",
   "when": [
+    "the owner asks to see something: \"show me what X could look like\", \"preview X\", \"N variants of X\", a mock-up or a design study. Reply with the snap in this chat",
     "something is faster to see than read and needs no review: the block's body is the HTML itself (a fragment or a whole document), never a path",
     "trying out 2-3 design options side by side",
     "a small interactive explainer or a one-off visualisation the other components can't draw"
   ],
   "avoid": [
+    "publishing an external page or link (a claude.ai artifact, a hosted page) for something the owner wants to see: show it here, unless they ask for a link",
     "a page the owner should review or comment on (use artifact)",
     "data that chart or table already shows",
     "fetching anything at run time: the canvas is sandboxed with no network calls and no access to the panel (inline <style> and <script> run; https: libraries, fonts and images load)"

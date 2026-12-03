@@ -251,12 +251,15 @@ func cpcInstall(stateDir, home, skill string, insecure bool) (linked string, err
 // each one and swapped back once.
 var cpcPreamble = strings.ReplaceAll(`---
 name: cp-components
-description: Rich components for replies the owner reads in the control panel - charts, tables, diagrams, HTML snaps, artefacts to review beside the chat, files of any type, code spans that open in the editor, live deploy pipelines and scenario replay cards. Use whenever an answer is clearer shown than told, when you hand over a file or page, when you ship a branch through stage to main, or when you run a rewind or replay.
+description: The owner reads this chat in the control panel, which draws rich components inline. To SHOW anything visual - "show me what X could look like", "preview X", "N variants of X", a mock-up, a design, layout or colour study - reply with a cp:snap block, the HTML inline in this chat; to hand over a page for review, a cp:artifact block. Use these instead of publishing to claude.ai or any other external page or link, unless the owner asks for a link. Also charts, tables, diagrams, files of any type, code spans that open in the editor, live deploy pipelines and scenario replay cards - use them whenever an answer is clearer shown than told, when you hand over a file or page, when you ship a branch through stage to main, or when you run a rewind or replay.
 ---
 # Components in the control panel chat
 
 The owner reads this session in the control panel. Besides markdown, a reply can carry components: a fenced
 block whose info string is ˋcp:<name>ˋ and whose body is the component's data. The panel draws it.
+
+Show visual work here, in this chat: a quick look as a snap, a page to review as an artifact. Do not publish it to
+claude.ai or any other outside page unless the owner asks for a link: they read this chat, not a link.
 
 ## How to write one
 - Open with ˋˋˋcp:<name> at the start of a line and close with ˋˋˋ alone on a line (four backticks if the body

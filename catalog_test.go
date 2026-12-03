@@ -67,7 +67,7 @@ func TestCpcSpecsJS(t *testing.T) {
 
 func TestCpcSkill(t *testing.T) {
 	skill := cpcRenderSkill(cpcLoad(os.DirFS("testdata/cpc"), "."))
-	if !strings.HasPrefix(skill, "---\nname: cp-components\ndescription: Rich components for replies") || !strings.Contains(skill, "\n---\n# Components in the control panel chat\n") {
+	if !strings.HasPrefix(skill, "---\nname: cp-components\ndescription: The owner reads this chat in the control panel") || !strings.Contains(skill, "\n---\n# Components in the control panel chat\n") {
 		t.Fatalf("frontmatter: %.200q", skill)
 	}
 	if strings.Contains(skill, "ˋ") || !strings.Contains(skill, "Open with ```cp:<name> at the start of a line") {
