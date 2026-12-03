@@ -292,6 +292,24 @@ test('every fixture draws, in both run views, with a step answer and no raw icon
   assert.match(card({ card: run, tab: 'memory' }), /<table class="rp-mem">/);
 });
 
+test('an eval case is a branch graph: a main lane through its rows, a side lane per turn\'s tool calls', () => {
+  const html = card({ card: R.clipCard(fixture('eval-case.json')) });
+  const nodes = [...html.matchAll(/data-cg="([a-z]+) (\d) ([a-z])"/g)].map((m) => m.slice(1).join(' '));
+  // Rewind, Input, Context, four turns (2, 1, 3 and 1 tool calls), Messages, Hand-offs, and the graded outcome last
+  assert.deepStrictEqual(nodes, [
+    'done 0 t', 'done 0 t', 'done 0 t',
+    'done 0 t', 'done 1 s', 'done 1 s', 'done 0 t', 'done 1 s', 'done 0 t', 'done 1 s', 'done 1 s', 'done 1 s', 'done 0 t', 'done 1 s',
+    'done 0 t', 'done 0 t', 'done 0 o']);
+  assert.match(html, /<div class="rp-oc s-done"><span class="rp-h" data-cg="done 0 o">Pass<\/span><span class="rp-sub">47s<\/span><\/div>/);
+  // a running case: its running turn and tool call, and a hollow outcome still to come
+  const live = card({ card: R.clipCard({ kind: 'eval', state: 'running', setup: [{ state: 'done' }, { state: 'running' }],
+    turns: [{ state: 'done', tools: [{ state: 'done' }] }, { state: 'running', tools: [{ state: 'fail' }, { state: 'running' }] }] }) });
+  assert.deepStrictEqual([...live.matchAll(/data-cg="([^"]+)"/g)].map((m) => m[1]),
+    ['run 0 t', 'done 0 t', 'done 1 s', 'run 0 t', 'fail 1 s', 'run 1 s', 'wait 0 o']);
+  assert.match(live, /data-cg="wait 0 o">Outcome<\/span><span class="rp-sub">pending/);
+  assert.deepStrictEqual([R.rollup([]), R.rollup(['wait', 'wait']), R.rollup(['done', 'wait']), R.rollup(['done', 'fail', 'run'])], ['done', 'wait', 'run', 'fail']);
+});
+
 test('a live card nobody rewrites is drawn stalled: no "Running", no now line', () => {
   const t0 = Date.parse('2026-11-24T14:00:00Z');
   const ev = R.clipCard({ kind: 'eval', state: 'running', progress: 0.5, step: 'Turn 2', turns: [{ state: 'running', tools: [] }] });

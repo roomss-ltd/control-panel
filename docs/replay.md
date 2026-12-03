@@ -9,6 +9,7 @@ these cards as JSON files; the panel only reads them.
 | `web/components/replay.json` | the spec: schema, description, examples (it is taught to Claude through the `cp-components` skill) |
 | `web/parts/comp-replay.js` | the renderer and the file tail (a `CPC_PARTS` part, `mount` and `unmount`) |
 | `web/parts/replay.css` | the cards' look |
+| `web/parts/comp-graph.js`, `web/parts/graph.css` | the branch graph down an open case (shared with `cp:pipeline`; tests in `graph_test.js`) |
 | `testdata/replay/*.json` | made-up finished cards: one case, a benchmark of four, a run |
 | `scripts/replay-frames.mjs` | plays a finished card back into a file frame by frame, as a running producer would |
 | `replay_test.js` | the tests (`node --test replay_test.js`) |
@@ -90,6 +91,20 @@ current step and a progress line while it runs); on a phone the figures move to 
 5. **Messages**: emails as a page with their HTML in an `<iframe sandbox srcdoc>` with no permissions at all (no
    scripts, an opaque origin); texts, chats and calls as bubbles.
 6. **Hand-offs**: the notes routed to another task.
+7. **The outcome**: the grade (Pass, Fail, Partly, …) and the case's seconds, or "Outcome pending" while it runs.
+
+These rows hang on a **branch graph** down the case's left edge, drawn like a git commit graph (`comp-graph.js`, the
+same as `cp:pipeline`'s; [pipeline.md](pipeline.md) has the drawing rules). The main lane, under the pill's state
+mark, runs through Rewind, Input, Context, each turn, Messages, Hand-offs and the outcome, one node each. Each turn's
+tool calls fork off its node to a side lane, a node per call, and merge back into the next node on the main lane, so
+an opened call's input and output sit beside an unbroken side lane. Nodes take the state's colour (running blue with
+a breathing halo, done green, failed red, partly amber, waiting a hollow ring); Rewind's is its setup stages' rollup
+(running while the card rewinds). The outcome node is larger and carries a check, a cross or a dash; while the case
+runs it is a hollow ring. Every line is a gradient between the colours of the two nodes it joins, and the line into
+a running node carries a faint moving light. A node sits on the first line of its row's text, so a turn note that
+wraps on a phone keeps its node beside its first line; on a phone the lanes narrow. A stalled card's running nodes
+and lines turn grey and stop moving. The graph is one SVG per case, redrawn after each update and whenever the case
+changes size (a row opened, an email frame sized, a narrower pane). A run card's Timeline is unchanged.
 
 **Benchmark** (`kind: "eval"` with `cases`): a pill with the done count, the turns and tools summed and the model; a
 row per case that opens to the full case. Once it has ended, failed cases come first.

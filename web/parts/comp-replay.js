@@ -143,6 +143,14 @@
     return n;
   }
 
+  // rollup: one state for the Rewind row from its setup stages: failed if one failed, done when all are (or there
+  // are none), waiting when none has started, else running.
+  function rollup(states) {
+    if (states.includes('fail')) return 'fail';
+    if (states.every((s) => s === 'done')) return 'done';
+    return states.every((s) => s === 'wait') ? 'wait' : 'run';
+  }
+
   // Stable row ids: a case by its run folder (else its title, else its place; `run` is a rerun counter that every
   // case of a benchmark starts at 1, so it can't tell them apart), a tool call by its turn and place (the producers
   // only append), a task lane by its id. Open rows are remembered by these ids across rewrites of the file.
@@ -268,11 +276,11 @@
   // scroll and selection.
   const shell = (tag, cls, head) => `<${tag} class="${cls}">${head ? '<summary></summary>' : ''}<div class="rp-body"></div></${tag}>`;
 
-  // toolBlock: one tool call; it opens to its real input and output. A run_tools call shows the Python, the calls it
-  // made, then what it printed.
+  // toolBlock: one tool call, a node on its turn's side lane in the graph; it opens to its real input and output. A
+  // run_tools call shows the Python, the calls it made, then what it printed.
   function toolBlock(x, rid) {
     const s = stateOf(x.state), code = x.name === 'run_tools' ? codeOf(x.input) : null;
-    const head = `${mark(s)}<span class="rp-tl">${esc(x.label || x.name || 'tool')}</span>` +
+    const head = `<span class="rp-tl" data-cg="${s} 1 s">${esc(x.label || x.name || 'tool')}</span>` +
       (x.label && x.name && x.label !== x.name ? `<code>${esc(x.name)}</code>` : '') +
       (x.note ? `<span class="rp-sub">${esc(x.note)}</span>` : '') +
       `<span class="rp-r">${sep([x.chars != null ? fmtK(x.chars) + ' chars' : '', fmtS(x.seconds)])}</span>`;
@@ -286,12 +294,13 @@
       body: [{ k: 'b', html: `<div class="rp-tb">${body || '<p class="rp-none">No input or output recorded</p>'}</div>` }] };
   }
 
-  // turnBlock: one model turn (note, number, tokens, seconds, what it said, the reasoning, a row per tool call).
+  // turnBlock: one model turn, a node on the graph's main lane (note, number, tokens, seconds, what it said, the
+  // reasoning, a row per tool call).
   function turnBlock(t, i, pfx) {
     const s = stateOf(t.state);
     const meta = sep([`Turn ${i + 1}`, t.tokens != null ? fmtK(t.tokens) + ' tokens' : '', fmtS(t.seconds), num(t.start) != null ? 'at ' + fmtS(t.start) : '']);
     const note = t.note ? esc(t.note) : s === 'run' ? '<span class="rp-wk">Working…</span>' : '';
-    const body = [{ k: 'h', html: `<div class="rp-th">${mark(s)}<span class="rp-note">${note}</span><span class="rp-r">${meta}</span></div>` }];
+    const body = [{ k: 'h', html: `<div class="rp-th"><span class="rp-note" data-cg="${s} 0 t">${note}</span><span class="rp-r">${meta}</span></div>` }];
     if (t.say) body.push({ k: 's', html: `<blockquote class="rp-say">${esc(t.say)}</blockquote>` });
     body.push({ k: 'w', html: t.reasoning ? `<p class="rp-why">${esc(t.reasoning)}</p>` : '<p class="rp-why rp-none">No reasoning summary</p>' });
     body.push(...rows(t.tools).map((x, j) => toolBlock(x, toolId(pfx, i, j))));
@@ -340,8 +349,9 @@
   }
   const isMail = (m) => /mail/i.test(String(m.channel || m.kind || ''));
 
-  // evalBlocks: an open case's rows: the verdict and alerts, Rewind, Input, Context, a block per turn, Messages and
-  // Hand-offs. pfx makes row ids unique inside a benchmark.
+  // evalBlocks: an open case's rows: the verdict and alerts, then the graph's main lane (comp-graph.js): Rewind,
+  // Input, Context, a block per turn (its tool calls on a side lane), Messages, Hand-offs and the outcome. A
+  // data-cg anchor marks each node: "<state> <lane> <kind>". pfx makes row ids unique inside a benchmark.
   function evalBlocks(c, pfx) {
     const b = [], setup = rows(c.setup), context = rows(c.context), turns = rows(c.turns), alerts = list(c.alerts);
     if (c.why || c.expected) {
@@ -353,13 +363,14 @@
       const stages = setup.map((s) => `<div class="rp-row">${mark(stateOf(s.state))}<span>${esc(s.label)}</span>` +
         `<span class="rp-r">${sep([num(s.at) != null ? 'at ' + fmtS(s.at) : '', fmtS(s.seconds)])}</span></div>`).join('');
       const moment = c.moment ? `Rewound the twin to ${fmtMoment(c.moment)}` : '';
-      b.push({ k: 'rw', html: det(pfx + 'rw', 'rp-sec', `<span class="rp-h">Rewind</span><span class="rp-sub">${esc(moment)}</span>` +
+      const rs = c.state === 'rewinding' ? 'run' : rollup(setup.map((s) => stateOf(s.state)));
+      b.push({ k: 'rw', html: det(pfx + 'rw', 'rp-sec', `<span class="rp-h" data-cg="${rs} 0 t">Rewind</span><span class="rp-sub">${esc(moment)}</span>` +
         `<span class="rp-r">${sep([setup.length ? plural(setup.length, 'step') : '', fmtS(c.rewindSeconds)])}</span>`,
         `<div class="rp-sb">${stages || '<p class="rp-none">No setup stages recorded</p>'}</div>`) });
     }
     if (c.input && typeof c.input === 'object') {
       const x = c.input, kinds = [x.kind, x.channel].filter(Boolean).map(word);
-      b.push({ k: 'in', html: det(pfx + 'in', 'rp-sec', `<span class="rp-h">Input</span><span class="rp-sub">${sep([...new Set([...(kinds.length ? kinds : ['Event']), sender(x), x.subject])])}</span>`,
+      b.push({ k: 'in', html: det(pfx + 'in', 'rp-sec', `<span class="rp-h" data-cg="done 0 t">Input</span><span class="rp-sub">${sep([...new Set([...(kinds.length ? kinds : ['Event']), sender(x), x.subject])])}</span>`,
         `<div class="rp-sb">${isMail(x) ? mailHtml(x, true) : bubble(x, true)}</div>`) });
     }
     if (context.length) {
@@ -369,7 +380,7 @@
         return x.text ? det(`${pfx}x${i}`, 'rp-tool', head, `<div class="rp-tb"><pre class="rp-pre">${esc(x.text)}</pre></div>`)
           : `<div class="rp-row rp-ctx">${head}</div>`;
       }).join('');
-      b.push({ k: 'cx', html: det(pfx + 'cx', 'rp-sec', `<span class="rp-h">Context</span><span class="rp-sub">${sep([plural(context.length, 'part'), fmtK(total) + ' chars'])}</span>`,
+      b.push({ k: 'cx', html: det(pfx + 'cx', 'rp-sec', `<span class="rp-h" data-cg="done 0 t">Context</span><span class="rp-sub">${sep([plural(context.length, 'part'), fmtK(total) + ' chars'])}</span>`,
         `<div class="rp-sb">${parts}</div>`) });
     }
     turns.forEach((t, i) => b.push(turnBlock(t, i, pfx)));
@@ -377,12 +388,16 @@
     const out = rows(c.output), msgs = out.filter((m) => !isHand(m)), hands = out.filter(isHand);
     if (!msgs.length && c.reply) msgs.push({ channel: 'chat', text: c.reply });
     if (msgs.length) {
-      b.push({ k: 'ms', html: `<section class="rp-msgs"><div class="rp-h2">Messages</div>${msgs.map((m) => (isMail(m) ? mailHtml(m) : bubble(m))).join('')}</section>` });
+      b.push({ k: 'ms', html: `<section class="rp-msgs"><div class="rp-h2" data-cg="done 0 t">Messages</div>${msgs.map((m) => (isMail(m) ? mailHtml(m) : bubble(m))).join('')}</section>` });
     }
     if (hands.length) {
-      b.push({ k: 'ho', html: `<section class="rp-msgs"><div class="rp-h2">Hand-offs</div>${hands.map((h) =>
+      b.push({ k: 'ho', html: `<section class="rp-msgs"><div class="rp-h2" data-cg="done 0 t">Hand-offs</div>${hands.map((h) =>
         `<div class="rp-ho"><span class="rp-to">→ ${esc(h.to || 'another task')}</span><p>${esc(h.text || '')}</p></div>`).join('')}</section>` });
     }
+    // the outcome closes the main lane: the grade with a check or a cross, or a hollow node while the case runs
+    const live = isLive(c), end = live ? 'wait' : stateOf(c.state);
+    b.push({ k: 'oc', html: `<div class="rp-oc s-${end}"><span class="rp-h" data-cg="${end} 0 o">${esc(live ? 'Outcome' : word(c.state))}</span>` +
+      `<span class="rp-sub">${live ? 'pending' : esc(fmtS(c.seconds))}</span></div>` });
     return b;
   }
 
@@ -506,6 +521,16 @@
     old.forEach((n) => n.remove());
   }
 
+  // graphs paints the branch graph of every eval case on screen (comp-graph.js) into an SVG at the case's top left,
+  // and has st.ro repaint it when the case changes size (a row opened, an email frame sized, a narrower pane).
+  function graphs(st) {
+    if (!window.CG) return;
+    for (const host of st.root.querySelectorAll('.rp-card:not(.rp-bench), .rp-case')) {
+      window.CG.paint(host, window.CG.svgFor(host), host.querySelector(':scope > .rp-body'));
+      st.ro?.observe(host);
+    }
+  }
+
   // draw redraws the figure from st (the card, its errors, the open rows, the tab).
   const draw = (st) => {
     st.drawn = Date.now();
@@ -513,6 +538,7 @@
     st.root.classList.toggle('rp-stale', !!st.stale);
     sync(st.root, blocksOf(st, Date.now() + st.skew), st.open);
     fitMail(st.root);
+    graphs(st);
   };
 
   // big moves the run card into a modal dialog above the chat (the large view) and back; the figure keeps a line.
@@ -612,6 +638,11 @@
       const tab = e.target.closest('[data-rp-tab]');
       if (tab) { st.tab = tab.dataset.rpTab; draw(st); } else if (e.target.closest('[data-rp-big]')) big(st, !st.big);
     });
+    if (typeof ResizeObserver === 'function') {
+      st.ro = new ResizeObserver((es) => {
+        for (const e of es) if (e.target.isConnected) window.CG?.paint(e.target, window.CG.svgFor(e.target), e.target.querySelector(':scope > .rp-body'));
+      });
+    }
     fig.querySelector(':scope > .cpc-ph')?.remove();
     fig.append(root);
     fig.__rp = st;
@@ -624,11 +655,12 @@
     if (!st) return;
     st.dead = true;
     clearTimeout(st.timer);
+    st.ro?.disconnect();
     if (st.big) big(st, false);
   }
 
   if (typeof module === 'object') {
-    module.exports = { clipCard, stateOf, isLive, nextPoll, runClock, lanesOf, timeline, markGroups, runCounts, caseId, toolId, laneId,
+    module.exports = { clipCard, stateOf, isLive, nextPoll, runClock, lanesOf, timeline, markGroups, runCounts, rollup, caseId, toolId, laneId,
       evalCounts, benchSummary, benchOrder, fmtS, rel, fmtMoment, iconOf, isHand, mailHeight, pretty, codeOf, poll, blocksOf,
       FAST, SLOW, STALE, AFTER, FIRST };
   }
