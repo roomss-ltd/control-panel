@@ -13,5 +13,9 @@ The feature page and J.A.R.V.I.S threads are gone from the UI. What stays, and w
   answer streams. `partial` tells the renderer the text is unfinished, so a block still open at its end waits
   instead of failing.
 
-Left in a browser that used them (harmless, nothing reads them): `localStorage` `tv.feature`, `thSeen`, `thPlan`,
-`thCrewMin`; `sessionStorage` `aiThread`, `aiThreadSolo`.
+What they kept in the browser is removed on load (`web/app.js`, after `store`): `localStorage` `tv.feature`,
+`thSeen`, `thPlan`, `thCrewMin`, `navRecent`, `navThreads`; `sessionStorage` `aiThread`, `aiThreadSolo`.
+
+Left on the server, for the owner to delete once the new panel is live (the panel neither reads nor deletes them):
+`featsup.json` in the state folder (`~/.local/state/control-panel/`), and `threads.json` if one appears there; in
+Hermes, optionally, the old `thread-*` sessions (the panel only hides them).

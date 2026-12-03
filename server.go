@@ -776,15 +776,15 @@ type sampleState struct {
 	ci           CI
 }
 
-// observeTeams runs the notes bookkeeping for one tick: what changed in the agents, CI and the machine (notes.go).
+// observeNotes runs the notes bookkeeping for one tick: what changed in the agents, CI and the machine (notes.go).
 // It is the tick's one entry for that, and the tests'.
-func (s *server) observeTeams(now time.Time, tm Terminals, ci CI, res Resources) {
+func (s *server) observeNotes(now time.Time, tm Terminals, ci CI, res Resources) {
 	s.notes.observe(now, tm, ci, res, func(p TPane) string {
 		return lastSaid(cmp.Or(p.Agent.path, s.term.tr.path(p.Agent.sid)))
 	})
 }
 
-// tick takes one sample of the machine, terminals and CI, runs the team bookkeeping, and sends each open stream
+// tick takes one sample of the machine, terminals and CI, runs the notes bookkeeping, and sends each open stream
 // the frame for its view plus the sidebar badges.
 func (s *server) tick(now time.Time, st *sampleState) {
 	s.mu.Lock()
@@ -840,7 +840,7 @@ func (s *server) tick(now time.Time, st *sampleState) {
 	if res.MemTotal > 0 {
 		memPct = float64(res.MemTotal-res.MemAvail) / float64(res.MemTotal) * 100
 	}
-	s.observeTeams(now, tm, st.ci, res)
+	s.observeNotes(now, tm, st.ci, res)
 	note, unread := s.notes.badge()
 	var disk Disk // the sidebar's Resources preview: the biggest disk (the one the work lives on)
 	for _, d := range res.Disks {

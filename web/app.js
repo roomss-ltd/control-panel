@@ -11,6 +11,8 @@ const store = {
   get(k, d) { try { return localStorage.getItem(k) ?? d; } catch { return d; } },
   set(k, v) { if (EMBED && (k === 'view' || k === 'navMini')) return; try { localStorage.setItem(k, v); } catch { /* private mode */ } },
 };
+// what the removed feature page, threads and recent-terminals list kept in this browser (docs/remove-web.md)
+try { for (const k of ['tv.feature', 'thSeen', 'thPlan', 'thCrewMin', 'navRecent', 'navThreads']) localStorage.removeItem(k); for (const k of ['aiThread', 'aiThreadSolo']) sessionStorage.removeItem(k); } catch { /* no storage */ }
 const now = () => Date.now() / 1000;
 
 function fmtB(n) {

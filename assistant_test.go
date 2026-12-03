@@ -120,27 +120,27 @@ func TestAssistantChatsAndFailedTurn(t *testing.T) {
 		t.Fatalf("state = %+v", a.state)
 	}
 
-	if q, err := a.send("", "hello"); err != nil || q {
+	if q, err := a.send("hello"); err != nil || q {
 		t.Fatal(q, err)
 	}
 	// sent while it answers: queued, and sent when the turn ends; one taken back never goes
-	if q, err := a.send("", "again"); err != nil || !q {
+	if q, err := a.send("again"); err != nil || !q {
 		t.Fatal("a message sent while a turn runs must queue", q, err)
 	}
-	a.send("", "never mind")
+	a.send("never mind")
 	a.mu.Lock()
 	ids := []string{}
-	for _, q := range a.conv("").queue {
+	for _, q := range a.main.queue {
 		ids = append(ids, q.ID+":"+q.Text)
 	}
 	a.mu.Unlock()
-	if fmt.Sprint(ids) != "[1:again 2:never mind]" || !a.unqueue("", "2") || a.unqueue("", "2") {
+	if fmt.Sprint(ids) != "[1:again 2:never mind]" || !a.unqueue("2") || a.unqueue("2") {
 		t.Fatalf("queue %v", ids)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		a.mu.Lock()
-		done := a.conv("").live == nil && len(a.conv("").queue) == 0
+		done := a.main.live == nil && len(a.main.queue) == 0
 		a.mu.Unlock()
 		if done {
 			break
@@ -323,7 +323,7 @@ func TestAFinishedDelegationGetsItsAnswer(t *testing.T) {
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
 		a.mu.Lock()
-		idle := a.conv("").live == nil
+		idle := a.main.live == nil
 		a.mu.Unlock()
 		if idle || time.Now().After(deadline) {
 			break
@@ -374,7 +374,7 @@ func TestHermesAwayHoldsTheQueue(t *testing.T) {
 	os.WriteFile(key, []byte("k\n"), 0o600)
 	a := newAssistant(h.URL, key, filepath.Join(t.TempDir(), "g.json"))
 	for _, m := range []string{"one", "two", "three"} {
-		if _, err := a.send("", m); err != nil {
+		if _, err := a.send(m); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -397,7 +397,7 @@ func TestHermesAwayHoldsTheQueue(t *testing.T) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	errs := 0
-	for _, it := range a.conv("").failed {
+	for _, it := range a.main.failed {
 		if it.Role != "error" || !strings.Contains(it.Text, "gateway_draining") {
 			t.Fatalf("a held message must not be shown as failed: %+v", it)
 		}

@@ -184,7 +184,7 @@ function termSession(s, mine, seen) {
     `<button class="icon-btn sm ghost" type="button" data-tfold="${esc(s.name)}" aria-expanded="${!closed}" aria-label="${closed ? 'Open' : 'Fold'} ${esc(s.name)}">${ic('angle-down', 'fold-ic')}</button>` +
     (renaming(s.name) ? renIn(s.name, 'session ' + s.name) : `<b class="name">${esc(s.name)}</b>${renBtn(s.name, null, 'session ' + s.name)}`) + `${pur ? `<span class="purp ${pur}" title="${esc(why)}">${pur}</span>` : ''}` +
     `<span class="sum">${counts.map(([k, n]) => `<span class="oc" title="${esc(STIP[k])}">${orb(k, 13)}<b>${n}</b></span>`).join('')}</span><span class="spacer"></span>` +
-    (s.tabs.some((tb) => tb.panes.some((p) => p.agent || p.kind === 'claude' || p.kind === 'codex')) ? `<button class="btn sm" type="button" data-feature="${esc(s.name)}" title="Every agent in ${esc(s.name)} side by side">${ic('grid4')}Side by side</button>` : '') +
+    (s.tabs.some((tb) => tb.panes.some((p) => p.agent || p.kind === 'claude' || p.kind === 'codex')) ? `<button class="btn sm" type="button" data-sideby="${esc(s.name)}" title="Every agent in ${esc(s.name)} side by side">${ic('grid4')}Side by side</button>` : '') +
     `<button class="icon-btn sm" type="button" data-menu="session" data-session="${esc(s.name)}" aria-label="More for session ${esc(s.name)}" aria-haspopup="menu">${ic('more-h')}</button></div>` +
     `${s.err ? `<div class="empty err">${esc(s.err)}</div>` : ''}<div class="sfold"${closed && !folding ? ' hidden' : ''}>${strip}<div class="sbody">${body}</div></div></section>`;
 }

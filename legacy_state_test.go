@@ -63,8 +63,8 @@ func TestLegacyStateIgnoresThreadsAndFeatsup(t *testing.T) {
 	}
 
 	s := legacyServer(dir)
-	s.observeTeams(time.Now(), terms(agentPane(1, "working", ""), agentPane(2, "waiting", "")), CI{}, Resources{})
-	s.observeTeams(time.Now(), terms(agentPane(1, "waiting", ""), agentPane(2, "waiting", "")), CI{}, Resources{})
+	s.observeNotes(time.Now(), terms(agentPane(1, "working", ""), agentPane(2, "waiting", "")), CI{}, Resources{})
+	s.observeNotes(time.Now(), terms(agentPane(1, "waiting", ""), agentPane(2, "waiting", "")), CI{}, Resources{})
 	if latest, _ := s.notes.badge(); latest != 1 {
 		t.Fatalf("the notes don't work beside the leftovers: latest %d", latest)
 	}

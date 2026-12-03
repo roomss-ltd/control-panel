@@ -61,7 +61,7 @@ func (a *assistant) savePanel() error { // a.mu held
 // and what was queued for it is dropped.
 func (a *assistant) newChat() (string, error) {
 	a.mu.Lock()
-	a.conv("").queue = nil
+	a.main.queue = nil
 	id := aiPanelSession + "-" + time.Now().Format("20060102-150405")
 	a.panel.Session = id
 	a.panel.Resets = append(a.panel.Resets, aiReset{Session: id, T: float64(time.Now().UnixMilli()) / 1000})
@@ -69,7 +69,7 @@ func (a *assistant) newChat() (string, error) {
 	a.rebuild()
 	a.bump()
 	a.mu.Unlock()
-	a.stop("")
+	a.stop()
 	return id, err
 }
 

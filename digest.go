@@ -120,7 +120,7 @@ const digestPrompt = `Below are numbered messages that AI agents sent each other
 
 Format each as Markdown:
 - First line: the point in plain words, in bold, under 15 words (what changed, or what is being asked).
-- Then short bullets, one fact each, under bold labels where they help (**Done**, **Still open**, **Next**, **Needs you**, **Asked of the lead**). Usually 3-7 bullets.
+- Then short bullets, one fact each, under bold labels where they help (**Done**, **Still open**, **Next**, **Needs you**). Usually 3-7 bullets.
 - Plain words: name the thing ("the old API keys are deleted"), not its ID or path; keep a PR number only as "PR #81". No timestamps to the second, no commit hashes.
 - If the message says what is proven and what is not, say each once.
 - Last bullet: whether the owner needs to do anything ("Nothing needed from you" when not).

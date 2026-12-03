@@ -1,13 +1,13 @@
 'use strict';
 
 /* ══ Split view: as many chats on screen as you want ══════════════════════════════
-   On the Terminals page, chats side by side, each in a tile you can type in at once: two, four, a whole feature.
+   On the Terminals page, chats side by side, each in a tile you can type in at once: two, four, a whole session.
    Each tile is the panel itself showing one chat (/?embed=session:pane, app.js EMBED), so every tile has its own
    stream, composer, slingshot and dictation, and none can trip over another's state.
 
    Ways in:
    · the "Open beside" button in a chat's header: that chat and a picker for the next;
-   · a feature's (zellij session's) "Open as feature" on the Terminals page: all its agents at once;
+   · a zellij session's "Side by side" on the Terminals page: all its agents at once;
    · Shift-click a terminal in the sidebar's quick access: it joins the split.
    In a tile: ⤢ fills the screen with it (again to go back), ↗ opens it alone (the split stays), × closes it.
    Arranging: drag a tile by its header onto another (the middle swaps them, an edge puts it on that side), and drag
@@ -340,11 +340,11 @@ $('#dr-beside').addEventListener('click', () => {
   splitSet([...SPL.keys.filter((x) => x !== k), k]);
   if (SPL.keys.length < 2) splitPick();
 });
-// a feature (a zellij session): every agent in it, side by side
+// a zellij session's "Side by side": every agent in it, side by side
 $('#view').addEventListener('click', async (e) => {
-  const b = e.target.closest('[data-feature]');
+  const b = e.target.closest('[data-sideby]');
   if (!b) return;
   e.stopPropagation();
-  const xs = (await allPanes(0)).filter((x) => x.session === b.dataset.feature && (x.p.agent || x.p.kind === 'claude' || x.p.kind === 'codex'));
+  const xs = (await allPanes(0)).filter((x) => x.session === b.dataset.sideby && (x.p.agent || x.p.kind === 'claude' || x.p.kind === 'codex'));
   if (xs.length) splitSet(xs.map((x) => x.key));
 }, true);

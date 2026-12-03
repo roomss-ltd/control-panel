@@ -36,7 +36,7 @@
     const box = btn.closest('form')?.querySelector('textarea');
     if (!navigator.mediaDevices?.getUserMedia) return say('This browser won\'t give the page a microphone (it needs https).');
     // the glow around the box (the Neon Prompt Bar's, where it has one) breathes with your voice
-    const take = cur = { btn, box, chunks: [], cancel: false, glow: btn.closest('.ai-foot, .thp-foot, .dr-foot') };
+    const take = cur = { btn, box, chunks: [], cancel: false, glow: btn.closest('.ai-foot, .dr-foot') };
     btn.classList.add('arm'); // the browser takes a moment to open the mic: it says so (a ripple) instead of showing a dead pill
     btn.setAttribute('aria-label', 'Stop dictating');
     try {
