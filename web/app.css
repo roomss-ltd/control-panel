@@ -55,6 +55,10 @@ body {
 }
 [hidden] { display: none !important; }
 ::selection { background: rgba(255, 255, 255, .18); color: #fff; }
+/* on the white surfaces drawn in the page itself (a replay's run card and its mails, a Word or PowerPoint page, the
+   artefact panel's body) the dark theme's white-on-white selection hides the text it selects: blue, and dark text */
+.rp-runc ::selection, .rp-mail ::selection, .fm-docpage ::selection, .fm-pslide ::selection, .as-body ::selection,
+.rp-runc::selection, .fm-docpage::selection { background: rgba(92, 157, 255, .3); color: #111827; }
 input, textarea { caret-color: var(--au-green); }
 
 /* The panel is an app on the phone's home screen: it never zooms. iOS zooms into any field under 1rem when it is
