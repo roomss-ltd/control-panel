@@ -8,6 +8,10 @@
 .nav-btn[data-view="ai"]:hover .nav-mk,
 body.nav-mini .nav-btn[data-view="ai"].fanned .nav-mk { background: none; box-shadow: none; }
 
+/* a chat's own header, at every width: a flat strip on the page's colour (the bell's count ringed in that colour too) */
+.dr-head { background: var(--bg); border-bottom: 1px solid var(--border); border-image: none; }
+.dr-head .bell-n { box-shadow: 0 0 0 0.125rem var(--bg); }
+
 @media (min-width: 900px) {
   /* a chat's row under Terminals: its name, and under it the session it runs in (side by side, the rail's width left
      the name a few letters) */
@@ -26,8 +30,6 @@ body.nav-mini .nav-btn[data-view="ai"].fanned .nav-mk { background: none; box-sh
   main:has(> #view > div:first-child > .thead:first-child) > .top { border-bottom-color: transparent; }
   /* J.A.R.V.I.S: its tabs sit on its bar's own line (app.css's -1rem for .ai-tabs loses to .views' later -1px) */
   .top.ai-top .ai-tabs { margin-bottom: -1rem; }
-  /* a chat's own header: the same flat strip, on the page's colour */
-  .dr-head { background: var(--bg); border-bottom: 1px solid var(--border); border-image: none; }
   /* what sticks under J.A.R.V.I.S's title bar (4.97rem with its tabs) starts where the bar ends: the day chip with a
      little air, the control room's tabs against it. (.dk-chart keeps its 5rem: the disk chart only shows in Files'
      Sizes view now, inside its own scrolling pane, where the title bar is hidden.) */
@@ -46,6 +48,9 @@ body.nav-mini .nav-btn[data-view="ai"].fanned .nav-mk { background: none; box-sh
 body.nav-mini .nav-btn.fanned .nav-mk,
 body.nav-mini .nav-btn[aria-current].fanned .nav-mk { background: none; box-shadow: none; border-radius: 0; }
 .nav-btn[aria-current="page"] .nav-mk { color: #a9b4ff; }
+/* the eyes are a little wider than the expanded rail's 1.5rem mark: centre them on it instead of letting them hang
+   off its top edge (the grid's track grows to the eyes and would sit at the start) */
+.nav-btn[data-view="ai"] .nav-mk { place-content: center; }
 .nav-btn:not([aria-current]):hover .nav-mk, body.nav-mini .nav-btn.fanned .nav-mk { color: var(--text); }
 
 @media (min-width: 900px) {
@@ -56,6 +61,9 @@ body.nav-mini .nav-btn[aria-current].fanned .nav-mk { background: none; box-shad
   .nav-mk .i { width: 1rem; height: 1rem; }
   body.nav-mini .nav-mk { width: 1.75rem; height: 1.75rem; }
   body.nav-mini .nav-mk .i { width: 1.0625rem; height: 1.0625rem; }
+  /* collapsed, the current row's background would be a box around the bare icon (or J.A.R.V.I.S's eyes): the icon's
+     colour marks the page there, as it does in the expanded rail */
+  body.nav-mini .nav-btn[aria-current="page"] { background: none; }
   /* the chats under Terminals: smaller type and orbs, spaced apart */
   .nav-q { gap: 0.3125rem; margin-top: 0.25rem; margin-bottom: 0.375rem; }
   .nav-q .nq-t { padding: 0.3125rem 0.5rem; column-gap: 0.4375rem; font-size: 0.71875rem; }
