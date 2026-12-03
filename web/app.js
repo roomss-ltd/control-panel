@@ -3356,8 +3356,10 @@ function askSend(fr, text) {
   const bar = document.createElement('div');
   bar.className = 'pv-ask';
   bar.setAttribute('role', 'alertdialog');
-  bar.innerHTML = `${ic('chat-round-dots')}<div class="pv-ask-t"><b>Send ${esc(name)}'s comments to the chat?</b><span>${esc(text.replace(/\s+/g, ' ').slice(0, 220))}${text.length > 220 ? '…' : ''}</span></div>` +
-    '<button type="button" class="btn sm" data-ask="no">Cancel</button><button type="button" class="btn sm primary" data-ask="yes">Send</button>';
+  // the page asked (its scripts share review.js's frame): the bar shows every word that would go, never takes the
+  // focus (a key typed in the chat can't press Send) and Send wakes after 700 ms (a click meant for the page can't land)
+  bar.innerHTML = `${ic('chat-round-dots')}<div class="pv-ask-t"><b>Send ${esc(name)}'s comments to the chat?</b><span class="pv-ask-full">${esc(text)}</span></div>` +
+    '<button type="button" class="btn sm" data-ask="no">Cancel</button><button type="button" class="btn sm primary" data-ask="yes" disabled>Send</button>';
   bar.addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-ask]');
     if (!b) return;
@@ -3367,7 +3369,7 @@ function askSend(fr, text) {
     reply(true);
   });
   $('#dr-preview .pv-h').after(bar);
-  $('[data-ask="yes"]', bar).focus();
+  setTimeout(() => { const y = $('[data-ask="yes"]', bar); if (y) y.disabled = false; }, 700);
 }
 function renderFilesPanel() {
   if (!F.open) return;

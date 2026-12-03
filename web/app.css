@@ -2906,6 +2906,9 @@ body.art-open .drawer { right: var(--art-w); }
 /* artside's asAsk: the whole text that would go, scrollable */
 .as-ask { margin: 0 0.625rem 0.5rem; border: 1px solid rgba(109, 124, 255, .35); border-radius: 0.75rem; align-items: flex-start; }
 .as-ask .pv-ask-t span { white-space: pre-wrap; max-height: 9rem; overflow: auto; overflow-wrap: anywhere; }
+/* artside's asPop: btw.css's popover for a mark without a side thread; the marked text under its header, the agent's avatar */
+.as-pop-q { display: -webkit-box; margin: 0.5rem 0.875rem 0; padding-left: 0.625rem; border-left: 2px solid var(--au-violet); color: var(--muted); font-size: 0.75rem; font-style: italic; overflow: hidden; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.as-pop .btw-av.as-ag { background: var(--surface-3); color: var(--text); }
 .as-it { display: flex; gap: 0.625rem; padding: 0.5rem; border: 0; border-radius: 0.5rem; background: none; color: var(--text); text-align: left; cursor: pointer; }
 .as-it:hover { background: var(--surface-3); }
 .as-it.done { opacity: .5; }
@@ -2927,3 +2930,6 @@ body.art-min .as-strip { display: flex; flex-direction: column; align-items: cen
 body.art-min .as-strip:hover { color: var(--text); background: var(--surface-2); }
 body.art-min .as-strip span { writing-mode: vertical-rl; font-size: 0.8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-height: 70vh; }
 @media (max-width: 899px) { :root { --art-w: 100vw; } body.art-open main { margin-right: 0; } body.art-open .drawer { right: 0; } .art-side { border-left: 0; width: 100vw; } .as-grip { display: none; } body.art-min .art-side { width: var(--art-w); } }
+
+/* the preview's confirm bar shows every word that would go to the chat, in a box that scrolls past a few lines */
+.pv-ask .pv-ask-full { display: block; max-height: 7.5rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

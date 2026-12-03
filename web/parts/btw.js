@@ -4,18 +4,23 @@
 // in a popover beside what it is about, so a side conversation never touches the main chat. The popover reads as a
 // Figma comment thread: the anchor and Resolve / ⋯ / close on top, then the entries (avatar, name, time, words; no
 // bubbles), "Claude is replying" while a turn runs, and a one-line Reply box at the foot. On a phone it is a bottom
-// sheet. Publishes window.BTW = { open, start, list, count, unread }:
-//   BTW.open({id | thread, anchor, context, ctx, at, below, onChange})
+// sheet. Publishes window.BTW = { open, close, start, list, count, unread, me, ago }:
+//   BTW.open({id | thread, anchor, context, ctx, at, below, onChange, start, text, onClose})
 //                                             the popover at a DOMRect: a thread's conversation, or (no id) a new
-//                                             comment on anchor, which Enter starts with context (for the model only).
+//                                             comment on anchor, which Enter starts with context (for the model only);
+//                                             start(words) → thread, when given, starts it instead (the opener makes
+//                                             its mark first), and text is put in the box to begin with.
 //                                             below: an element it never covers when it goes above at.
 //                                             onChange(thread) runs each time the popover learns the thread's state
 //                                             (started, replied, resolved, read; state 'deleted' once it is deleted),
-//                                             so a pin or a gutter marker follows without waiting for its own poll
+//                                             so a pin or a gutter marker follows without waiting for its own poll;
+//                                             onClose() once it closes, however it does
 //   BTW.start(anchor, text, ctx, context) → thread   POST /api/btw
 //   BTW.list(path) → [thread]                 GET /api/btw/list, newest first
 //   BTW.count(thread) → n                     the entries it shows: the owner's messages and Claude's replies
 //   BTW.unread(thread) → bool                 Claude replied since this browser last showed the thread
+//   BTW.me() → initials                       the owner's avatar (a promise; /api/me, asked once)
+//   BTW.close(), BTW.ago(t, now)              close the popover; a time as an entry shows it (btwAgo)
 // ctx is the chat's ({key, session, pane, send(text)}); without one, the open drawer's, frozen when the popover
 // opens. The popover closes when that drawer closes, shows another pane, or the PIN screen comes up.
 // A link to a thread (⋯ → Copy link) is the panel's address with #btw=<id>: it opens the thread's chat and popover.
@@ -104,8 +109,9 @@
   if (typeof module === 'object' && module.exports) module.exports = { btwEntries, btwEntryHTML, btwAgo, btwInitials, btwCount, btwOutcome };
 
   if (typeof window === 'object') {
-    let P = null; // the open popover: { el, id, thread, items, anchor, context, ctx, at, below, onChange, pending, err, note, sig, dkey, busy, loaded, timer, tick }
-    let me = ''; // the owner's initials, from /api/me (once)
+    let P = null; // the open popover: { el, id, thread, items, anchor, context, ctx, at, below, onChange, start, onClose, pending, err, note, sig, dkey, busy, loaded, timer, tick }
+    let me = '', meP = null; // the owner's initials, from /api/me (asked once; again after a failure)
+    const whoami = () => (meP ||= api('/api/me').then((r) => (me = btwInitials(r.email))).catch(() => { meP = null; return me || 'Y'; }));
 
     // the threads this browser has shown, with how many replies each had then: what is unread
     const SEEN = 'btwSeen';
@@ -304,7 +310,7 @@
       paintStatus();
       try {
         if (p.id) got(p, (await post('/api/btw/reply', { id: p.id, text })).thread);
-        else { got(p, await start(p.anchor, text, p.ctx, p.context)); p.id = p.thread.id; p.loaded = true; }
+        else { got(p, await (p.start ? p.start(text) : start(p.anchor, text, p.ctx, p.context))); p.id = p.thread.id; p.loaded = true; }
       } catch (e) {
         p.err = e.message;
         p.pending = '';
@@ -367,13 +373,15 @@
 
     function close() {
       if (!P) return;
-      clearTimeout(P.timer);
-      clearInterval(P.tick);
-      P.el.remove();
+      const p = P;
+      clearTimeout(p.timer);
+      clearInterval(p.tick);
+      p.el.remove();
       P = null;
+      try { p.onClose?.(); } catch { /* the opener's problem */ }
     }
 
-    function open({ id, thread, anchor, context, ctx, at, below, onChange } = {}) {
+    function open({ id, thread, anchor, context, ctx, at, below, onChange, start, text, onClose } = {}) {
       close();
       const el = Object.assign(document.createElement('div'), { className: 'btw-pop' });
       el.setAttribute('role', 'dialog');
@@ -382,7 +390,7 @@
       const dkey = typeof D === 'object' ? D.key : null;
       const base = !ctx?.key || ctx.key === dkey ? drawerCtx() : {}; // another pane's ctx never borrows the drawer's send
       P = { el, id: id || thread?.id || '', thread: thread || null, items: [], anchor: thread?.anchor || anchor || null, context: context || '',
-        ctx: { ...base, ...ctx }, at, below, onChange, pending: '', err: '', note: '', sig: '', dkey, loaded: false };
+        ctx: { ...base, ...ctx }, at, below, onChange, start, onClose, pending: '', err: '', note: '', sig: '', dkey, loaded: false };
       let n = 0;
       P.tick = setInterval(() => { if (gone()) close(); else if (++n % 30 === 0) paintConv(); }, 1000); // the times move on
       el.addEventListener('click', async (e) => {
@@ -409,11 +417,13 @@
         }
       });
       el.addEventListener('input', (e) => { if (e.target.matches('.btw-in')) { grow(e.target); paintSend(); place(); } });
-      if (!me) api('/api/me').then((r) => { me = btwInitials(r.email); if (P?.el === el) paint(); }).catch(() => {});
+      if (!me) whoami().then(() => { if (P?.el === el) paint(); });
       paint();
       if (P.thread) got(P, P.thread); // shown: its replies are read
       if (P.id) poll();
-      el.querySelector('.btw-in').focus({ preventScroll: true });
+      const box = el.querySelector('.btw-in');
+      if (text && !P.id) { box.value = text; grow(box); paintSend(); box.select(); }
+      box.focus({ preventScroll: true });
     }
 
     // submit sends the box's words: not while Claude replies (they stay in the box until the reply is in)
@@ -441,6 +451,6 @@
       const ready = setInterval(() => { if (document.getElementById('app')?.hidden === false) { clearInterval(ready); follow(); } }, 500);
     }
 
-    window.BTW = { open, start, list, count: btwCount, unread };
+    window.BTW = { open, close, start, list, count: btwCount, unread, me: whoami, ago: btwAgo };
   }
 }
