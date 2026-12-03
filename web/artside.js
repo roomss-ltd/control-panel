@@ -473,6 +473,9 @@ else {
     if (m.op === 'load') return asLoad();
     if (m.op === 'save') {
       asFromPage(m.comments);
+      // the page's own scripts can post a save too, at any moment: only one made with a click or a key in the page
+      // (which activates this window as well) goes to the chat by itself; any other waits for the header's Send
+      if (!navigator.userActivation?.isActive) { asHead(); return asSave(); }
       const reply = typeof m.reply === 'string', btw = !reply && asBtw();
       // side threads: the new marks are starting from now, before the header counts what Send would send
       const fresh = btw ? AS.marks.filter((x) => !x.done && !x.thread && !AS.starting.has(x.id)) : [];
