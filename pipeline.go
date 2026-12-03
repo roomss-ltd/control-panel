@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -282,13 +283,17 @@ func (s *server) pipelineGet(w http.ResponseWriter, r *http.Request, pr *pipelin
 	pipelineAnswer(w, b, pr)
 }
 
-// pipelineRead reads a spec file, one byte past the cap so pipelineAnswer can refuse a bigger one.
+// pipelineRead reads a spec file, one byte past the cap so pipelineAnswer can refuse a bigger one. Only a regular
+// file: a fifo named *.json (anyone can make one in /tmp) would hold the request in open(2) for ever, as fsRaw knows.
 func pipelineRead(real string) ([]byte, error) {
-	f, err := os.Open(real)
+	f, err := os.OpenFile(real, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, errors.New("not a file")
+	}
 	return io.ReadAll(io.LimitReader(f, pipelineMaxSpec+1))
 }
 
