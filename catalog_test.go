@@ -186,3 +186,17 @@ func TestCpcSkillInstall(t *testing.T) {
 		t.Fatal("real file replaced")
 	}
 }
+
+// The note every prompt carries names every component of the skill's "Which one" table, each with its use.
+func TestCpcHookNoteCoversEveryComponent(t *testing.T) {
+	for _, want := range []string{"cp:chart to show numbers", "cp:table", "cp:mermaid", "cp:snap to show a quick visual",
+		"cp:artifact to hand over a page", "cp:file", "cp:code to point at code", "cp:buttons", "cp:pipeline to follow a deploy live",
+		"cp:replay", "cp:card", "cp:params"} {
+		if !strings.Contains(cpcHookNote, want) {
+			t.Errorf("the hook note misses %q:\n%s", want, cpcHookNote)
+		}
+	}
+	if n := len(cpcHookNote); n > 1600 {
+		t.Errorf("the hook note is %d bytes: every prompt carries it, keep it short", n)
+	}
+}

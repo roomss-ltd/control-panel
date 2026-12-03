@@ -297,18 +297,33 @@ to update it.
 | hand over files (PDF, Word, Excel, audio, images...) | file |
 | point at code: where something is computed or defined, which function does it, lines you changed | code |
 | ask the owner to choose | buttons |
-| ship a branch through stage to main, or show how a past ship went | pipeline |
-| run a rewind case or benchmark, or show a past run's card | replay |
-| a headline number with its trend, a short status or task list | card |
-| one thing's status sheet: gauges and label/value rows | params |
+| follow a deploy live while you ship a branch through stage to main, or show how a past ship went | pipeline |
+| follow a rewind case or benchmark live while you run it, or show a past run's card | replay |
+| show a headline number with its trend, a short status or task list | card |
+| show one thing's status sheet: gauges and label/value rows | params |
 `, "ˋ", "`")
 
 // cpcHookNote is what btw-hook adds to every prompt of a Claude session in a zellij pane (a chat the panel shows).
-// The skill is only listed in the session, and a session that does not think of loading it answers "as a chart"
-// with an ASCII chart.
-const cpcHookNote = "The owner reads your replies in the control panel, which draws ```cp:<name> blocks: a chart or graph -> cp:chart; " +
-	"rows to scan -> cp:table; a flow -> cp:mermaid; how a release or deploy went, or a stage-by-stage walk-through -> " +
-	"cp:pipeline with inline stages. Load the cp-components skill before you write one; never draw these in ASCII."
+// The skill is only listed in the session, and a session that does not think of loading it answers "show me where X
+// is" with a plain code fence, "as a chart" with an ASCII chart, "what could it look like" with a link. So every
+// prompt carries the skill's "Which one" table, one line: every component and when it is the answer.
+var cpcHookNote = cpcHookNoteFrom(cpcPreamble)
+
+func cpcHookNoteFrom(preamble string) string {
+	var uses []string
+	_, table, _ := strings.Cut(preamble, "## Which one\n")
+	for _, line := range strings.Split(table, "\n") {
+		cells := strings.Split(strings.Trim(line, "| "), " | ")
+		if len(cells) != 2 || cells[1] == "Use" || strings.HasPrefix(cells[0], "---") || !cpcNameRe.MatchString(cells[1]) {
+			continue
+		}
+		uses = append(uses, "cp:"+cells[1]+" to "+cells[0])
+	}
+	return "The owner reads your replies in the control panel, which draws ```cp:<name> blocks inline. Whenever one fits, " +
+		"answer with it: " + strings.Join(uses, "; ") + ". Load the cp-components skill for a component's fields before you " +
+		"write one. Never an ASCII chart, never a plain code fence or bare path for where code is, never an outside page or " +
+		"an MCP chart tool: the panel shows only what is in the reply."
+}
 
 // cpcRenderSkill writes SKILL.md: the preamble, then one section per spec offered to the Claude chat: what it is,
 // when to use it and not, its fields, and its first example as the block to send.
