@@ -44,11 +44,11 @@
       ? `<div class="ci-warn">${ic('alert-triangle')}ExpiresAt ${esc(utc(h.expires))} passed ${esc(ago(h.expires))}: the host is past the date it was meant to be gone by</div>`
       : h.expires ? `<div class="faint ci-exp">expires ${esc(utc(h.expires))}</div>` : '';
     return `<div class="ci-host">
-      <div class="ci-host-n"><b>${esc(h.name || h.id)}</b><span class="mono faint">${esc(h.id)} · ${esc(h.type)}</span></div>
+      <div class="ci-host-n"><b title="${esc(h.name || h.id)}">${esc(h.name || h.id)}</b><span class="mono faint">${esc(h.id)} · ${esc(h.type)}</span></div>
       <span class="pill ${HOST[h.state] ?? ''}">${esc(h.state)}</span>
       <span class="pill ${SSM[h.ssm] || 'warn'}" title="The SSM agent's last ping">SSM ${esc(h.ssm || 'not registered')}</span>
       ${cpu}
-      <span class="faint ci-up">${h.launched ? 'launched ' + esc(ago(h.launched)) : ''}</span>${exp}</div>`;
+      <span class="faint ci-up"${h.launched ? ` title="${esc('launched ' + utc(h.launched))}"` : ''}>${h.launched ? 'launched ' + esc(ago(h.launched)) : ''}</span>${exp}</div>`;
   }
 
   function account(a) {
