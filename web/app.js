@@ -3431,7 +3431,6 @@ $('#drawer').addEventListener('click', async (e) => {
   if (mo) return setModel(mo.dataset.setmodel);
   if (e.target.closest('#dr-filesbtn')) return F.open ? closeFilesPanel() : openFilesPanel();
   if (e.target.closest('[data-files]')) return openFilesPanel();
-  if (e.target.closest('[data-pclose]')) return closePreview();
   const of = e.target.closest('[data-openfile]');
   if (of) { if (of.closest('summary')) e.preventDefault(); return openFile(of.dataset.openfile); } // in a diff card's row: open it, don't fold it
   if (e.target.closest('[data-fclose]')) return closeFilesPanel();

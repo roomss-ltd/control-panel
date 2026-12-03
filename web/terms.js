@@ -230,7 +230,6 @@ function termRow(x, idx = 0) { // idx: its number on the tab's map (a tab of sev
 }
 // after each render (app.js calls it): sizes through the CSSOM, the scrolling strips' edge fades, the peek kept current
 function termAfter(el) {
-  for (const i of $$('[data-flex]', el)) i.style.flex = i.dataset.flex;
   for (const b of $$('.mmp[data-geo]', el)) {
     const [x, y, w, h, W, H] = b.dataset.geo.split(',').map(Number);
     Object.assign(b.style, { left: `calc(${(x / W) * 100}% + 1px)`, top: `calc(${(y / H) * 100}% + 1px)`, width: `calc(${(w / W) * 100}% - 2px)`, height: `calc(${(h / H) * 100}% - 2px)` });

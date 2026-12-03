@@ -9,8 +9,7 @@
   const label = (p) => (KIND.find(([re]) => re.test(p)) || [0, 'File'])[1]; // app.js's card labels
   // a path as the model wrote it, absolute: the registry's resolver when it is there (~/, relative to the repository),
   // its .. resolved so the card shows the folder that is read (~/tmp/x/../../etc/ is ~/etc/)
-  const norm = (p) => p.split('/').reduce((o, s) => (s === '..' && o.length > 1 && o.at(-1) !== '..' ? o.pop() : s !== '.' && o.push(s), o), []).join('/');
-  const abs = (p, ctx) => norm(window.CPC?.abs ? CPC.abs(p, ctx) : p.startsWith('/') || p.startsWith('~') ? p : (ctx?.cwd ? ctx.cwd + '/' : '') + p);
+  const abs = (p, ctx) => normPath(window.CPC?.abs ? CPC.abs(p, ctx) : p.startsWith('/') || p.startsWith('~') ? p : (ctx?.cwd ? ctx.cwd + '/' : '') + p);
   const rel = (p) => !/^[/~]/.test(p); // still relative after abs(): a chat with no repository
   const filesOf = (data) => [...(data.path ? [data] : []), ...(data.files || [])];
 

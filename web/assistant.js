@@ -797,7 +797,6 @@ function aiClick(e) {
   if (att) { const f = AI.files[+att.dataset.airmfile]; return att.dataset.airmfile ? f && aiRmFile(f) : $('#ai-file').click(); }
   const cp = e.target.closest('.cb-copy');
   if (cp) return copy(cp.closest('.cb').querySelector('code').textContent, cp);
-  if (e.target.closest('[data-aiother]')) { const ta = $('#ai-text'); ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); return; } // "Other": type your own answer
   const re = e.target.closest('[data-aire]');
   if (re) return aiReplyTo(re.dataset.aire);
   if (e.target.closest('[data-airex]')) return aiReplyTo('');

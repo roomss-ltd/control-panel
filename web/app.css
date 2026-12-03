@@ -319,9 +319,7 @@ main { padding: 0 1rem calc(var(--nav-h) + 1.5rem + env(safe-area-inset-bottom))
 .tile .s { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tile.ok .v { color: var(--ok); }
 
-/* Terminals: two boxes, the agents' tokens (wider: its graph) and the terminals open in every session */
-.tgrid { display: grid; gap: var(--gap); grid-template-columns: minmax(0, 1fr); }
-@container main (min-width: 760px) { .tgrid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); } }
+/* Terminals: the agents' tokens */
 .tile .l .spacer { flex: 1; }
 .seg.sm { padding: 1px; border-radius: 0.5rem; text-transform: none; letter-spacing: normal; }
 .seg.sm button { padding: 0.125rem 0.5625rem; border-radius: 0.4375rem; font-size: 0.7188rem; font-weight: 600; }
@@ -329,11 +327,11 @@ main { padding: 0 1rem calc(var(--nav-h) + 1.5rem + env(safe-area-inset-bottom))
 @container main (min-width: 760px) { .tok-body { grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr); align-items: start; } }
 .tok-now .s { white-space: normal; }
 .tok-ags { display: grid; gap: 0.375rem; margin-top: 0.75rem; }
-.tok-ag, .ts-row { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem auto; align-items: center; gap: 0.625rem; font-size: 0.7812rem; color: var(--muted); }
-.tok-ag span, .ts-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tok-ag i, .ts-bar { height: 0.3125rem; border-radius: 6.1875rem; background: var(--surface-3); overflow: hidden; }
-.tok-ag b, .ts-bar b { display: block; height: 100%; border-radius: inherit; background: var(--aurora); transition: width .5s ease; }
-.tok-ag em, .ts-row em { font-style: normal; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; min-width: 2.125rem; text-align: right; }
+.tok-ag { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem auto; align-items: center; gap: 0.625rem; font-size: 0.7812rem; color: var(--muted); }
+.tok-ag span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tok-ag i { height: 0.3125rem; border-radius: 6.1875rem; background: var(--surface-3); overflow: hidden; }
+.tok-ag b { display: block; height: 100%; border-radius: inherit; background: var(--aurora); transition: width .5s ease; }
+.tok-ag em { font-style: normal; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; min-width: 2.125rem; text-align: right; }
 .tok-cap, .tok-x { display: flex; justify-content: space-between; font-size: 0.6875rem; color: var(--faint); font-variant-numeric: tabular-nums; }
 .tok-cap { margin-bottom: 0.25rem; }
 .tok-x { margin-top: 0.25rem; }
@@ -345,7 +343,6 @@ main { padding: 0 1rem calc(var(--nav-h) + 1.5rem + env(safe-area-inset-bottom))
 .tok-guide { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -.5px; background: rgba(255, 255, 255, .18); pointer-events: none; }
 .tok-dot { position: absolute; width: 0.5625rem; height: 0.5625rem; margin: -0.2812rem 0 0 -0.2812rem; border-radius: 50%; background: var(--text); box-shadow: 0 0 0 0.1875rem rgba(109, 124, 255, .45); pointer-events: none; }
 .tok-tip { position: absolute; top: -0.375rem; transform: translate(-50%, -100%); padding: 0.1875rem 0.5rem; border-radius: 0.4375rem; background: var(--surface-3); box-shadow: var(--raised); font-size: 0.7188rem; font-weight: 600; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
-.ts-list { display: grid; gap: 0.4375rem; margin-top: 0.875rem; }
 .tile.warn .v { color: var(--warn); }
 .tile.bad .v { color: var(--bad); }
 .spark { display: block; width: 100%; height: 2.375rem; margin-top: 0.625rem; }
@@ -647,17 +644,10 @@ body.drawer-open { overflow: hidden; }
 
 /* the switcher (the chat title's dropdown): searchable, gliding hover (beautifului's sidebar nav + search). The
    always-on terminal rail beside a chat is gone: the sidebar's quick access and the switcher cover it */
-.rl-in { width: 16rem; padding: 0.5rem 0.5rem 1rem; }
-.icon-btn .i.flip { transform: scaleX(-1); }
-.rl-hide { display: grid; place-items: center; width: 1.75rem; height: 1.75rem; margin-right: -0.375rem; border: 0; border-radius: 0.5rem; background: none; color: var(--faint); flex: 0 0 auto; }
-.rl-hide:hover { color: var(--text); background: var(--surface-2); }
-.rl-hide .i { width: 1.0625rem; height: 1.0625rem; }
-.dr-switch .rl-hide { display: none; }
 .rl-q { position: sticky; top: -0.5rem; z-index: 2; display: flex; align-items: center; gap: 0.5rem; height: 2.25rem; margin: -0.5rem -0.5rem 0.25rem; padding: 0 0.75rem; background: var(--surface); border-bottom: 1px solid var(--border); color: var(--faint); }
 .rl-q .i { width: 0.9375rem; height: 0.9375rem; }
 .rl-q input { flex: 1; min-width: 0; border: 0; background: none; outline: none; color: var(--text); font: 0.8125rem system-ui, -apple-system, sans-serif; padding: 0; }
 .rl-q input::placeholder { color: var(--faint); }
-.rl-list { position: relative; }
 .rl-s { display: flex; align-items: center; gap: 0.375rem; font-size: 0.6562rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); padding: 0.75rem 0.5rem 0.25rem; }
 .rl-s .i { width: 0.75rem; height: 0.75rem; }
 .rl-i { position: relative; z-index: 1; display: flex; align-items: center; gap: 0.625rem; width: 100%; text-align: left; border: 0; background: none; padding: 0.4375rem 0.5rem; border-radius: 0.5625rem; color: var(--text); }
@@ -792,8 +782,8 @@ code.chipx, .ev-li code { font: 0.75rem/1.375rem "Geist Mono", ui-monospace, SFM
 .ev-m { margin-left: auto; font-size: 0.75rem; color: var(--faint); font-variant-numeric: tabular-nums; flex: 0 0 auto; padding-left: 0.375rem; }
 .ev-bad { color: var(--bad); display: grid; flex: 0 0 auto; }
 .ev-bad .i { width: 0.9375rem; height: 0.9375rem; }
-.ev .add, .fc .add, .fp-d .add, .chg-h .add { color: var(--ok); font: 600 0.75rem ui-monospace, Menlo, monospace; flex: 0 0 auto; }
-.ev .del, .fc .del, .fp-d .del, .chg-h .del { color: var(--bad); font: 600 0.75rem ui-monospace, Menlo, monospace; flex: 0 0 auto; }
+.ev .add, .fp-d .add { color: var(--ok); font: 600 0.75rem ui-monospace, Menlo, monospace; flex: 0 0 auto; }
+.ev .del, .fp-d .del { color: var(--bad); font: 600 0.75rem ui-monospace, Menlo, monospace; flex: 0 0 auto; }
 .ev-list { margin: 0.125rem 0 0.375rem 0.4375rem; padding: 0.125rem 0 0.125rem 0.9375rem; border-left: 1px solid var(--border); display: grid; gap: 0.125rem; }
 .ev-li { display: flex; gap: 0.5rem; min-width: 0; align-items: center; min-height: 1.625rem; }
 .ev-li .i { width: 0.875rem; height: 0.875rem; color: var(--faint); }
@@ -839,16 +829,6 @@ code.chipx, .ev-li code { font: 0.75rem/1.375rem "Geist Mono", ui-monospace, SFM
 .fcard-b { display: grid; min-width: 0; flex: 1; }
 .fcard-b b { font-size: 0.8438rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fcard-b span { font-size: 0.7188rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* files a turn changed: chips */
-.chg { display: grid; gap: 0.5rem; margin: 0.125rem 0; }
-.chg-h { display: flex; align-items: center; gap: 0.5rem; font-size: 0.7812rem; color: var(--muted); }
-.chg-h .i { width: 0.875rem; height: 0.875rem; }
-.fchips { display: flex; flex-wrap: wrap; gap: 0.375rem; }
-.fc { display: inline-flex; align-items: center; gap: 0.375rem; height: 1.75rem; max-width: 100%; padding: 0 0.5625rem; border: 0; border-radius: 0.5rem; background: var(--surface); box-shadow: var(--hair); color: var(--text); font: 0.75rem "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
-.fc:hover { background: var(--surface-2); }
-.fc span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.fc.more { color: var(--faint); box-shadow: none; background: none; }
 
 .sysnote { display: flex; align-items: center; gap: 0.75rem; color: var(--faint); font-size: 0.75rem; margin: 0.125rem 0; }
 .sysnote::before, .sysnote::after { content: ""; flex: 1; height: 1px; background: var(--border); }
@@ -1811,7 +1791,6 @@ main:has(#ai) { padding-bottom: calc(var(--nav-h) + 0.75rem + env(safe-area-inse
 .aic-tg .fld .faint { font-size: 0.7188rem; }
 .aic-tg-a { display: flex; justify-content: flex-end; }
 @media (max-width: 600px) { .aic-tg { padding-left: 1rem; } }
-.ai-x { margin-left: auto; } /* the task list's Close, at the right even where .sec-h drops its spacer */
 
 /* ---------- keyboard shortcuts (app.js: g + a letter, /, j k, c t f n, ?) ---------- */
 kbd { display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.25rem; padding: 0 0.3125rem; border-radius: 0.375rem; background: var(--surface-3); box-shadow: inset 0 -1px 0 rgba(0, 0, 0, .35), 0 0 0 1px var(--border); color: var(--text); font: 600 0.6875rem/1 "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -1859,17 +1838,6 @@ kbd { display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.2
 .k-agent { --k: var(--k-agent); } .k-service { --k: var(--k-service); } .k-shell { --k: var(--k-shell); }
 .dotk { width: 0.5rem; height: 0.5rem; border-radius: 0.1875rem; flex: 0 0 auto; display: inline-block; background: var(--k); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-
-/* the Terminals tile: every pane by kind, every session's mix */
-.tterm .kbar { display: flex; gap: 0.125rem; height: 0.4375rem; border-radius: 6.1875rem; overflow: hidden; background: var(--surface-3); margin-top: 0.75rem; }
-.tterm .kbar i, .tterm .ts-bar i { display: block; height: 100%; background: var(--k); flex: 1; }
-.tterm .klegend { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-top: 0.625rem; }
-.tterm .klegend .chip { display: inline-flex; align-items: center; gap: 0.375rem; padding: 0.125rem 0.5625rem; }
-.tterm .ts-list { display: grid; gap: 0.125rem; margin-top: 0.75rem; }
-.tterm .ts-row { border: 0; background: none; color: inherit; padding: 0.25rem 0.375rem; margin: 0 -0.375rem; border-radius: 0.5rem; text-align: left; width: calc(100% + 0.75rem); cursor: pointer; }
-.tterm .ts-row:hover { background: var(--surface-2); color: var(--text); }
-.tterm .ts-row[aria-pressed="false"] { opacity: .45; }
-.tterm .ts-bar { display: flex; gap: 1px; height: 0.3125rem; justify-self: end; }
 
 /* waiting on you: what each stopped agent needs */
 .tneeds { display: grid; }
@@ -2890,7 +2858,6 @@ button.ctx-m:hover { background: rgba(255, 255, 255, .06); color: var(--text); }
 .cdc-h .cdc-arr { width: 0.875rem; height: 0.875rem; color: var(--faint); }
 .cdc-n { margin-left: auto; display: inline-flex; align-items: center; gap: 0.625rem; color: var(--faint); font-weight: 500; }
 .cdc .add { color: #6ee7a0; font-weight: 550; } .cdc .del { color: #ff8f88; font-weight: 550; }
-.cdc-note { margin: 0; padding: 0.875rem 1.25rem; border-bottom: 1px solid rgba(255, 255, 255, .06); font-size: 0.75rem; color: var(--faint); }
 .cdc-l { padding: 0.625rem; }
 .cdc-f > summary { display: flex; align-items: center; gap: 0.75rem; height: 2.5rem; padding: 0 0.5rem 0 0.75rem; border: 1px solid transparent; border-radius: 0.5rem; list-style: none; cursor: pointer; }
 .cdc-f > summary::-webkit-details-marker { display: none; }

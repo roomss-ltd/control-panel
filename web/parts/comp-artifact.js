@@ -6,8 +6,6 @@
 // minute old and its chat is on screen. A path that is not HTML opens in the file viewer (cpOpenFile) or the Files
 // page.
 {
-  const raw = (p) => '/api/fs/raw?path=' + encodeURIComponent(p);
-  const isHTML = (p) => /\.html?$/i.test(p);
   // ~/ and absolute paths as they are; a relative one against the chat's repository (the registry's CPC.abs when it is
   // on the page)
   const abs = (p, ctx) => (window.CPC?.abs ? CPC.abs(p, ctx) : p.startsWith('/') || p.startsWith('~/') || !ctx?.cwd ? p : ctx.cwd.replace(/\/$/, '') + '/' + p);
@@ -55,8 +53,8 @@
       const page = ent(name), mtime = page?.mtime || 0;
       el.querySelector('.cpa-t span').textContent = [data.by, rel ? 'not an absolute path' : !ls ? "can't be read" : !page ? 'not found' : 'updated ' + ago(mtime)].filter(Boolean).join(' · ');
       if (!page) return el.querySelector('.cpa-v')?.remove();
-      el.querySelector('.cpa-v')?.insertAdjacentHTML('beforeend', `<iframe sandbox="allow-scripts" src="${esc(raw(p))}" loading="lazy" tabindex="-1" title="${esc(title)}"></iframe>`);
-      const notes = html && ent(name + '.comments.json') ? await fetch(raw(p + '.comments.json'), { credentials: 'same-origin', cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
+      el.querySelector('.cpa-v')?.insertAdjacentHTML('beforeend', `<iframe sandbox="allow-scripts" src="${esc(fmRaw(p))}" loading="lazy" tabindex="-1" title="${esc(title)}"></iframe>`);
+      const notes = html && ent(name + '.comments.json') ? await fetch(fmRaw(p + '.comments.json'), { credentials: 'same-origin', cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
       const marks = Array.isArray(notes?.comments) ? notes.comments : [], n = el.querySelector('.cpa-n');
       if (marks.length) { n.hidden = false; n.innerHTML = `${ic('comment')}${marks.length}`; n.title = `${marks.length} ${marks.length === 1 ? 'comment' : 'comments'}`; }
       if (data.open !== false && (html || window.cpOpenFile)) autoOpen(el, p, title, ctx, mtime);
