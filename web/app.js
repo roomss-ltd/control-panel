@@ -3481,7 +3481,11 @@ for (const el of [$('#dr-body'), $('#sa-body')]) el.addEventListener('toggle', (
 }, true);
 addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || !D.key || e.target.closest('textarea, dialog')) return;
-  if (!$('#dr-switch').hidden) $('#dr-switch').hidden = true;
+  if (!$('#dr-switch').hidden) {
+    const back = $('#dr-switch').contains(e.target); // Esc from its own field: the focus goes back to where you type
+    $('#dr-switch').hidden = true; $('#dr-switch-btn').setAttribute('aria-expanded', 'false');
+    if (back) { if (D.mode === 'chat') $('#dr-text').focus(); else termFocus(); }
+  }
   else if (F.path) closePreview();
   else if (SA.open) closeSub();
   else if (F.open) closeFilesPanel();
