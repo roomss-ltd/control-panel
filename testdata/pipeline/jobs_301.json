@@ -1,0 +1,12 @@
+{"total_count": 3, "jobs": [
+  {"id": 3011, "name": "guard", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example-org/example-repo/actions/runs/301/job/3011", "runner_name": "runner-a",
+   "started_at": "2026-01-10T11:00:05Z", "completed_at": "2026-01-10T11:00:40Z", "steps": [
+    {"name": "Check", "status": "completed", "conclusion": "success", "number": 1, "started_at": "2026-01-10T11:00:05Z", "completed_at": "2026-01-10T11:00:40Z"}]},
+  {"id": 3012, "name": "deploy", "status": "in_progress", "conclusion": null, "html_url": "https://github.com/example-org/example-repo/actions/runs/301/job/3012", "runner_name": "deployer",
+   "started_at": "2026-01-10T11:00:45Z", "completed_at": null, "steps": [
+    {"name": "Migrate", "status": "completed", "conclusion": "success", "number": 1, "started_at": "2026-01-10T11:00:45Z", "completed_at": "2026-01-10T11:01:30Z"},
+    {"name": "Roll out", "status": "in_progress", "conclusion": null, "number": 2, "started_at": "2026-01-10T11:01:30Z", "completed_at": null},
+    {"name": "Health check", "status": "queued", "conclusion": null, "number": 3, "started_at": null, "completed_at": null}]},
+  {"id": 3013, "name": "cleanup", "status": "queued", "conclusion": null, "html_url": "https://github.com/example-org/example-repo/actions/runs/301/job/3013", "runner_name": null,
+   "started_at": "2026-01-10T11:00:00Z", "completed_at": null, "steps": []}
+]}

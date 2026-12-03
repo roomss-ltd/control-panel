@@ -1,0 +1,11 @@
+{"total_count": 2, "jobs": [
+  {"id": 1011, "run_id": 101, "name": "lint", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example-org/example-repo/actions/runs/101/job/1011", "runner_name": "runner-a",
+   "started_at": "2026-01-10T10:00:10Z", "completed_at": "2026-01-10T10:01:40Z", "steps": [
+    {"name": "Set up job", "status": "completed", "conclusion": "success", "number": 1, "started_at": "2026-01-10T10:00:10Z", "completed_at": "2026-01-10T10:00:12Z"},
+    {"name": "Run lint", "status": "completed", "conclusion": "success", "number": 2, "started_at": "2026-01-10T10:00:12Z", "completed_at": "2026-01-10T10:01:40Z"}]},
+  {"id": 1012, "run_id": 101, "name": "test", "status": "completed", "conclusion": "success", "html_url": "https://github.com/example-org/example-repo/actions/runs/101/job/1012", "runner_name": "runner-b",
+   "started_at": "2026-01-10T10:00:11Z", "completed_at": "2026-01-10T10:03:55Z", "steps": [
+    {"name": "Set up job", "status": "completed", "conclusion": "success", "number": 1, "started_at": "2026-01-10T10:00:11Z", "completed_at": "2026-01-10T10:00:13Z"},
+    {"name": "Run tests", "status": "completed", "conclusion": "success", "number": 2, "started_at": "2026-01-10T10:00:13Z", "completed_at": "2026-01-10T10:03:50Z"},
+    {"name": "Upload report", "status": "completed", "conclusion": "skipped", "number": 3, "started_at": "2026-01-10T10:03:50Z", "completed_at": "2026-01-10T10:03:50Z"}]}
+]}

@@ -1,0 +1,8 @@
+{"total_count": 3, "workflow_runs": [
+  {"id": 403, "name": "Release production", "path": ".github/workflows/release-production.yml", "html_url": "https://github.com/example-org/example-repo/actions/runs/403", "event": "workflow_dispatch",
+   "head_branch": "main", "status": "completed", "conclusion": "success", "created_at": "2026-01-10T11:00:00Z", "run_started_at": "2026-01-10T11:00:00Z", "updated_at": "2026-01-10T11:04:00Z"},
+  {"id": 402, "name": "Release production", "path": ".github/workflows/release-production.yml", "html_url": "https://github.com/example-org/example-repo/actions/runs/402", "event": "workflow_dispatch",
+   "head_branch": "main", "status": "completed", "conclusion": "failure", "created_at": "2026-01-10T10:30:00Z", "run_started_at": "2026-01-10T10:30:00Z", "updated_at": "2026-01-10T10:33:00Z"},
+  {"id": 401, "name": "Release production", "path": ".github/workflows/release-production.yml", "html_url": "https://github.com/example-org/example-repo/actions/runs/401", "event": "workflow_dispatch",
+   "head_branch": "main", "status": "completed", "conclusion": "success", "created_at": "2026-01-10T10:00:00Z", "run_started_at": "2026-01-10T10:00:00Z", "updated_at": "2026-01-10T10:03:00Z"}
+]}
