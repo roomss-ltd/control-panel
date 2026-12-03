@@ -430,7 +430,13 @@ func (c *ciTracker) viewGitHubLocked(now time.Time, out *CI) {
 	sort.Slice(all, func(i, j int) bool {
 		return all[i].End > all[j].End || (all[i].End == all[j].End && all[i].ID > all[j].ID)
 	})
-	out.Recent = all[:min(len(all), 30)]
+	perRepo := map[string]int{} // a quiet repo keeps its last jobs on the page next to a busy one
+	for _, j := range all {
+		if perRepo[j.Meta.Repo] < 30 {
+			perRepo[j.Meta.Repo]++
+			out.Recent = append(out.Recent, j)
+		}
+	}
 	who := ciLower(set.Notify.Actors)
 	for _, j := range all {
 		if len(out.Notify) < 200 && j.Meta != nil && (who[strings.ToLower(j.Meta.Actor)] || who[strings.ToLower(j.Meta.Trigger)]) {

@@ -62,12 +62,12 @@
   }
 
   // ---- runners ----
-  function busyRow(r) {
+  function busyRow(r, st = '') {
     const m = r.meta, p = r.progress;
     const step = p?.steps?.find((s) => s.status === 'in_progress');
     const steps = (p?.steps || []).map((s) => `<div class="ci-stp"><span class="pill ${s.status === 'in_progress' ? 'busy' : s.conclusion === 'failure' ? 'bad' : s.conclusion === 'success' ? 'ok' : ''}">${esc((s.conclusion || s.status).replaceAll('_', ' '))}</span><span>${esc(s.name)}</span></div>`).join('');
     return `<div class="ci-run">
-      <div class="ci-run-h"><b class="mono">${esc(r.name)}</b><span class="faint">${repoShort(r.repo)}</span>
+      <div class="ci-run-h"><b class="mono" title="${esc(r.name)}">${esc(r.name.slice(st.length))}</b><span class="faint">${repoShort(r.repo)}</span>
         <span class="ci-run-job">${m?.workflow ? `<span class="faint">${esc(m.workflow)} · </span>` : ''}${r.since ? jobLink(m, r.jobId, r.job) : shim(r.job)}</span>
         <span class="ci-run-w">${where(m)}</span><span class="num" title="${r.since ? esc('started ' + utc(r.since)) : ''}">${r.since ? fmtDur(now() - r.since) : ''}</span></div>
       ${p?.total ? `<div class="ci-run-p"><progress max="${p.total}" value="${p.completed}" aria-label="Steps finished"></progress>
@@ -87,11 +87,11 @@
     if (!runners.length) return `<div class="card empty">${c.ghAt ? 'GitHub lists no runners for these repos.' : 'Asking GitHub…'}</div>`;
     return '<div class="ci-fleets">' + (c.fleets || []).map((f) => {
       const mine = runners.filter((r) => r.fleet === f.label);
-      const rest = mine.filter((r) => r.state !== 'busy'), st = stem(rest.map((r) => r.name));
+      const rest = mine.filter((r) => r.state !== 'busy'), st = stem(mine.map((r) => r.name));
       const chips = rest.map((r) => `<span class="ci-chip${r.state === 'offline' ? ' off' : ''}" title="${esc(r.name + ' · ' + r.repo + ' · ' + r.state)}">${esc(r.name.slice(st.length))}</span>`).join('');
       return `<div class="card ci-fleet">
         <div class="ci-fleet-h"><b>${esc(f.label)}</b><span class="pill ${f.busy ? 'busy' : ''}">${f.busy} busy</span><span class="muted">${f.idle} idle</span>${f.offline ? `<span class="bad">${f.offline} offline</span>` : ''}${st ? `<span class="spacer"></span><span class="mono faint">${esc(st)}…</span>` : ''}</div>
-        ${mine.filter((r) => r.state === 'busy').map(busyRow).join('')}${chips ? `<div class="ci-chips">${chips}</div>` : ''}</div>`;
+        ${mine.filter((r) => r.state === 'busy').map((r) => busyRow(r, st)).join('')}${chips ? `<div class="ci-chips">${chips}</div>` : ''}</div>`;
     }).join('') + '</div>';
   }
 
@@ -107,8 +107,25 @@
   }
 
   // ---- recent ----
+  let pick = ''; // the repo Recent shows ('': every repo)
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ci-repo]');
+    if (b) { pick = b.dataset.ciRepo; render(); }
+  });
+
+  // a chip per repo (with when its last job ended) that narrows Recent to it
+  function picks(c) {
+    const all = c.recent || [];
+    const repos = [...new Set([...(c.runners || []).map((r) => r.repo), ...all.map((j) => j.meta?.repo)])].filter(Boolean);
+    const chip = (repo, label) => `<button type="button" class="ci-pick${pick === repo ? ' on' : ''}" data-ci-repo="${esc(repo)}">${label}</button>`;
+    return '<div class="ci-picks">' + chip('', 'All') + repos.map((r) => {
+      const last = all.find((j) => j.meta?.repo === r);
+      return chip(r, `${repoShort(r)}${last ? `<span class="faint"> · ${esc(ago(last.end))}</span>` : ''}`);
+    }).join('') + '</div>';
+  }
+
   function recent(c) {
-    const jobs = (c.recent || []).slice(0, 30);
+    const jobs = (c.recent || []).filter((j) => !pick || j.meta?.repo === pick).slice(0, 30);
     if (!jobs.length) return `<div class="empty">${c.ghAt ? 'No finished jobs yet.' : 'Asking GitHub…'}</div>`;
     return '<div class="list">' + jobs.map((j) => {
       const m = j.meta || {};
@@ -146,7 +163,7 @@
       (accts.length ? `<div>${sec('Accounts', `${plural(accts.length, 'AWS account')} · runner hosts`, '', 'server')}<div class="ci-accts">${accts.map(account).join('')}</div></div>` : '') +
       `<div>${sec('Runner fleets', `${busy} busy · ${runners.length - busy - off} idle${off ? ` · <span class="bad">${off} offline</span>` : ''}`, '', 'layers-alt')}${fleets(c)}</div>` +
       `<div>${sec('Queue', (c.queue || []).length ? `${(c.queue || []).length} waiting for a runner` : 'nothing waiting', '', 'clock-circle')}${queue(c)}</div>` +
-      `<div>${sec('Recent', 'the last 30 finished jobs', '', 'history')}<div class="card flush scroll" data-keep-scroll="ci-recent">${recent(c)}</div></div>` +
+      `<div>${sec('Recent', `the last 30 finished jobs${pick ? ' of ' + repoShort(pick) : ''}`, '', 'history')}${picks(c)}<div class="card flush scroll" data-keep-scroll="ci-recent">${recent(c)}</div></div>` +
       `<div>${sec('Totals', 'jobs seen finishing', '', 'activity')}${totals(c)}</div>` +
       `<div>${sec('By workflow', 'jobs seen finishing', '', 'layers')}<div class="card flush scroll" data-keep-scroll="ci-types">${byWorkflow(c)}</div></div>` +
       `<p class="faint ci-foot">GitHub: ${c.ghCallsHour || 0} of 1,200 calls this hour${c.ghAt ? ' · last answered ' + esc(ago(c.ghAt)) : ''} · settings <span class="mono">${esc(c.config || '')}</span></p>`;

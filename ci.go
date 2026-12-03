@@ -112,7 +112,7 @@ type CI struct {
 	Week        Totals         `json:"week"`
 	All         Totals         `json:"all"` // every job the panel has seen finish (the last runs of each repo, then on)
 	ByWorkflow  []WorkflowStat `json:"byWorkflow"`
-	Recent      []Job          `json:"recent"` // the newest finished jobs, newest first
+	Recent      []Job          `json:"recent"` // the newest 30 finished jobs of each repo, newest first
 	Notify      []Job          `json:"-"`      // the finished jobs of runs notify.actors started: the only ones notes.go announces
 	FailedDay   int            `json:"failedDay"`
 	GHCallsHour int            `json:"ghCallsHour"` // GitHub calls that cost quota in the last hour (ciGHBudget caps it)
