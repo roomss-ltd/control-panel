@@ -59,6 +59,9 @@ type tokScan struct {
 	Files map[string]*tokFile `json:"files"` // by path under dir
 	Hours map[int64]tokUse    `json:"hours"` // by unix hour
 	ready bool                // scanned once (or loaded): until then the counts are partial
+	// forkStart: when a btw side thread began (unix ms), 0 for other sessions. A thread's transcript opens with
+	// copies of its parent's entries, which were counted in the parent's file already (btw.go).
+	forkStart func(sid string) int64
 }
 
 // newTokScan returns a scan of the transcripts under dir, starting from what was saved in file.
@@ -74,8 +77,8 @@ func newTokScan(dir, file string) *tokScan {
 }
 
 // scan reads what the transcripts written to in the last month gained since the last scan.
-// ponytail: a transcript rewritten shorter is read from its new end on; one that's copied (a forked session)
-// counts its messages again. Neither happens in normal use.
+// ponytail: a transcript rewritten shorter is read from its new end on; one that's copied (a forked session other
+// than a btw thread) counts its messages again. Neither happens in normal use.
 func (t *tokScan) scan(now time.Time) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -142,6 +145,12 @@ func (t *tokScan) read(path string, st *tokFile, now time.Time) bool {
 		return false
 	}
 	day := now.Add(-25*time.Hour).Unix() / 3600
+	var forked time.Time // a btw thread's transcript: its entries before this are its parent's, copied
+	if t.forkStart != nil {
+		if ms := t.forkStart(strings.TrimSuffix(filepath.Base(path), ".jsonl")); ms > 0 {
+			forked = time.UnixMilli(ms)
+		}
+	}
 	bump := func(h int64, u tokUse, sign int64) {
 		t.Hours[h] = t.Hours[h].add(u, sign)
 		if h >= day {
@@ -174,7 +183,7 @@ func (t *tokScan) read(path string, st *tokFile, now time.Time) bool {
 				} `json:"usage"`
 			} `json:"message"`
 		}
-		if json.Unmarshal(line, &e) != nil || e.Type != "assistant" || e.Message.Usage == nil || e.Timestamp.IsZero() {
+		if json.Unmarshal(line, &e) != nil || e.Type != "assistant" || e.Message.Usage == nil || e.Timestamp.IsZero() || e.Timestamp.Before(forked) {
 			continue
 		}
 		mu := e.Message.Usage

@@ -1,0 +1,704 @@
+package main
+
+// btw.go: side threads ("btw") on a Claude pane. A comment on something the owner reviews (an artefact mark, lines
+// of code, a quote) becomes a forked Claude session,
+//
+//	claude -p --resume <main> --fork-session --session-id <thread>
+//
+// so the thread has the main session's whole context while the main transcript stays untouched (and the fork reuses
+// its prompt cache). The answer comes back to the comment's popover (web/parts/btw.js); later replies resume the
+// thread. After every turn the thread's section of <stateDir>/btw/<main sid>.md is rewritten, and the btw-hook
+// subcommand, Claude Code's UserPromptSubmit hook, hands that digest to the main session on its next prompt as
+// hidden context: the main chat knows what its threads did without carrying their messages. See docs/btw.md.
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+	"unicode/utf8"
+)
+
+// btwIDRe checks the page's clientId (the key that makes a retried POST idempotent).
+var btwIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// btwExec runs one turn's command and returns its stdout; tests replace it, so they never start claude.
+var btwExec = func(c *exec.Cmd) ([]byte, error) { return c.Output() }
+
+const (
+	btwTimeout  = 15 * time.Minute // one turn
+	btwMaxRun   = 2                // turns running at once, across every thread
+	btwMaxText  = 64 << 10         // a comment or reply (it goes on stdin, not argv)
+	btwPreTail  = "End with one line: what you decided or changed."
+	btwDigestTo = 600 // characters of the last reply a digest carries
+	// btwCarryOn is Retry's prompt when the failed one is gone (a restart): the fork already holds the question.
+	btwCarryOn = "Your last turn did not finish. Carry on from where you stopped."
+)
+
+// btwAnchor is what a thread is about: a mark on a page, lines of a file, or a quoted passage.
+type btwAnchor struct {
+	Path   string `json:"path"`
+	Kind   string `json:"kind"` // mark, lines or quote
+	MarkID string `json:"markId,omitempty"`
+	From   int    `json:"from,omitempty"`
+	To     int    `json:"to,omitempty"`
+	Quote  string `json:"quote,omitempty"`
+}
+
+// btwThread is one side thread, as btw.json keeps it and the routes send it.
+type btwThread struct {
+	ID      string    `json:"id"`     // the thread's own Claude session id
+	Parent  string    `json:"parent"` // the main session it forked from
+	Key     string    `json:"key"`    // the pane, session:pane
+	Cwd     string    `json:"cwd"`    // where the main Claude started: a resume has to run there
+	Model   string    `json:"model,omitempty"`
+	Anchor  btwAnchor `json:"anchor"`
+	Created int64     `json:"created"` // unix ms
+	Updated int64     `json:"updated"` // unix ms; while running, when the turn started
+	State   string    `json:"state"`   // running, idle, failed, resolved
+	Turns   int       `json:"turns"`
+	Cost    float64   `json:"cost"` // USD, as claude -p reports it
+	Last    string    `json:"last,omitempty"`
+	Error   string    `json:"error,omitempty"`
+}
+
+// btwStore holds the threads and runs their turns: one at a time per thread (replies wait in queue), at most
+// btwMaxRun at once.
+type btwStore struct {
+	s     *server
+	file  string // <stateDir>/btw.json
+	dir   string // <stateDir>/btw: the pending digests
+	sem   chan struct{}
+	mu    sync.Mutex
+	th    map[string]*btwThread
+	busy  map[string]bool     // threads a run() owns, until it exits; apart from State, which Resolve may change mid-turn
+	queue map[string][]string // replies sent while a turn runs: they go together as the next turn
+	retry map[string]string   // the prompt of a turn that failed, for Retry (lost on restart: Retry carries on)
+	seen  map[string]string   // clientId → thread id
+}
+
+// btwStores: each server's store (a package map, so server.go needs no field for it).
+var btwStores sync.Map
+
+func init() { routeHooks = append(routeHooks, btwRegister) }
+
+// btwRegister adds the btw routes (owner session).
+func btwRegister(s *server, mux *http.ServeMux) {
+	b := btwFor(s)
+	mux.HandleFunc("POST /api/btw", s.withSession(b.start))
+	mux.HandleFunc("POST /api/btw/reply", s.withSession(b.reply))
+	mux.HandleFunc("POST /api/btw/resolve", s.withSession(b.resolve))
+	mux.HandleFunc("GET /api/btw", s.withSession(b.get))
+	mux.HandleFunc("GET /api/btw/list", s.withSession(b.list))
+}
+
+// btwFor returns s's store, loading it on first use.
+func btwFor(s *server) *btwStore {
+	if b, ok := btwStores.Load(s); ok {
+		return b.(*btwStore)
+	}
+	b, _ := btwStores.LoadOrStore(s, btwNewStore(s))
+	return b.(*btwStore)
+}
+
+// btwNewStore loads btw.json beside the audit log. A turn that was running when the panel stopped is killed if it
+// outlived the panel and marked failed, and the next reply (or Retry) resumes the thread.
+func btwNewStore(s *server) *btwStore {
+	state := filepath.Dir(s.cfg.auditFile)
+	b := &btwStore{s: s, file: filepath.Join(state, "btw.json"), dir: filepath.Join(state, "btw"), sem: make(chan struct{}, btwMaxRun),
+		th: map[string]*btwThread{}, busy: map[string]bool{}, queue: map[string][]string{}, retry: map[string]string{}, seen: map[string]string{}}
+	var f struct{ Threads []*btwThread }
+	if raw, err := os.ReadFile(b.file); err == nil && json.Unmarshal(raw, &f) == nil {
+		var orphans []string
+		for _, t := range f.Threads {
+			if t.State == "running" {
+				t.State, t.Error = "failed", "the panel restarted during this turn: reply to carry on"
+				orphans = append(orphans, t.ID)
+			}
+			b.th[t.ID] = t
+		}
+		if len(orphans) > 0 {
+			btwKillOrphans(orphans)
+			b.save()
+		}
+	}
+	if s.tokens != nil {
+		s.tokens.mu.Lock()
+		s.tokens.forkStart = b.forkStart
+		s.tokens.mu.Unlock()
+	}
+	return b
+}
+
+// btwKillOrphans kills what is left of the turns that were running when the panel stopped. A turn runs in its own
+// process group, so a panel stopped on its own (nohup, a plain kill) leaves it running, and the next reply would
+// resume the session while the orphan still writes its transcript. A turn's processes are found by the
+// CP_BTW_THREAD=<id> that btwCmd puts in their environment (children inherit it): an exact mark, the id is a random
+// UUID. Linux only (/proc); elsewhere it does nothing.
+func btwKillOrphans(ids []string) {
+	want := map[string]bool{}
+	for _, id := range ids {
+		want["CP_BTW_THREAD="+id] = true
+	}
+	ents, _ := os.ReadDir("/proc")
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid == os.Getpid() {
+			continue
+		}
+		env, _ := os.ReadFile("/proc/" + e.Name() + "/environ")
+		for _, kv := range strings.Split(string(env), "\x00") {
+			if want[kv] {
+				syscall.Kill(pid, syscall.SIGKILL)
+				break
+			}
+		}
+	}
+}
+
+// save writes btw.json; the caller holds b.mu (or is the only user, at load).
+func (b *btwStore) save() {
+	list := make([]*btwThread, 0, len(b.th))
+	for _, t := range b.th {
+		list = append(list, t)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Created < list[j].Created })
+	raw, _ := json.Marshal(map[string]any{"threads": list})
+	os.MkdirAll(filepath.Dir(b.file), 0o700)
+	writeFileAtomic(b.file, raw, 0o600)
+}
+
+// snap returns a copy of a thread, safe to send while its turn runs.
+func (b *btwStore) snap(id string) (btwThread, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	t, ok := b.th[id]
+	if !ok {
+		return btwThread{}, false
+	}
+	return *t, true
+}
+
+// forkStart is when a thread started (unix ms), 0 for any other session: tokens.go skips the entries a fork copied
+// from its parent.
+func (b *btwStore) forkStart(sid string) int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if t, ok := b.th[sid]; ok {
+		return t.Created
+	}
+	return 0
+}
+
+// btwUUID is a random (v4) UUID: Claude Code wants one for --session-id.
+func btwUUID() string {
+	var u [16]byte
+	rand.Read(u[:])
+	u[6], u[8] = u[6]&0x0f|0x40, u[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", u[0:4], u[4:6], u[6:8], u[8:10], u[10:])
+}
+
+// btwWhere names an anchor for the prompt and the digest: the path with its lines, or with the quote.
+func btwWhere(a btwAnchor) string {
+	switch {
+	case a.Kind == "lines" && a.From > 0:
+		return fmt.Sprintf("%s L%d-%d", a.Path, a.From, max(a.To, a.From))
+	case a.Quote != "":
+		return a.Path + " " + strconv.Quote(trunc(strings.Join(strings.Fields(a.Quote), " "), 300))
+	}
+	return a.Path
+}
+
+// btwPrompt is a thread's first message: what it is about and its house rules, then the owner's comment.
+func btwPrompt(a btwAnchor, text string) string {
+	return "[Side thread on " + btwWhere(a) + "] Answer or change only this. You may edit files. Don't commit or push. " +
+		btwPreTail + "\n\n" + text
+}
+
+// btwArgs is a turn's argv: the pane's own Claude command (so flags, permissions and model match the main session
+// and its prompt cache stays warm) plus -p. The first turn forks the main session under the thread's id; later
+// turns resume the thread. Nothing that changes the system prompt or the tool list is added (it would break the
+// cache).
+func btwArgs(t btwThread, forked bool) []string {
+	args := append(strings.Fields(claudeCmd), "-p", "--resume")
+	if forked {
+		args = append(args, t.ID)
+	} else {
+		args = append(args, t.Parent, "--fork-session", "--session-id", t.ID)
+	}
+	if t.Model != "" {
+		args = append(args, "--model", t.Model)
+	}
+	return append(args, "--output-format", "json")
+}
+
+// btwCmd builds one turn's command: argv, never a shell, in the main session's folder, the prompt on stdin.
+// CP_BTW_THREAD tells btw-hook that this prompt is a thread's, whose session must not take the main's digest.
+func btwCmd(ctx context.Context, t btwThread, forked bool, prompt string) *exec.Cmd {
+	argv := btwArgs(t, forked)
+	c := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	c.Dir, c.Stdin = t.Cwd, strings.NewReader(prompt)
+	c.Env = append(cleanEnv(os.Environ()), "CP_BTW_THREAD="+t.ID)
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // a timeout stops claude and whatever it started
+	c.Cancel = func() error { return syscall.Kill(-c.Process.Pid, syscall.SIGKILL) }
+	c.WaitDelay = 10 * time.Second
+	return c
+}
+
+// btwResult is what `claude -p --output-format json` prints at the end of a turn.
+type btwResult struct {
+	Result  string  `json:"result"`
+	IsError bool    `json:"is_error"`
+	Cost    float64 `json:"total_cost_usd"`
+}
+
+// btwParse reads the result object: the whole output, else its last line (a wrapper may print before it).
+func btwParse(out []byte) (btwResult, bool) {
+	var r btwResult
+	out = bytes.TrimSpace(out)
+	if json.Unmarshal(out, &r) == nil {
+		return r, true
+	}
+	if i := bytes.LastIndexByte(out, '\n'); i >= 0 && json.Unmarshal(out[i+1:], &r) == nil {
+		return r, true
+	}
+	return r, false
+}
+
+// run plays turns on a thread until its queue is empty. The caller has marked it running and busy; run clears busy
+// as it exits, so a reply never starts a second run on the thread, whatever Resolve did to State meanwhile.
+func (b *btwStore) run(id, prompt string) {
+	for prompt != "" {
+		b.sem <- struct{}{}
+		t, _ := b.snap(id)
+		forked := b.s.term.tr.path(id) != "" // its transcript exists: resume it (also after a failed turn)
+		ctx, cancel := context.WithTimeout(context.Background(), btwTimeout)
+		out, err := btwExec(btwCmd(ctx, t, forked, prompt))
+		cancel()
+		<-b.sem
+		res, ok := btwParse(out)
+		its := b.items(t) // read before the lock; the digest is written with the new state, under it
+		b.mu.Lock()
+		th := b.th[id]
+		th.Cost += res.Cost
+		th.Updated = time.Now().UnixMilli()
+		next := strings.Join(b.queue[id], "\n\n")
+		delete(b.queue, id)
+		switch {
+		case err != nil || !ok || res.IsError:
+			msg := cmp.Or(trunc(res.Result, 300), btwErr(err), "claude printed no result")
+			th.State, th.Error = "failed", msg
+			b.retry[id] = strings.TrimSpace(prompt + "\n\n" + next) // nothing typed is lost
+			next = ""
+		default:
+			th.Turns++ // turns that answered: a failed one has nothing to read
+			th.Last, th.Error = trunc(res.Result, 4000), ""
+			delete(b.retry, id)
+			if next != "" {
+				th.State = "running"
+			} else if th.State == "running" { // a thread resolved meanwhile stays resolved
+				th.State = "idle"
+			}
+		}
+		if next == "" {
+			delete(b.busy, id)
+		}
+		b.digest(*th, its) // before anyone can see the turn ended: a thread that says idle has its digest out
+		b.save()
+		b.mu.Unlock()
+		prompt = next
+	}
+}
+
+// btwErr says why the command failed: its stderr's end when it exited badly.
+func btwErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	if ee, ok := err.(*exec.ExitError); ok && len(bytes.TrimSpace(ee.Stderr)) > 0 {
+		s := strings.TrimSpace(string(ee.Stderr))
+		return trunc(s[max(0, len(s)-300):], 300)
+	}
+	return trunc(err.Error(), 300)
+}
+
+// ---- routes ----
+
+// start serves POST /api/btw: a new thread on a Claude pane's session, its first turn under way.
+func (b *btwStore) start(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Session  string
+		Pane     int
+		Anchor   btwAnchor
+		Text     string
+		ClientID string `json:"clientId"`
+	}
+	if err := readJSONN(r, &req, 4*btwMaxText); err != nil {
+		writeJSON(w, 400, map[string]any{"error": "bad request"})
+		return
+	}
+	a := req.Anchor
+	switch {
+	case !sessionNameRe.MatchString(req.Session) || len(req.Session) > 64 || req.Pane < 0:
+		writeJSON(w, 400, map[string]any{"error": "bad session or pane"})
+		return
+	case a.Path == "" || len(a.Path) > 1024 || !utf8.ValidString(a.Path) || strings.ContainsAny(a.Path, "\n\r"):
+		writeJSON(w, 400, map[string]any{"error": "bad anchor path"})
+		return
+	case a.Kind != "mark" && a.Kind != "lines" && a.Kind != "quote", len(a.MarkID) > 64, len(a.Quote) > 4000, a.From < 0, a.To < 0:
+		writeJSON(w, 400, map[string]any{"error": "bad anchor"})
+		return
+	}
+	if msg := btwCheckText(req.Text, req.ClientID); msg != "" {
+		writeJSON(w, 400, map[string]any{"error": msg})
+		return
+	}
+	if t, ok := b.again(req.ClientID); ok {
+		writeJSON(w, 200, map[string]any{"thread": t})
+		return
+	}
+	p, ok := b.s.term.pane(req.Session, req.Pane)
+	if !ok {
+		writeJSON(w, 404, map[string]any{"error": "no such pane"})
+		return
+	}
+	if p.Kind != "claude" || p.Agent == nil || p.Agent.sid == "" || p.Agent.startCwd == "" {
+		writeJSON(w, 409, map[string]any{"error": "side threads need a Claude session in this pane"})
+		return
+	}
+	now := time.Now().UnixMilli()
+	t := &btwThread{ID: btwUUID(), Parent: p.Agent.sid, Key: req.Session + ":" + strconv.Itoa(req.Pane), Cwd: p.Agent.startCwd,
+		Model: p.Agent.Model, Anchor: a, Created: now, Updated: now, State: "running"}
+	b.mu.Lock()
+	b.th[t.ID] = t
+	b.busy[t.ID] = true
+	if req.ClientID != "" {
+		b.remember(req.ClientID, t.ID)
+	}
+	b.save()
+	snap := *t
+	b.mu.Unlock()
+	b.s.audit.add("btw-start", fmt.Sprintf("%s on %s: %s", t.ID, btwWhere(a), trunc(req.Text, 80)), clientIP(r))
+	go b.run(t.ID, btwPrompt(a, req.Text))
+	writeJSON(w, 200, map[string]any{"thread": snap})
+}
+
+// reply serves POST /api/btw/reply: the owner's next message, or Retry of a failed turn. It waits in the thread's
+// queue while a turn runs.
+func (b *btwStore) reply(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID       string
+		Text     string
+		Retry    bool
+		ClientID string `json:"clientId"`
+	}
+	if err := readJSONN(r, &req, 4*btwMaxText); err != nil {
+		writeJSON(w, 400, map[string]any{"error": "bad request"})
+		return
+	}
+	if req.Retry && req.Text == "" {
+		req.Text = "-" // checked below once the failed prompt is known
+	}
+	if msg := btwCheckText(req.Text, req.ClientID); msg != "" {
+		writeJSON(w, 400, map[string]any{"error": msg})
+		return
+	}
+	if t, ok := b.again(req.ClientID); ok {
+		writeJSON(w, 200, map[string]any{"thread": t})
+		return
+	}
+	forked := req.Retry && b.s.term.tr.path(req.ID) != "" // a Retry with its prompt lost can still carry on
+	b.mu.Lock()
+	t, ok := b.th[req.ID]
+	if !ok {
+		b.mu.Unlock()
+		writeJSON(w, 404, map[string]any{"error": "no such thread"})
+		return
+	}
+	text, start := req.Text, false
+	if req.Retry {
+		if text = b.retry[req.ID]; text == "" && forked {
+			text = btwCarryOn
+		}
+		if text == "" || t.State != "failed" {
+			b.mu.Unlock()
+			writeJSON(w, 409, map[string]any{"error": "nothing to retry: write a reply instead"})
+			return
+		}
+		delete(b.retry, req.ID)
+	}
+	if b.busy[t.ID] {
+		b.queue[t.ID] = append(b.queue[t.ID], text)
+		t.State, t.Error = "running", "" // a reply reopens a thread resolved during the turn
+	} else {
+		if p := b.retry[t.ID]; p != "" { // a reply after a failure carries what the failed turn was asked
+			text = p + "\n\n" + text
+			delete(b.retry, t.ID)
+		}
+		t.State, t.Error, t.Updated, start = "running", "", time.Now().UnixMilli(), true
+		b.busy[t.ID] = true
+	}
+	if req.ClientID != "" {
+		b.remember(req.ClientID, t.ID)
+	}
+	b.save()
+	snap := *t
+	b.mu.Unlock()
+	b.s.audit.add("btw-reply", fmt.Sprintf("%s: %s", t.ID, trunc(req.Text, 80)), clientIP(r))
+	if start {
+		go b.run(t.ID, text)
+	}
+	writeJSON(w, 200, map[string]any{"thread": snap})
+}
+
+// resolve serves POST /api/btw/resolve: the owner is done with the thread (a reply reopens it). A turn still running
+// carries on and keeps its run: only State changes.
+func (b *btwStore) resolve(w http.ResponseWriter, r *http.Request) {
+	var req struct{ ID string }
+	if err := readJSON(r, &req); err != nil {
+		writeJSON(w, 400, map[string]any{"error": "bad request"})
+		return
+	}
+	b.mu.Lock()
+	t, ok := b.th[req.ID]
+	if ok {
+		t.State, t.Updated = "resolved", time.Now().UnixMilli()
+		b.save()
+	}
+	var snap btwThread
+	if ok {
+		snap = *t
+	}
+	b.mu.Unlock()
+	if !ok {
+		writeJSON(w, 404, map[string]any{"error": "no such thread"})
+		return
+	}
+	b.s.audit.add("btw-resolve", snap.ID+" on "+btwWhere(snap.Anchor), clientIP(r))
+	writeJSON(w, 200, map[string]any{"thread": snap})
+}
+
+// get serves GET /api/btw?id=: the thread and its conversation.
+func (b *btwStore) get(w http.ResponseWriter, r *http.Request) {
+	t, ok := b.snap(r.URL.Query().Get("id"))
+	if !ok {
+		writeJSON(w, 404, map[string]any{"error": "no such thread"})
+		return
+	}
+	writeJSON(w, 200, map[string]any{"thread": t, "items": b.items(t)})
+}
+
+// list serves GET /api/btw/list?path= or ?key=: the threads on a file or a pane, newest first.
+func (b *btwStore) list(w http.ResponseWriter, r *http.Request) {
+	path, key := r.URL.Query().Get("path"), r.URL.Query().Get("key")
+	if path == "" && key == "" {
+		writeJSON(w, 400, map[string]any{"error": "say which path or key"})
+		return
+	}
+	out := []btwThread{}
+	b.mu.Lock()
+	for _, t := range b.th {
+		if (path == "" || t.Anchor.Path == path) && (key == "" || t.Key == key) {
+			out = append(out, *t)
+		}
+	}
+	b.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].Created > out[j].Created })
+	writeJSON(w, 200, map[string]any{"threads": out})
+}
+
+// btwCheckText validates a comment or reply and its clientId; "" when fine.
+func btwCheckText(text, clientID string) string {
+	switch {
+	case strings.TrimSpace(text) == "":
+		return "nothing to send"
+	case len(text) > btwMaxText || !utf8.ValidString(text):
+		return "text too long or not UTF-8"
+	case clientID != "" && !btwIDRe.MatchString(clientID):
+		return "bad clientId"
+	}
+	return ""
+}
+
+// again: the thread a clientId already started or replied to (a retried POST), so it isn't done twice.
+func (b *btwStore) again(clientID string) (btwThread, bool) {
+	if clientID == "" {
+		return btwThread{}, false
+	}
+	b.mu.Lock()
+	id, ok := b.seen[clientID]
+	b.mu.Unlock()
+	if !ok {
+		return btwThread{}, false
+	}
+	return b.snap(id)
+}
+
+// remember notes a clientId (caller holds b.mu). ponytail: in memory and wiped at 1000, enough for a page's retry.
+func (b *btwStore) remember(clientID, id string) {
+	if len(b.seen) >= 1000 {
+		clear(b.seen)
+	}
+	b.seen[clientID] = id
+}
+
+// ---- the conversation and the digest ----
+
+// items is a thread's conversation: its transcript from the thread's first message on (a fork's transcript opens
+// with copies of its parent's entries, timestamped before the thread began), the first message without its preamble.
+func (b *btwStore) items(t btwThread) []ChatItem {
+	p := b.s.term.tr.path(t.ID)
+	if p == "" {
+		return []ChatItem{}
+	}
+	ls, start, _ := readTail(p, 2<<20) // a side conversation is short; the fork's copied history before it is not read
+	its, _, _ := tailChat(ls, start, 2000, t.Created/1000)
+	return btwSince(its, t.Created)
+}
+
+// btwSince keeps the items from the thread's own first message (its preamble marks it; failing that, its time) and
+// strips the preamble from it.
+func btwSince(its []ChatItem, created int64) []ChatItem {
+	from := -1
+	for i, it := range its {
+		if it.K == "user" && it.T >= created/1000 && strings.HasPrefix(it.Text, "[Side thread on ") {
+			from = i
+			break
+		}
+	}
+	out := []ChatItem{}
+	if from < 0 {
+		for _, it := range its {
+			if it.T >= created/1000 {
+				out = append(out, it)
+			}
+		}
+		return out
+	}
+	out = append(out, its[from:]...)
+	if _, rest, ok := strings.Cut(out[0].Text, btwPreTail); ok {
+		out[0].Text = strings.TrimSpace(rest)
+	}
+	return out
+}
+
+// digest rewrites thread t's section of its main session's pending digest from its conversation its: the comment,
+// the last reply and the files it edited. btw-hook hands the file to the main session on its next prompt. The caller
+// holds b.mu, so one turn's write never interleaves with another's.
+func (b *btwStore) digest(t btwThread, its []ChatItem) {
+	var comment string
+	var files []string
+	seen, failed := map[string]bool{}, map[string]bool{}
+	for _, it := range its {
+		if it.K == "result" && it.Err { // an edit that was refused or failed changed nothing
+			failed[it.ID] = true
+		}
+	}
+	for _, it := range its {
+		if it.K == "user" && comment == "" {
+			comment = it.Text
+		}
+		if it.K == "tool" && it.Diff != "" && it.Path != "" && !failed[it.ID] && !seen[it.Path] {
+			seen[it.Path] = true
+			files = append(files, tilde(it.Path))
+		}
+	}
+	var sec strings.Builder
+	fmt.Fprintf(&sec, "## Thread %s on %s (%s, turns: %d)\n", t.ID, btwWhere(t.Anchor), t.State, t.Turns)
+	fmt.Fprintf(&sec, "Comment: %s\n", trunc(strings.TrimSpace(comment), 1000))
+	if t.Error != "" {
+		fmt.Fprintf(&sec, "Its last turn failed: %s\n", t.Error)
+	}
+	fmt.Fprintf(&sec, "Last reply: %s\n", trunc(strings.TrimSpace(t.Last), btwDigestTo))
+	if len(files) > 0 {
+		fmt.Fprintf(&sec, "Files it edited: %s\n", strings.Join(files, ", "))
+	}
+	os.MkdirAll(b.dir, 0o700)
+	path := filepath.Join(b.dir, t.Parent+".md")
+	// ponytail: read-modify-write against btw-hook's rename. If the hook claims the file between this read and the
+	// write, the sections it just delivered are written back and delivered once more on the next prompt (a duplicate,
+	// nothing lost). One file per thread, claimed by the hook as a set, would close it.
+	old, _ := os.ReadFile(path)
+	writeFileAtomic(path, []byte(btwSetSection(string(old), t.ID, sec.String())), 0o600)
+}
+
+// btwDigestHead opens a digest: what the main session is reading.
+const btwDigestHead = "# Side threads (btw)\n\nWhile you worked, the owner asked about parts of it in side threads: forks of this " +
+	"session that ran on their own and are not in your history. Here is where each stands. Their file edits are already " +
+	"on disk; take them into account and do not redo them.\n"
+
+// btwSetSection replaces (or appends) thread id's section in a digest, between HTML comment markers.
+func btwSetSection(doc, id, sec string) string {
+	open, end := "<!-- btw:"+id+" -->\n", "<!-- /btw:"+id+" -->\n"
+	block := open + sec + end
+	if doc == "" {
+		return btwDigestHead + "\n" + block
+	}
+	if i := strings.Index(doc, open); i >= 0 {
+		if j := strings.Index(doc[i:], end); j >= 0 {
+			return doc[:i] + block + doc[i+j+len(end):]
+		}
+	}
+	return doc + "\n" + block
+}
+
+// btwMarkRe matches the section markers, which the main session needn't read.
+var btwMarkRe = regexp.MustCompile(`(?m)^<!-- /?btw:[0-9a-f-]+ -->\n`)
+
+// btwHook is the btw-hook subcommand, Claude Code's UserPromptSubmit hook: if the session about to take a prompt
+// has a pending digest, it is claimed (renamed to .delivered, so it goes once) and printed as additionalContext,
+// which the model reads and the chat doesn't show. It never fails the prompt: garbage, a missing folder or any
+// error prints nothing, and main exits 0. A thread's own prompts (CP_BTW_THREAD) never take the main's digest.
+func btwHook(args []string, stdin io.Reader, stdout io.Writer, home string) {
+	defer func() { recover() }()
+	fs := flag.NewFlagSet("btw-hook", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	dir := fs.String("dir", filepath.Join(home, ".local/state/control-panel/btw"), "folder of the pending digests")
+	if fs.Parse(args) != nil || os.Getenv("CP_BTW_THREAD") != "" {
+		return
+	}
+	if fi, err := os.Stat(*dir); err != nil || !fi.IsDir() {
+		return
+	}
+	got := make(chan []byte, 1)
+	go func() { b, _ := io.ReadAll(io.LimitReader(stdin, 1<<20)); got <- b }()
+	var in struct {
+		SessionID string `json:"session_id"`
+	}
+	select {
+	case raw := <-got:
+		if json.Unmarshal(raw, &in) != nil || !sessionIDRe.MatchString(in.SessionID) {
+			return
+		}
+	case <-time.After(2 * time.Second): // stdin never closed: don't hold the prompt up
+		return
+	}
+	p := filepath.Join(*dir, in.SessionID+".md")
+	done := filepath.Join(*dir, in.SessionID+".delivered.md")
+	if os.Rename(p, done) != nil {
+		return
+	}
+	raw, err := os.ReadFile(done)
+	if err != nil {
+		return
+	}
+	out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName": "UserPromptSubmit", "additionalContext": btwMarkRe.ReplaceAllString(string(raw), ""),
+	}})
+	stdout.Write(append(out, '\n'))
+}

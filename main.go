@@ -51,6 +51,10 @@ func main() {
 		}
 		return
 	}
+	if len(args) > 0 && args[0] == "btw-hook" { // Claude Code's UserPromptSubmit hook: side threads' digest (btw.go)
+		btwHook(args[1:], os.Stdin, os.Stdout, home)
+		os.Exit(0) // always: a hook that fails must never hold up the owner's prompt
+	}
 	fs.Parse(args)
 	if err := validateConfig(cfg); err != nil {
 		log.Fatal(err)

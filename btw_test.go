@@ -1,0 +1,541 @@
+package main
+
+// btw_test.go tests the side threads (btw.go) against a stand-in for claude -p: the argv of each turn, one turn at
+// a time per thread, at most two at once, the conversation cut at the fork, the digest and its hook, a restart, and
+// the route guards. Nothing here starts claude.
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const btwParent = "aaaaaaaa-0000-4000-8000-000000000001" // the pane's main session
+
+// btwEnv is a signed-in test server whose dev-1:3 is a Claude pane on btwParent and dev-1:4 a shell.
+type btwEnv struct {
+	*testEnv
+	tok  string
+	b    *btwStore
+	cwd  string
+	fake *btwFake
+}
+
+// btwNewEnv builds the env with a stand-in claude (hold: each call blocks until a value arrives on it).
+func btwNewEnv(t *testing.T, model string, hold chan struct{}) *btwEnv {
+	t.Helper()
+	e := newTestServer(t)
+	cwd := t.TempDir()
+	e.s.term.last = Terminals{Sessions: []TSession{{Name: "dev-1", Tabs: []TTab{{Panes: []TPane{
+		{ID: 3, Kind: "claude", Agent: &TAgent{sid: btwParent, startCwd: cwd, Model: model}},
+		{ID: 4, Kind: "shell"},
+		{ID: 5, Kind: "claude", Agent: &TAgent{Status: "starting"}},
+	}}}}}}
+	f := &btwFake{root: e.s.term.tr.root, cwd: cwd, hold: hold}
+	old := btwExec
+	btwExec = f.exec
+	t.Cleanup(func() { btwExec = old })
+	return &btwEnv{testEnv: e, tok: e.login(t), b: btwFor(e.s), cwd: cwd, fake: f}
+}
+
+// post sends a JSON body to a btw route, signed in, and decodes the answer.
+func (v *btwEnv) post(t *testing.T, path string, body any) (int, map[string]any) {
+	t.Helper()
+	raw, _ := json.Marshal(body)
+	r := v.do(t, "POST", path, string(raw), v.authed(v.tok))
+	var out map[string]any
+	json.NewDecoder(r.Body).Decode(&out)
+	return r.StatusCode, out
+}
+
+// start opens a thread on dev-1:3 about lines 3-5 of app.go and returns its id.
+func (v *btwEnv) start(t *testing.T, text, clientID string) string {
+	t.Helper()
+	code, out := v.post(t, "/api/btw", map[string]any{"key": "dev-1:3", "session": "dev-1", "pane": 3, "text": text, "clientId": clientID,
+		"anchor": map[string]any{"path": "app.go", "kind": "lines", "from": 3, "to": 5}})
+	if code != 200 {
+		t.Fatalf("POST /api/btw = %d %v", code, out)
+	}
+	return out["thread"].(map[string]any)["id"].(string)
+}
+
+// wait waits for a thread's turns to end and returns it.
+func (v *btwEnv) wait(t *testing.T, id string) btwThread {
+	t.Helper()
+	for i := 0; i < 500; i++ {
+		if th, _ := v.b.snap(id); th.State != "running" {
+			return th
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("thread %s still running", id)
+	return btwThread{}
+}
+
+// btwCall is one run of the stand-in claude.
+type btwCall struct {
+	args       []string
+	dir, stdin string
+	env        []string
+}
+
+// btwFake stands in for claude -p: it records each call, appends the turn to the thread's transcript (a fork first
+// copies an entry of its parent, timestamped before the thread began) with an Edit of app.go, and prints a result.
+type btwFake struct {
+	root, cwd string
+	hold      chan struct{}
+	refuse    bool // the Edit comes back as an error (no permission)
+	mu        sync.Mutex
+	calls     []btwCall
+	now, peak int
+}
+
+func (f *btwFake) exec(c *exec.Cmd) ([]byte, error) {
+	in, _ := io.ReadAll(c.Stdin)
+	f.mu.Lock()
+	f.calls = append(f.calls, btwCall{c.Args, c.Dir, string(in), c.Env})
+	n := len(f.calls)
+	f.now++
+	f.peak = max(f.peak, f.now)
+	f.mu.Unlock()
+	defer func() { f.mu.Lock(); f.now--; f.mu.Unlock() }()
+	if f.hold != nil {
+		<-f.hold
+	}
+	flag := func(name string) string {
+		if i := slices.Index(c.Args, name); i >= 0 && i+1 < len(c.Args) {
+			return c.Args[i+1]
+		}
+		return ""
+	}
+	id, fork := flag("--session-id"), true
+	if id == "" {
+		id, fork = flag("--resume"), false
+	}
+	line := func(v any) string { b, _ := json.Marshal(v); return string(b) + "\n" }
+	var w strings.Builder
+	if fork {
+		w.WriteString(line(map[string]any{"type": "user", "timestamp": "2026-01-01T00:00:00Z", "message": map[string]any{"role": "user", "content": "the main session's own question"}}))
+	}
+	ts := time.Now().UTC().Format(time.RFC3339Nano)
+	reply := fmt.Sprintf("reply %d", n)
+	w.WriteString(line(map[string]any{"type": "user", "timestamp": ts, "message": map[string]any{"role": "user", "content": string(in)}}))
+	w.WriteString(line(map[string]any{"type": "assistant", "timestamp": ts, "message": map[string]any{"content": []any{
+		map[string]any{"type": "tool_use", "id": "tu" + reply, "name": "Edit", "input": map[string]any{"file_path": filepath.Join(f.cwd, "app.go"), "old_string": "a", "new_string": "b"}},
+		map[string]any{"type": "text", "text": reply}}}}))
+	if f.refuse {
+		w.WriteString(line(map[string]any{"type": "user", "timestamp": ts, "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": "tu" + reply, "is_error": true, "content": "Claude requested permissions to write"}}}}))
+	}
+	p := filepath.Join(f.root, "-proj", id+".jsonl")
+	os.MkdirAll(filepath.Dir(p), 0o755)
+	fh, _ := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	fh.WriteString(w.String())
+	fh.Close()
+	return []byte(`{"type":"result","subtype":"success","is_error":false,"result":"` + reply + `","total_cost_usd":0.25}`), nil
+}
+
+// count is how many calls the stand-in has had.
+func (f *btwFake) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+// waitCalls waits until the stand-in has had n calls.
+func (f *btwFake) waitCalls(t *testing.T, n int) {
+	t.Helper()
+	for i := 0; i < 500 && f.count() < n; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := f.count(); got != n {
+		t.Fatalf("%d calls, want %d", got, n)
+	}
+}
+
+func TestBtwForkArgs(t *testing.T) {
+	for _, model := range []string{"", "claude-haiku-test"} {
+		t.Run("model="+model, func(t *testing.T) {
+			old := claudeCmd
+			claudeCmd = "teamclaude run --dangerously-skip-permissions"
+			t.Cleanup(func() { claudeCmd = old })
+			t.Setenv("CLAUDECODE", "1") // the panel may run inside a Claude pane: none of that reaches the thread
+			v := btwNewEnv(t, model, nil)
+			id := v.start(t, "Why this loop?", "")
+			v.wait(t, id)
+			if code, out := v.post(t, "/api/btw/reply", map[string]any{"id": id, "text": "And the second one?"}); code != 200 {
+				t.Fatalf("reply = %d %v", code, out)
+			}
+			v.wait(t, id)
+			m := []string{}
+			if model != "" {
+				m = []string{"--model", model}
+			}
+			base := []string{"teamclaude", "run", "--dangerously-skip-permissions", "-p", "--resume"}
+			first := slices.Concat(base, []string{btwParent, "--fork-session", "--session-id", id}, m, []string{"--output-format", "json"})
+			later := slices.Concat(base, []string{id}, m, []string{"--output-format", "json"})
+			c := v.fake.calls
+			if len(c) != 2 || !slices.Equal(c[0].args, first) || !slices.Equal(c[1].args, later) {
+				t.Fatalf("argv:\n%q\n%q\nwant\n%q\n%q", c[0].args, c[1].args, first, later)
+			}
+			want := "[Side thread on app.go L3-5] Answer or change only this. You may edit files. Don't commit or push. " +
+				"End with one line: what you decided or changed.\n\nWhy this loop?"
+			if c[0].stdin != want || c[1].stdin != "And the second one?" {
+				t.Fatalf("stdin = %q, %q", c[0].stdin, c[1].stdin)
+			}
+			for _, x := range c {
+				if x.dir != v.cwd {
+					t.Fatalf("dir = %q, want the main session's start folder %q", x.dir, v.cwd)
+				}
+				for _, a := range x.args {
+					if a == "-c" || a == "--append-system-prompt" || a == "--system-prompt" || a == "--disallowedTools" {
+						t.Fatalf("argv has %q: %q", a, x.args)
+					}
+				}
+				if sh := filepath.Base(x.args[0]); sh == "sh" || sh == "bash" || sh == "zsh" {
+					t.Fatalf("runs through a shell: %q", x.args)
+				}
+				if slices.ContainsFunc(x.env, func(kv string) bool { return strings.HasPrefix(kv, "CLAUDE") }) || !slices.Contains(x.env, "CP_BTW_THREAD="+id) {
+					t.Fatalf("env not cleaned or not marked as a thread's")
+				}
+			}
+			if th, _ := v.b.snap(id); th.Turns != 2 || th.Cost != 0.5 || th.Last != "reply 2" || th.State != "idle" || th.Parent != btwParent || th.Key != "dev-1:3" {
+				t.Fatalf("thread = %+v", th)
+			}
+		})
+	}
+}
+
+func TestBtwOneTurnPerThread(t *testing.T) {
+	hold := make(chan struct{})
+	v := btwNewEnv(t, "", hold)
+	id := v.start(t, "first", "c-1")
+	if again := v.start(t, "first", "c-1"); again != id {
+		t.Fatalf("a retried POST made a second thread")
+	}
+	v.fake.waitCalls(t, 1)
+	for i, text := range []string{"second", "third"} {
+		code, out := v.post(t, "/api/btw/reply", map[string]any{"id": id, "text": text, "clientId": fmt.Sprintf("r-%d", i)})
+		if code != 200 || out["thread"].(map[string]any)["state"] != "running" {
+			t.Fatalf("reply = %d %v", code, out)
+		}
+	}
+	v.post(t, "/api/btw/reply", map[string]any{"id": id, "text": "third", "clientId": "r-1"}) // a retry: not queued twice
+	time.Sleep(100 * time.Millisecond)
+	if n := v.fake.count(); n != 1 {
+		t.Fatalf("%d turns running on one thread", n)
+	}
+	hold <- struct{}{}
+	v.fake.waitCalls(t, 2)
+	if c := v.fake.calls[1]; c.stdin != "second\n\nthird" || !slices.Contains(c.args, id) || slices.Contains(c.args, "--fork-session") {
+		t.Fatalf("queued replies went as %q with %q", c.stdin, c.args)
+	}
+	hold <- struct{}{}
+	if th := v.wait(t, id); th.Turns != 2 || v.fake.peak != 1 {
+		t.Fatalf("turns %d, peak %d", th.Turns, v.fake.peak)
+	}
+}
+
+// TestBtwResolveMidTurn: Resolve while a turn runs, then a reply. The reply waits for that turn: a second claude on
+// the thread would fork the main session twice under one session id.
+func TestBtwResolveMidTurn(t *testing.T) {
+	hold := make(chan struct{})
+	v := btwNewEnv(t, "", hold)
+	id := v.start(t, "first", "")
+	v.fake.waitCalls(t, 1)
+	state := func(out map[string]any) any { th, _ := out["thread"].(map[string]any); return th["state"] }
+	if code, out := v.post(t, "/api/btw/resolve", map[string]any{"id": id}); code != 200 || state(out) != "resolved" {
+		t.Fatalf("resolve = %d %v", code, out)
+	}
+	if code, out := v.post(t, "/api/btw/reply", map[string]any{"id": id, "text": "one more"}); code != 200 || state(out) != "running" {
+		t.Fatalf("reply = %d %v", code, out)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := v.fake.count(); n != 1 {
+		t.Fatalf("%d turns running on one thread", n)
+	}
+	hold <- struct{}{}
+	v.fake.waitCalls(t, 2)
+	if c := v.fake.calls[1]; c.stdin != "one more" || slices.Contains(c.args, "--fork-session") {
+		t.Fatalf("the queued reply went as %q with %q", c.stdin, c.args)
+	}
+	hold <- struct{}{}
+	if th := v.wait(t, id); th.State != "idle" || th.Turns != 2 || v.fake.peak != 1 {
+		t.Fatalf("state %q, turns %d, peak %d", th.State, th.Turns, v.fake.peak)
+	}
+
+	// resolved mid-turn with no reply: it stays resolved, and the run lets go of the thread
+	id = v.start(t, "again", "")
+	v.fake.waitCalls(t, 3)
+	v.post(t, "/api/btw/resolve", map[string]any{"id": id})
+	hold <- struct{}{}
+	for i := 0; i < 500; i++ {
+		v.b.mu.Lock()
+		busy := v.b.busy[id]
+		v.b.mu.Unlock()
+		if !busy {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if th, _ := v.b.snap(id); th.State != "resolved" || th.Turns != 1 {
+		t.Fatalf("resolved during its turn, then %q with %d turns", th.State, th.Turns)
+	}
+}
+
+func TestBtwMaxTwoRunning(t *testing.T) {
+	hold := make(chan struct{})
+	v := btwNewEnv(t, "", hold)
+	ids := []string{v.start(t, "one", ""), v.start(t, "two", ""), v.start(t, "three", "")}
+	v.fake.waitCalls(t, 2)
+	time.Sleep(100 * time.Millisecond)
+	if n := v.fake.count(); n != 2 {
+		t.Fatalf("%d turns started at once", n)
+	}
+	for _, id := range ids {
+		if th, _ := v.b.snap(id); th.State != "running" {
+			t.Fatalf("the waiting thread should say running, got %q", th.State)
+		}
+	}
+	hold <- struct{}{}
+	v.fake.waitCalls(t, 3)
+	hold <- struct{}{}
+	hold <- struct{}{}
+	for _, id := range ids {
+		v.wait(t, id)
+	}
+	if v.fake.peak != 2 {
+		t.Fatalf("peak %d, want 2", v.fake.peak)
+	}
+}
+
+func TestBtwItemsSinceCreated(t *testing.T) {
+	v := btwNewEnv(t, "", nil)
+	id := "cccccccc-0000-4000-8000-00000000000c"
+	created := time.Date(2026, 9, 30, 1, 0, 0, 0, time.UTC)
+	v.b.mu.Lock()
+	v.b.th[id] = &btwThread{ID: id, Parent: btwParent, Key: "dev-1:3", Anchor: btwAnchor{Path: "page.html", Kind: "quote", Quote: "the price"},
+		Created: created.UnixMilli(), Updated: created.UnixMilli(), State: "idle", Turns: 1}
+	v.b.mu.Unlock()
+	pre := btwPrompt(btwAnchor{Path: "page.html", Kind: "quote", Quote: "the price"}, "Is this right?")
+	writeFile(t, filepath.Join(v.s.term.tr.root, "-proj", id+".jsonl"), strings.Join([]string{ // a fork: the parent's entries first
+		`{"type":"user","timestamp":"2026-09-30T00:58:00.000Z","message":{"role":"user","content":"main question"}}`,
+		`{"type":"assistant","timestamp":"2026-09-30T00:58:30.000Z","message":{"content":[{"type":"text","text":"main answer"}]}}`,
+		`{"type":"user","timestamp":"2026-09-30T01:00:02.000Z","message":{"role":"user","content":` + btwQ(pre) + `}}`,
+		`{"type":"assistant","timestamp":"2026-09-30T01:00:06.000Z","message":{"content":[{"type":"text","text":"Yes: it matches the sheet."}]}}`,
+	}, "\n")+"\n")
+	r := v.do(t, "GET", "/api/btw?id="+id, "", v.authed(v.tok))
+	var out struct {
+		Thread btwThread
+		Items  []ChatItem
+	}
+	json.NewDecoder(r.Body).Decode(&out)
+	if r.StatusCode != 200 || out.Thread.ID != id || len(out.Items) != 2 {
+		t.Fatalf("GET = %d %+v", r.StatusCode, out)
+	}
+	if u, a := out.Items[0], out.Items[1]; u.K != "user" || u.Text != "Is this right?" || a.K != "text" || a.Text != "Yes: it matches the sheet." {
+		t.Fatalf("items = %+v (the parent's copies dropped, the preamble stripped)", out.Items)
+	}
+}
+
+// btwQ quotes s as a JSON string.
+func btwQ(s string) string { b, _ := json.Marshal(s); return string(b) }
+
+// btwRunHook runs this test binary as `control-panel btw-hook -dir dir` (through main, see TestBtwHookChild) with
+// stdin, and returns its exit code, stdout and run time.
+func btwRunHook(t *testing.T, dir string, stdin io.Reader, env ...string) (int, string, time.Duration) {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestBtwHookChild$")
+	cmd.Env = append(append(os.Environ(), "BTW_HOOK_CHILD_DIR="+dir), env...)
+	cmd.Stdin = stdin
+	var out strings.Builder
+	cmd.Stdout = &out
+	t0 := time.Now()
+	err := cmd.Run()
+	code := 0
+	if ee, ok := err.(*exec.ExitError); ok {
+		code = ee.ExitCode()
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	return code, out.String(), time.Since(t0)
+}
+
+// TestBtwHookChild is btwRunHook's child process, not a test of its own.
+func TestBtwHookChild(t *testing.T) {
+	dir, ok := os.LookupEnv("BTW_HOOK_CHILD_DIR")
+	if !ok {
+		t.Skip("child process of btwRunHook")
+	}
+	os.Args = []string{"control-panel", "btw-hook", "-dir", dir}
+	main()
+	os.Exit(3) // main must exit by itself
+}
+
+func TestBtwDigestAndHook(t *testing.T) {
+	v := btwNewEnv(t, "", nil)
+	id := v.start(t, "Rename this?", "")
+	v.wait(t, id)
+	v.post(t, "/api/btw/reply", map[string]any{"id": id, "text": "Do it."})
+	v.wait(t, id)
+	dir := filepath.Join(filepath.Dir(v.s.cfg.auditFile), "btw")
+	raw, err := os.ReadFile(filepath.Join(dir, btwParent+".md"))
+	d := string(raw)
+	if err != nil || strings.Count(d, "## Thread "+id) != 1 || !strings.Contains(d, "Comment: Rename this?") ||
+		!strings.Contains(d, "Last reply: reply 2") || strings.Contains(d, "reply 1") || !strings.Contains(d, "Files it edited: "+tilde(filepath.Join(v.cwd, "app.go"))) {
+		t.Fatalf("digest (%v):\n%s", err, d)
+	}
+
+	in := `{"session_id":"` + btwParent + `","hook_event_name":"UserPromptSubmit","prompt":"next"}`
+	if code, out, _ := btwRunHook(t, dir, strings.NewReader(in), "CP_BTW_THREAD="+id); code != 0 || out != "" {
+		t.Fatalf("a thread's own prompt took the digest: %d %q", code, out)
+	}
+	code, out, _ := btwRunHook(t, dir, strings.NewReader(in))
+	var got struct {
+		HookSpecificOutput struct{ HookEventName, AdditionalContext string }
+	}
+	if code != 0 || json.Unmarshal([]byte(out), &got) != nil || got.HookSpecificOutput.HookEventName != "UserPromptSubmit" ||
+		!strings.Contains(got.HookSpecificOutput.AdditionalContext, "Rename this?") || strings.Contains(got.HookSpecificOutput.AdditionalContext, "<!--") {
+		t.Fatalf("hook = %d %q", code, out)
+	}
+	if code, out, _ := btwRunHook(t, dir, strings.NewReader(in)); code != 0 || out != "" {
+		t.Fatalf("delivered twice: %d %q", code, out)
+	}
+	for _, garbage := range []string{"", "not json", `{"session_id":"../../etc/passwd"}`, `{"session_id":"` + id + `"}`} {
+		if code, out, _ := btwRunHook(t, dir, strings.NewReader(garbage)); code != 0 || out != "" {
+			t.Fatalf("stdin %q: %d %q", garbage, code, out)
+		}
+	}
+}
+
+func TestBtwDigestSkipsRefusedEdits(t *testing.T) {
+	v := btwNewEnv(t, "", nil)
+	v.fake.refuse = true
+	id := v.start(t, "Change it", "")
+	v.wait(t, id)
+	raw, _ := os.ReadFile(filepath.Join(filepath.Dir(v.s.cfg.auditFile), "btw", btwParent+".md"))
+	if d := string(raw); !strings.Contains(d, "Last reply: reply 1") || strings.Contains(d, "Files it edited") {
+		t.Fatalf("an edit that was refused counts as edited:\n%s", d)
+	}
+}
+
+func TestBtwHookMissingDir(t *testing.T) {
+	r, w, _ := os.Pipe() // stdin that never closes
+	defer w.Close()
+	defer r.Close()
+	code, out, took := btwRunHook(t, filepath.Join(t.TempDir(), "nope"), r)
+	if code != 0 || out != "" || took > time.Second {
+		t.Fatalf("exit %d, %q, in %v", code, out, took)
+	}
+}
+
+func TestBtwRestartMarksFailed(t *testing.T) {
+	v := btwNewEnv(t, "", nil)
+	run, idle, run2 := "dddddddd-0000-4000-8000-00000000000d", "eeeeeeee-0000-4000-8000-00000000000e", "ffffffff-0000-4000-8000-00000000000f"
+	raw, _ := json.Marshal(map[string]any{"threads": []btwThread{
+		{ID: run, Parent: btwParent, Key: "dev-1:3", Cwd: v.cwd, Anchor: btwAnchor{Path: "app.go", Kind: "mark"}, Created: 1, State: "running"},
+		{ID: idle, Parent: btwParent, Key: "dev-1:3", Cwd: v.cwd, Anchor: btwAnchor{Path: "app.go", Kind: "mark"}, Created: 2, State: "idle"},
+		{ID: run2, Parent: btwParent, Key: "dev-1:3", Cwd: v.cwd, Anchor: btwAnchor{Path: "app.go", Kind: "mark"}, Created: 3, State: "running"},
+	}})
+	file := filepath.Join(filepath.Dir(v.s.cfg.auditFile), "btw.json")
+	os.WriteFile(file, raw, 0o600)
+	var orphan *exec.Cmd // Linux: a turn that outlived the panel (its own process group) is killed, not resumed under
+	if _, err := os.Stat("/proc/self/environ"); err == nil {
+		orphan = exec.Command("sleep", "30")
+		orphan.Env = append(os.Environ(), "CP_BTW_THREAD="+run)
+		if err := orphan.Start(); err != nil { // Start returns once sleep has exec'd: /proc shows its own environment
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { orphan.Process.Kill() })
+	}
+	b := btwNewStore(v.s) // the panel starting again
+	if orphan != nil {
+		done := make(chan error, 1)
+		go func() { done <- orphan.Wait() }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("the orphaned turn exited by itself")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("the orphaned turn is still running")
+		}
+	}
+	if th, _ := b.snap(run); th.State != "failed" || !strings.Contains(th.Error, "restarted") {
+		t.Fatalf("running thread after a restart: %+v", th)
+	}
+	if th, _ := b.snap(idle); th.State != "idle" {
+		t.Fatalf("idle thread after a restart: %+v", th)
+	}
+	if saved, _ := os.ReadFile(file); !strings.Contains(string(saved), `"state":"failed"`) {
+		t.Fatalf("not saved: %s", saved)
+	}
+	for _, id := range []string{run, run2} { // their forks happened before the restart
+		writeFile(t, filepath.Join(v.s.term.tr.root, "-proj", id+".jsonl"), "")
+	}
+	// a reply resumes one; Retry resumes the other, though its prompt went with the restart
+	for _, body := range []string{`{"id":"` + run + `","text":"go on"}`, `{"id":"` + run2 + `","retry":true}`} {
+		rec := httptest.NewRecorder()
+		b.reply(rec, httptest.NewRequest("POST", "/api/btw/reply", strings.NewReader(body)))
+		if rec.Code != 200 {
+			t.Fatalf("%s = %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	v.fake.waitCalls(t, 2)
+	for _, id := range []string{run, run2} {
+		for i := 0; i < 500; i++ {
+			if th, _ := b.snap(id); th.State != "running" {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	want := map[string]string{run: "go on", run2: btwCarryOn}
+	for _, c := range v.fake.calls {
+		id := c.args[slices.Index(c.args, "--resume")+1]
+		if slices.Contains(c.args, "--fork-session") || c.stdin != want[id] {
+			t.Fatalf("should resume %s with %q: %q on stdin %q", id, want[id], c.args, c.stdin)
+		}
+		delete(want, id)
+	}
+	if len(want) != 0 {
+		t.Fatalf("not resumed: %v", want)
+	}
+}
+
+func TestBtwNoClaudeSession409(t *testing.T) {
+	v := btwNewEnv(t, "", nil)
+	for pane, want := range map[int]int{4: 409, 5: 409, 9: 404} { // a shell, a Claude still starting, no pane
+		code, out := v.post(t, "/api/btw", map[string]any{"session": "dev-1", "pane": pane, "text": "hi",
+			"anchor": map[string]any{"path": "app.go", "kind": "lines", "from": 1, "to": 2}})
+		if code != want {
+			t.Fatalf("pane %d: %d %v, want %d", pane, code, out, want)
+		}
+	}
+	if n := v.fake.count(); n != 0 {
+		t.Fatalf("claude ran %d times", n)
+	}
+}
+
+func TestBtwNeedsLogin(t *testing.T) {
+	v := btwNewEnv(t, "", nil)
+	jwt := map[string]string{"Cf-Access-Jwt-Assertion": v.jwt}
+	for _, rt := range [][2]string{{"POST", "/api/btw"}, {"POST", "/api/btw/reply"}, {"POST", "/api/btw/resolve"},
+		{"GET", "/api/btw?id=x"}, {"GET", "/api/btw/list?key=dev-1:3"}} {
+		if r := v.do(t, rt[0], rt[1], `{"session":"dev-1","pane":3,"text":"hi","anchor":{"path":"a","kind":"mark"}}`, jwt); r.StatusCode != 401 {
+			t.Fatalf("%s %s without a session = %d", rt[0], rt[1], r.StatusCode)
+		}
+	}
+	if n := v.fake.count(); n != 0 {
+		t.Fatalf("claude ran %d times", n)
+	}
+}
