@@ -8,8 +8,8 @@ The J.A.R.V.I.S row in the sidebar wears two moving eyes and nothing else: no ba
 (`web/eyetracker.js`, a port of Bencho's Eye tracker, MIT). The eyes are placed on an invisible sphere, so they still
 turn toward the pointer while it is over the sidebar, blink, and glance about while a turn runs. The mark is 22 px,
 and each eye about 3.3 x 5.6 px (`eyeScale` 1.7), some 14% smaller than the old mark's eyes on its ball (28 px at
-`eyeScale` 1.55). At rest the eyes sit centred on the row; when J.A.R.V.I.S needs the owner or can't reach Hermes
-they glance at the sidebar row with a count, so they sit off centre then.
+`eyeScale` 1.55). At rest the eyes sit centred on the row; when J.A.R.V.I.S can't reach Hermes they glance at
+the sidebar row with a count, so they sit off centre then.
 
 The eyes say how J.A.R.V.I.S is (`jarvisMood`, read from the page's own state once a second):
 
