@@ -71,3 +71,11 @@ test('stRestore brings a chat back, leaving out what is malformed', () => {
   assert.deepStrictEqual(T.stRestore([['k', { tabs: [{ kind: 'art', path: '/p.html', title: 'P' }], on: 'gone' }]], 'k').on, '/p.html');
   for (const bad of [null, 'x', [], [['other', {}]], [['k', null]], [['k', { tabs: 'x' }]]]) assert.deepStrictEqual(T.stRestore(bad, 'k'), { tabs: [], on: '' });
 });
+
+test('stShown: no chat on screen (shown is \'\') or a chat with no tabs shows no panel, and never throws', () => {
+  const a = set('/a'), sets = new Map([['k', a], ['empty', set()], ['', set('/stray')]]);
+  assert.strictEqual(T.stShown(sets, ''), null, 'closing a chat leaves shown at \'\': draw() read \'\'.tabs.length and threw');
+  assert.strictEqual(T.stShown(sets, 'empty'), null);
+  assert.strictEqual(T.stShown(sets, 'unknown'), null);
+  assert.strictEqual(T.stShown(sets, 'k'), a);
+});

@@ -2,11 +2,10 @@
    page instead of a floating pill. Loaded after app.css (web/parts/), so a rule here wins over app.css at equal
    specificity: each override below repeats the selector it beats. */
 
-/* J.A.R.V.I.S's mark is only its two eyes (web/eyetracker.js): no tile under it in any state (current page, hover,
-   the collapsed rail's fan). Every other row keeps its tile. */
+/* J.A.R.V.I.S's mark is only its two eyes (web/eyetracker.js): no tile under it in any state (current page, hover).
+   Every other row keeps its tile. */
 .nav-btn[data-view="ai"] .nav-mk,
-.nav-btn[data-view="ai"]:hover .nav-mk,
-body.nav-mini .nav-btn[data-view="ai"].fanned .nav-mk { background: none; box-shadow: none; }
+.nav-btn[data-view="ai"]:hover .nav-mk { background: none; box-shadow: none; }
 
 /* a chat's own header, at every width: a flat strip on the page's colour (the bell's count ringed in that colour too) */
 .dr-head { background: var(--bg); border-bottom: 1px solid var(--border); border-image: none; }

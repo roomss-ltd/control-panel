@@ -5,9 +5,9 @@
    plain JS. What travels is the part he says is the component: the controls that come out of a corner, one spring
    each, staggered by a delay on the target, folding back last-out-first-in. The demo card around them (Node 07,
    its sentence, its faces) stays behind: AVATARS were his own pictures, not licensed to travel, and the panel has
-   no node cards. Here the "card" is a mark in the collapsed sidebar (J.A.R.V.I.S, Terminals) and the controls are
-   that page's quick-access items (your open threads, the terminals you're working in): hover the mark and they
-   come out of its corner, as they'd stand under it in the expanded sidebar. His comments are kept; "the panel"
+   no node cards. Here the "card" is a mark in the collapsed sidebar (Terminals) and the controls are that page's
+   quick-access items (every open chat): hover the mark and they come out of its corner, as they'd stand under it
+   in the expanded sidebar. His comments are kept; "the panel"
    marks what changed.
 
    THE CONTROLS ARE THE COMPONENT. What this block is about is

@@ -68,7 +68,7 @@ func TestAINewChatAndModel(t *testing.T) {
 	idle := func() {
 		for i := 0; i < 200; i++ {
 			a.mu.Lock()
-			done := a.conv("").live == nil
+			done := a.main.live == nil
 			a.mu.Unlock()
 			if done {
 				return
@@ -78,7 +78,7 @@ func TestAINewChatAndModel(t *testing.T) {
 		t.Fatal("turn never ended")
 	}
 
-	a.send("", "hi")
+	a.send("hi")
 	idle()
 	if err := a.setModel("claude-sonnet-5-5"); err != nil || a.setModel("rm -rf /") == nil {
 		t.Fatal("model ids: a real one is taken, anything else isn't", err)
@@ -87,7 +87,7 @@ func TestAINewChatAndModel(t *testing.T) {
 	if err != nil || !strings.HasPrefix(id, "panel-") {
 		t.Fatal(id, err)
 	}
-	a.send("", "again")
+	a.send("again")
 	idle()
 	mu.Lock()
 	got := fmt.Sprint(turns)

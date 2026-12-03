@@ -291,15 +291,12 @@ function EyeTracker(host, opts = {}) {
    (.eyt[data-mood] in app.css):
      calm      slanted eyes, white: all quiet
      thinking  round eyes glancing about, white, pulsing: a turn running
-     needs     tall eyes, amber: JARVIS is waiting on the owner; it looks at the row that needs them
      blocked   squinting, red: the last turn failed
-     error     square eyes squinting, red: Hermes can't be reached
-   Read off the page's own state (AI) every second; nothing new is fetched. Nothing sets needs since threads went
-   (they were its only source); the look stays for the next thing that waits on the owner. */
+     error     square eyes squinting, red: Hermes can't be reached; it looks at the row that needs the owner
+   Read off the page's own state (AI) every second; nothing new is fetched. */
 const EYT_MOODS = {
   calm: { eyes: 'Slant', eyeHeight: 1, idle: false },
   thinking: { eyes: 'Dots', eyeHeight: 1, idle: true },
-  needs: { eyes: 'Slant', eyeHeight: 1.2, idle: false },
   blocked: { eyes: 'Squares', eyeHeight: 0.5, idle: false },
   error: { eyes: 'Squares', eyeHeight: 0.4, idle: false },
 };
@@ -323,7 +320,7 @@ function jarvisMood() {
       const m = jarvisMood();
       if (m !== mood) { mood = m; mk.querySelector('.eyt').dataset.mood = m; w.set(EYT_MOODS[m]); }
       // what needs the owner: the first other nav row with a count on it; JARVIS looks there
-      w.lookAt(m === 'needs' || m === 'error' ? [...document.querySelectorAll('.nav-btn:not([data-view="ai"]) .badge')].find((b) => b.textContent.trim())?.closest('.nav-btn') || null : null);
+      w.lookAt(m === 'error' ? [...document.querySelectorAll('.nav-btn:not([data-view="ai"]) .badge')].find((b) => b.textContent.trim())?.closest('.nav-btn') || null : null);
     }, 1000);
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();

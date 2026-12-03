@@ -118,7 +118,7 @@ func (s *server) chaptersFill(ctx context.Context) {
 	a := s.ai
 	a.mu.Lock()
 	var due []stretch
-	due = append(due, stretches(a.items, done, a.conv("").live != nil, time.Now())...)
+	due = append(due, stretches(a.items, done, a.main.live != nil, time.Now())...)
 	a.mu.Unlock()
 
 	for len(due) > 0 && ctx.Err() == nil {

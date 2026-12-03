@@ -355,10 +355,10 @@ function Slingshot({ power = 100, bounce = 30, at, pointer, onFire, onDone }) {
   wake();
 }
 
-/* the panel's send buttons (JARVIS's, an open thread's and the agent chat's): a click sends as ever; held (a beat, or dragged off), the
+/* the panel's send buttons (JARVIS's and the agent chat's): a click sends as ever; held (a beat, or dragged off), the
    button becomes the sling's ball, and letting go with a pull sends the form as the ball flies */
 document.addEventListener('pointerdown', (e) => {
-  const btn = e.target.closest?.('#ai-send, #thp-send, #dr-send');
+  const btn = e.target.closest?.('#ai-send, #dr-send');
   if (!btn || btn.disabled || btn.classList.contains('stop') || e.button !== 0 || document.querySelector('.sls')) return;
   const form = btn.form;
   let timer = 0, done = false;

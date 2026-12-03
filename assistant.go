@@ -89,8 +89,8 @@ type aiQueued struct {
 	images []string
 }
 
-// aiConv: the conversation the panel drives, Main (""): its turn in progress, the messages queued behind it, the
-// turns Hermes didn't keep, and the delegation result last woken for.
+// aiConv: the conversation the panel drives, Main: its turn in progress, the messages queued behind it, the turns
+// Hermes didn't keep, and the delegation result last woken for.
 type aiConv struct {
 	live   *aiLive
 	cancel context.CancelFunc
@@ -116,8 +116,8 @@ type assistant struct {
 
 	mu       sync.Mutex
 	sess     map[string]*aiSess
-	items    []aiItem           // Main: every channel, oldest first
-	convs    map[string]*aiConv // "" = Main, the only one
+	items    []aiItem // Main: every channel, oldest first
+	main     aiConv   // Main, the panel's one conversation
 	state    aiState
 	panel    aiPanel       // the panel chat's current Hermes session and model
 	queued   int           // queue ids
@@ -128,7 +128,7 @@ type assistant struct {
 
 // newAssistant makes an assistant for the Hermes API at base, using the API key in keyFile; google is where its Google OAuth client file goes.
 func newAssistant(base, keyFile, google string) *assistant {
-	return &assistant{base: base, keyFile: keyFile, google: google, sess: map[string]*aiSess{}, convs: map[string]*aiConv{}, changed: make(chan struct{}), panel: aiPanel{Session: aiPanelSession},
+	return &assistant{base: base, keyFile: keyFile, google: google, sess: map[string]*aiSess{}, changed: make(chan struct{}), panel: aiPanel{Session: aiPanelSession},
 		hc: &http.Client{Transport: &http.Transport{Proxy: nil}}} // loopback: never the agent sessions' proxy
 }
 
@@ -407,7 +407,7 @@ func (a *assistant) refresh(ctx context.Context) {
 	}
 	panel := a.panel.Session
 	a.mu.Unlock()
-	pending := map[string]string{} // conversation -> a delegation result on it that no turn has answered yet
+	pending := "" // a delegation result on Main's session that no turn has answered yet
 	for _, s := range sessions {
 		ch := channelOf(s)
 		if ch == "" {
@@ -417,8 +417,8 @@ func (a *assistant) refresh(ctx context.Context) {
 			continue
 		}
 		msgs, _ := a.history(ctx, s.ID)
-		if c, ok := convOf(s.ID, panel); ok {
-			pending[c] = unanswered(msgs, time.Now())
+		if s.ID == panel {
+			pending = unanswered(msgs, time.Now())
 		}
 		got = append(got, fetched{s.ID, s, toItems(s.ID, ch, msgs)})
 	}
@@ -437,12 +437,10 @@ func (a *assistant) refresh(ctx context.Context) {
 	if len(got) > 0 {
 		a.rebuild()
 	}
-	for c, p := range pending {
-		if cv := a.conv(c); p != "" && p != cv.woke && cv.live == nil && len(cv.queue) == 0 {
-			cv.woke = p
-			a.start(c, aiWake, nil)
-			changed = true
-		}
+	if cv := &a.main; pending != "" && pending != cv.woke && cv.live == nil && len(cv.queue) == 0 {
+		cv.woke = pending
+		a.start(aiWake, nil)
+		changed = true
 	}
 	if changed {
 		a.bump()
@@ -485,35 +483,13 @@ func (a *assistant) rebuild() { // a.mu held
 	for _, s := range a.sess {
 		all = append(all, s.items...)
 	}
-	for _, cv := range a.convs {
-		all = append(all, cv.failed...)
-	}
+	all = append(all, a.main.failed...)
 	for _, r := range a.panel.Resets { // where the panel chat started over
 		all = append(all, aiItem{K: "new:" + r.Session, T: r.T, Ch: "panel", Role: "event", Name: "new_chat"})
 	}
 	byT := func(x, y aiItem) int { return cmp.Compare(x.T, y.T) }
 	slices.SortStableFunc(all, byT)
 	a.items = all
-}
-
-// convOf: which conversation the panel drives a Hermes session for: Main ("") when it's Main's current one.
-func convOf(sess, panel string) (string, bool) {
-	return "", sess == panel
-}
-
-// conv returns conversation c ("" is Main, the only one), creating it on first use (a.mu held).
-func (a *assistant) conv(c string) *aiConv { // a.mu held
-	cv := a.convs[c]
-	if cv == nil {
-		cv = &aiConv{}
-		a.convs[c] = cv
-	}
-	return cv
-}
-
-// itemsOf: a conversation's items: Main's, the only conversation (a.mu held).
-func (a *assistant) itemsOf(c string) []aiItem {
-	return a.items
 }
 
 // watch keeps the chats fresh: Hermes is asked every 2 s while a page shows them, every 15 s otherwise
@@ -548,21 +524,16 @@ func (a *assistant) watch() func() {
 	}
 }
 
-// ---- sending: one turn at a time per conversation, streamed into its live turn ----
+// ---- sending: one turn at a time, streamed into Main's live turn ----
 
-// send starts a turn in conversation c (Main, ""), or queues the message behind the one running
-// (queued). images: data URLs, sent to the model with the text (Hermes' image_url parts).
-func (a *assistant) send(c, text string, images ...string) (queued bool, err error) {
+// send starts a turn in Main, or queues the message behind the one running (queued). images: data URLs, sent to
+// the model with the text (Hermes' image_url parts).
+func (a *assistant) send(text string, images ...string) (queued bool, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.sendLocked(c, text, images...)
-}
-
-// sendLocked is send with a.mu already held.
-func (a *assistant) sendLocked(c, text string, images ...string) (queued bool, err error) { // a.mu held
-	cv := a.conv(c)
+	cv := &a.main
 	if cv.live == nil && len(cv.queue) == 0 { // a queue without a live turn: held while Hermes is away, this goes after it
-		a.start(c, text, images)
+		a.start(text, images)
 		return false, nil
 	}
 	if len(cv.queue) >= 10 {
@@ -574,20 +545,19 @@ func (a *assistant) sendLocked(c, text string, images ...string) (queued bool, e
 	return true, nil
 }
 
-// start begins a turn of conversation c in the background (a.mu held).
-func (a *assistant) start(c, text string, images []string) { // a.mu held
+// start begins a turn of Main in the background (a.mu held).
+func (a *assistant) start(text string, images []string) { // a.mu held
 	ctx, cancel := context.WithCancel(context.Background())
-	cv := a.conv(c)
-	cv.live, cv.cancel = &aiLive{User: text, Since: float64(time.Now().UnixMicro()) / 1e6}, cancel
+	a.main.live, a.main.cancel = &aiLive{User: text, Since: float64(time.Now().UnixMicro()) / 1e6}, cancel
 	a.bump()
-	go a.run(ctx, c, text, images)
+	go a.run(ctx, text, images)
 }
 
 // unqueue takes back a queued message that hasn't gone out yet.
-func (a *assistant) unqueue(c, id string) bool {
+func (a *assistant) unqueue(id string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	cv := a.conv(c)
+	cv := &a.main
 	i := slices.IndexFunc(cv.queue, func(q aiQueued) bool { return q.ID == id })
 	if i < 0 {
 		return false
@@ -598,8 +568,8 @@ func (a *assistant) unqueue(c, id string) bool {
 }
 
 // run is one turn from start to finish: stream it, refresh the history, record any error, then send the next queued message.
-func (a *assistant) run(ctx context.Context, c, text string, images []string) {
-	reply, model, kept, err := a.stream(ctx, c, text, images)
+func (a *assistant) run(ctx context.Context, text string, images []string) {
+	reply, model, kept, err := a.stream(ctx, text, images)
 	if ctx.Err() != nil && err == nil {
 		err = errors.New("stopped")
 	}
@@ -608,7 +578,7 @@ func (a *assistant) run(ctx context.Context, c, text string, images []string) {
 	cancel()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	cv := a.conv(c)
+	cv := &a.main
 	ch := "panel"
 	var away awayErr
 	if errors.As(err, &away) && ctx.Err() == nil { // Hermes is restarting or down: hold the queue, try again, say so once
@@ -625,8 +595,8 @@ func (a *assistant) run(ctx context.Context, c, text string, images []string) {
 		time.AfterFunc(min(aiHoldWait<<min(cv.held-1, 4), time.Minute), func() { // 5 s doubling, at most a minute
 			a.mu.Lock()
 			defer a.mu.Unlock()
-			if cv := a.conv(c); cv.live == nil {
-				a.next(c)
+			if a.main.live == nil {
+				a.next()
 			}
 		})
 		a.bump()
@@ -647,21 +617,21 @@ func (a *assistant) run(ctx context.Context, c, text string, images []string) {
 		cv.failed = cv.failed[max(0, len(cv.failed)-40):]
 		a.rebuild()
 	}
-	if model != "" && c == "" {
+	if model != "" {
 		a.state.Model = model
 	}
 	cv.live, cv.cancel = nil, nil
-	a.next(c)
+	a.next()
 	a.bump()
 }
 
-// next starts the first message queued in conversation c, if any (a.mu held, no live turn)
-func (a *assistant) next(c string) {
-	cv := a.conv(c)
+// next starts the first message queued in Main, if any (a.mu held, no live turn)
+func (a *assistant) next() {
+	cv := &a.main
 	for len(cv.queue) > 0 { // what the owner sent meanwhile
 		next := cv.queue[0]
 		cv.queue = cv.queue[1:]
-		a.start(c, next.Text, next.images)
+		a.start(next.Text, next.images)
 		break
 	}
 	a.bump()
@@ -682,9 +652,9 @@ type awayErr struct{ error }
 // Unwrap returns the wrapped error.
 func (e awayErr) Unwrap() error { return e.error }
 
-// stream runs one turn of conversation c on its Hermes session and mirrors its events into its live turn.
+// stream runs one turn of Main on its Hermes session and mirrors its events into its live turn.
 // kept: Hermes stored it.
-func (a *assistant) stream(ctx context.Context, c, text string, images []string) (reply, model string, kept bool, err error) {
+func (a *assistant) stream(ctx context.Context, text string, images []string) (reply, model string, kept bool, err error) {
 	a.mu.Lock()
 	sess, model := a.panel.Session, a.panel.Model
 	title := "Control panel" // Hermes wants every session's title to be its own
@@ -759,7 +729,7 @@ func (a *assistant) stream(ctx context.Context, c, text string, images []string)
 		}
 		json.Unmarshal([]byte(data), &e)
 		a.mu.Lock()
-		l := a.conv(c).live
+		l := a.main.live
 		switch event {
 		case "run.started":
 			l.Run = e.RunID
@@ -804,10 +774,10 @@ func (a *assistant) stream(ctx context.Context, c, text string, images []string)
 	return reply, model, kept, err
 }
 
-// stop cancels the running turn of conversation c, in Hermes too.
-func (a *assistant) stop(c string) {
+// stop cancels Main's running turn, in Hermes too.
+func (a *assistant) stop() {
 	a.mu.Lock()
-	cv := a.conv(c)
+	cv := &a.main
 	run, cancel := "", cv.cancel
 	if cv.live != nil {
 		run = cv.live.Run
@@ -843,8 +813,8 @@ func (s *server) aiStream(w http.ResponseWriter, r *http.Request) {
 	lastKey, lastLive, lastState, lastQueue, lastSig, sent := "", "", "", "", "", false
 	for {
 		a.mu.Lock()
-		items := a.itemsOf("")
-		cv := a.conv("")
+		items := a.items
+		cv := &a.main
 		live, _ := json.Marshal(cv.live)
 		state, _ := json.Marshal(a.state)
 		queue, _ := json.Marshal(cv.queue)
@@ -908,7 +878,7 @@ func aiSig(its []aiItem) string {
 func (s *server) aiHistory(w http.ResponseWriter, r *http.Request) {
 	a := s.ai
 	a.mu.Lock()
-	items := a.itemsOf("")
+	items := a.items
 	a.mu.Unlock()
 	at := slices.IndexFunc(items, func(it aiItem) bool { return it.K == r.URL.Query().Get("before") })
 	if at < 0 {
@@ -935,7 +905,7 @@ func (s *server) aiSend(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
-	queued, err := s.ai.send("", text, images...)
+	queued, err := s.ai.send(text, images...)
 	if err != nil {
 		writeJSON(w, 409, map[string]any{"error": err.Error()})
 		return
@@ -947,7 +917,7 @@ func (s *server) aiSend(w http.ResponseWriter, r *http.Request) {
 // aiUnqueue takes back a message still waiting for JARVIS to finish.
 func (s *server) aiUnqueue(w http.ResponseWriter, r *http.Request) {
 	var b struct{ ID string }
-	if err := readJSONN(r, &b, 1<<10); err != nil || !s.ai.unqueue("", b.ID) {
+	if err := readJSONN(r, &b, 1<<10); err != nil || !s.ai.unqueue(b.ID) {
 		writeJSON(w, 404, map[string]any{"error": "already sent"})
 		return
 	}
@@ -1033,7 +1003,7 @@ func (s *server) aiAttach(text string, images, files []string) (string, []string
 
 // aiStop (POST /api/ai/stop) stops Main's running turn.
 func (s *server) aiStop(w http.ResponseWriter, r *http.Request) {
-	s.ai.stop("")
+	s.ai.stop()
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 

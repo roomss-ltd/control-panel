@@ -54,7 +54,13 @@
     return { tabs, on: tabs.some((t) => t.path === e?.on) ? e.on : tabs[0]?.path || '' };
   }
 
-  if (typeof module === 'object') module.exports = { stOpen, stClose, stStep, stSaved, stRestore };
+  // stShown: the set on screen, when the chat shown has tabs; null otherwise (no chat on screen: shown is '')
+  function stShown(sets, shown) {
+    const set = shown ? sets.get(shown) : null;
+    return set?.tabs?.length ? set : null;
+  }
+
+  if (typeof module === 'object') module.exports = { stOpen, stClose, stStep, stSaved, stRestore, stShown };
   else {
     // pane key → its set, for every chat seen since the page loaded. ponytail: every chat's tabs stay alive until
     // closed or the page reloads; drop a long-unvisited chat's bodies (a reload rebuilds them) if memory ever matters
@@ -112,7 +118,7 @@
 
     // draw: the shown chat's tabs, and its active tab's body; no tabs, no panel
     function draw() {
-      const set = shown ? sets.get(shown) : null, on = !!set?.tabs?.length; // no chat on screen: shown is ''
+      const set = stShown(sets, shown), on = !!set;
       if (!el && !on) return;
       panel().hidden = !on;
       body.classList.toggle('st-open', on);

@@ -3,8 +3,8 @@
 /* ══ Seek ═════════════════════════════════════════════════
    Bencho's Search (bencho.dev, MIT licence: bencho.dev/licence), ported from its React source to the panel's plain
    JS, as the Slingshot was (web/slingshot.js). Its comments are Bencho's, kept; the few that say "the panel" are
-   what changed here. In the panel it is the search in every page's title bar (app.js wires it): across pages,
-   threads and terminals, and on Terminals it filters the list in place.
+   what changed here. In the panel it is the search in every page's title bar (app.js wires it): across pages and
+   terminals, and on Terminals it filters the list in place.
 
    A search icon that becomes a search field.
 
