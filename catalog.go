@@ -251,7 +251,7 @@ func cpcInstall(stateDir, home, skill string, insecure bool) (linked string, err
 // each one and swapped back once.
 var cpcPreamble = strings.ReplaceAll(`---
 name: cp-components
-description: Rich components for replies the owner reads in the control panel - charts, tables, diagrams, HTML snaps, artefacts to review beside the chat, files of any type, code spans that open in the editor, live deploy pipelines and scenario replay cards. Use whenever an answer is clearer shown than told, when you hand over a file or page, when you ship a branch through stage to main, or when you run a rewind or replay.
+description: Rich components for replies the owner reads in the control panel - charts, tables, diagrams, HTML snaps, artefacts to review beside the chat, files of any type, code spans that open in the editor, live deploy pipelines and scenario replay cards. Use whenever an answer is clearer shown than told, when you hand over a file or page, when you ship a branch through stage to main, or when you run a rewind or replay. In the control panel a chart is a cp:chart block from this skill, never an MCP chart tool (easel's chart, for one), because the panel cannot show what such a tool draws.
 ---
 # Components in the control panel chat
 
@@ -271,6 +271,8 @@ block whose info string is ˋcp:<name>ˋ and whose body is the component's data.
   numbers as if they were real.
 - Stay under each component's size cap; put big data in a file and point at it.
 - A bare ˋˋˋjson, ˋˋˋmermaid or ˋˋˋhtml block stays code: only ˋcp:ˋ blocks draw.
+- Draw charts and diagrams here, never with an MCP chart or diagram tool (easel's chart, for one): the panel
+  shows only what is in the reply, so the owner would read "I charted it" next to no chart.
 - If the owner sends you a "didn't draw" error, send the block again, corrected.
 
 ## Live components

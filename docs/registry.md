@@ -178,6 +178,10 @@ its **Fields** (generated from the schema, or from `attrs` for html and text bod
 level into objects and arrays of objects; each form of a `oneOf`, named by its `const`) and its first example as
 the block to send.
 
+The skill's description, which is all Claude sees before it loads the skill, says that in the control panel a chart
+is a `cp:chart` block, never an MCP chart tool: a box with a chart plugin installed (easel's `chart`) otherwise has
+Claude draw there and say "I charted it" next to a chat with no chart in it.
+
 On a real panel it then makes `~/.claude/skills/cp-components` a symlink to that folder, so every Claude session on
 the box loads it:
 
