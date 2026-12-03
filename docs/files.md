@@ -25,7 +25,11 @@ read.
   editor drew moves to the Files page as a pinned tab, edits and undo history intact ("Unsaved edits to … kept in
   Files"), and the code editor stays open over the chat until you save or close it.
 - **HTML pages** open beside the chat in the artefact panel (`artSide`), where you can mark them up. In a split-view
-  tile they stay in the pane.
+  tile they stay in the pane. A page shown (beside the chat, in Files, or in a browser tab) brings in the pictures,
+  audio, video, fonts and stylesheets it names by a path in its own folder or below, `<img src="chart.png">`, as
+  data: URLs (`fsInlineAssets` in `fs.go`, up to 2 MB each), since from `/api/fs/raw` a relative URL leads nowhere.
+  Other files, and anything above the page's folder, stay out: a page cannot read secrets that way. A page read or
+  downloaded comes as it is.
 - **No chat open** (a `file:` link from J.A.R.V.I.S, say): the file opens as a tab on the Files page.
 - **`cp:file`** (`web/components/file.json`, `web/parts/comp-file.js`): a component the agent sends on purpose, one
   card per file with its type, size, age and an optional note; pictures show a thumbnail, and audio and video play

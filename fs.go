@@ -6,14 +6,17 @@ import (
 	"cmp"
 	"compress/gzip"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"io/fs"
 	"math"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path"
@@ -312,16 +315,22 @@ func (s *server) fsRaw(w http.ResponseWriter, r *http.Request) {
 		http.ServeContent(w, r, p, fi.ModTime(), f)
 		return
 	}
-	// ?review=1 on an HTML page (a JARVIS chat showing an agent's page): the comment layer (web/review.js) goes in
-	// at its end, inside the page's sandbox
-	if a := s.assets["review.js"]; a != nil && r.URL.Query().Get("review") == "1" && strings.HasPrefix(ct, "text/html") && fi.Size() <= 16<<20 {
+	// an HTML page shown (in a frame, a browser tab, or ?review=1 beside a chat), not read or downloaded: the pictures,
+	// media and stylesheets it names by a path come inside it (fsInlineAssets), since from /api/fs/raw a relative URL
+	// leads nowhere. With ?review=1 the comment layer (web/review.js) goes in at its end, inside the page's sandbox.
+	review, dest := s.assets["review.js"] != nil && r.URL.Query().Get("review") == "1", r.Header.Get("Sec-Fetch-Dest")
+	if (review || disp == "inline" && (dest == "iframe" || dest == "frame" || dest == "document")) && strings.HasPrefix(ct, "text/html") && fi.Size() <= 16<<20 {
 		b, err := io.ReadAll(f)
 		if err != nil {
 			fsFail(w, err)
 			return
 		}
+		b = s.fsInlineAssets(b, filepath.Dir(p))
+		if review {
+			b = append(append(append(b, "\n<script>"...), s.assets["review.js"].body...), "</script>\n"...)
+		}
 		h.Set("Content-Type", "text/html; charset=utf-8")
-		w.Write(append(append(append(b, "\n<script>"...), a.body...), "</script>\n"...))
+		w.Write(b)
 		return
 	}
 	// ?head=n / ?tail=n: only the first or last n bytes (a big text file opens on its first or last 5 MB)
@@ -355,6 +364,68 @@ func (s *server) fsRaw(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.ServeContent(w, r, p, fi.ModTime(), io.NewSectionReader(f, off, n))
+}
+
+// A page's tags that load a file (fsPageTag), the attribute naming it (fsPageRef), and the rel of a <link> worth
+// bringing in (fsPageRel).
+var (
+	fsPageTag = regexp.MustCompile(`(?i)<(?:img|source|audio|video|link)\b[^>]*>`)
+	fsPageRef = regexp.MustCompile(`(?i)(\s(?:src|poster|href)\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)`)
+	fsPageRel = regexp.MustCompile(`(?i)\srel\s*=\s*["']?[^"'>]*\b(?:stylesheet|icon)\b`)
+)
+
+// fsInlineAssets puts the pictures, audio, video, fonts and stylesheets a page names by a path (relative to dir, its
+// folder, or absolute) into the page as data: URLs, which its sandbox CSP allows. A path-style route would not do:
+// the sandboxed page has an opaque origin and sends no cookie. Only files in the page's own folder or below, of
+// those types, up to 2 MB each and 32 MB in all: a page from anywhere can read no secrets, nor anything beside it
+// that is not a picture, a sound or a style. ponytail: srcset, and url() inside an inlined stylesheet, still lead
+// nowhere; resolve those too if pages need them.
+func (s *server) fsInlineAssets(page []byte, dir string) []byte {
+	left := int64(32 << 20)
+	inline := func(v string) string {
+		u, err := url.Parse(html.UnescapeString(v))
+		if err != nil || u.Scheme != "" || u.Host != "" || u.Path == "" {
+			return ""
+		}
+		p := u.Path
+		if !filepath.IsAbs(p) {
+			p = filepath.Join(dir, p)
+		}
+		ct, _, _ := strings.Cut(mime.TypeByExtension(strings.ToLower(filepath.Ext(p))), ";")
+		if !slices.Contains([]string{"image", "audio", "video", "font"}, strings.Split(ct, "/")[0]) && ct != "text/css" {
+			return ""
+		}
+		real, err := s.fsPath(p, true)
+		if err != nil || !strings.HasPrefix(real, dir+"/") {
+			return ""
+		}
+		fi, err := os.Stat(real)
+		if err != nil || !fi.Mode().IsRegular() || fi.Size() > 2<<20 || fi.Size() > left {
+			return ""
+		}
+		b, err := os.ReadFile(real)
+		if err != nil {
+			return ""
+		}
+		left -= int64(len(b))
+		return "data:" + ct + ";base64," + base64.StdEncoding.EncodeToString(b)
+	}
+	return fsPageTag.ReplaceAllFunc(page, func(tag []byte) []byte {
+		if len(tag) > 5 && strings.EqualFold(string(tag[1:5]), "link") && !fsPageRel.Match(tag) {
+			return tag
+		}
+		return fsPageRef.ReplaceAllFunc(tag, func(a []byte) []byte {
+			m := fsPageRef.FindSubmatch(a)
+			v := string(m[2])
+			if v[0] == '"' || v[0] == '\'' {
+				v = v[1 : len(v)-1]
+			}
+			if d := inline(v); d != "" {
+				return []byte(string(m[1]) + `"` + d + `"`) // never append to m[1]: it shares the page's bytes
+			}
+			return a
+		})
+	})
 }
 
 // fsSqueezes: worth gzipping, by its type or, whatever its name says (.ts is "video/mp2t"), by what its bytes look like.
