@@ -18,9 +18,9 @@ import (
 // What GitHub says about the runners of the configured repos, asked through gh in the background:
 //   - live, every minute: each repo's runners (online, busy) and the jobs of its in-progress and queued runs, which
 //     give a busy runner's job and steps and the queue's waits;
-//   - finished, every 2 minutes: the newest 100 completed runs of each repo, whose jobs are fetched once per run
-//     and kept (they never change); and, while a browser is connected, the week behind them, filled in a few runs a
-//     round (ghFill), the last 24 hours of every repo first, so the totals cover the window they name.
+//   - finished, every 2 minutes: the newest 30 completed runs of each repo, whose jobs are fetched once per run
+//     and kept (they never change); and, while a browser is connected, the week behind them, filled in a few calls
+//     a round (ghFill), the last 24 hours of every repo first, so the totals cover the window they name.
 //
 // Only while a browser is connected; with none, only if notify names someone, every 5 and 10 minutes. Lists go
 // out with the ETag of their last answer, and a 304 (which costs no quota) reuses it. Every other call counts
@@ -33,14 +33,14 @@ const ciGHBudget = 1200
 // ciFillBudget is where the backfill stops for the hour: the rest of ciGHBudget stays for the live lists.
 const ciFillBudget = ciGHBudget * 3 / 4
 
-// ciFillRound is the most runs whose jobs one round fetches for the backfill, so a round stays short and the live
-// lists stay fresh.
-const ciFillRound = 40
+// ciFillRound is the most calls one round makes for the backfill (about half a second each), so a round stays short
+// and the live lists stay fresh.
+const ciFillRound = 60
 
 // ciWeek is the longest window the totals cover, and how far back the backfill goes.
 const ciWeek = 7 * 24 * time.Hour
 
-// ciPerPage is how many runs a list asks GitHub for (its most).
+// ciPerPage is how many runs a backfill list asks GitHub for (its most).
 const ciPerPage = 100
 
 // ciStaleAfter is how old a repo's live lists may get (three missed rounds) before its runners show as stale: a
@@ -51,8 +51,8 @@ const ciStaleAfter = 3 * time.Minute
 // spare. Runs past the week go anyway (pruneRunsLocked).
 const ciMaxRuns = 20000
 
-// ciRecentRuns is how many of a repo's newest runs are kept past the week, so a quiet repo keeps its last jobs in
-// Recent.
+// ciRecentRuns is how many of a repo's newest finished runs each round reads, and keeps past the week, so a quiet
+// repo keeps its last jobs in Recent.
 const ciRecentRuns = 30
 
 // errCIBudget is returned instead of a call once the budget is used up.
@@ -349,27 +349,24 @@ func (c *ciTracker) ghLive(repo string) error {
 	return nil
 }
 
-// ghDone reads a repo's newest 100 finished runs and fetches the jobs of each one it has not seen, once: run every
-// round, it keeps up with what finishes. Past the week it fetches only the newest ciRecentRuns (Recent's). It also
-// says where the runs it knows end (gh.from), for ghFill: a page that reaches past the week holds the whole week;
-// a full page whose oldest run is new means more finished since the last look than a page holds (or this is the
-// first look), so what was known no longer meets the newest runs and ghFill starts again under this page.
+// ghDone reads a repo's newest 30 finished runs and fetches the jobs of each one it has not seen, once: run every
+// round, it keeps up with what finishes. It also says where the runs it knows end (gh.from), for ghFill: a page that
+// reaches past the week holds the whole week; a full page whose oldest run is new means more finished since the
+// last look than a page holds (or this is the first look), so what was known no longer meets the newest runs and
+// ghFill starts again under this page.
 func (c *ciTracker) ghDone(repo string, now time.Time) error {
 	var p ciRunsPage
-	if err := c.ghJSON("repos/"+repo+"/actions/runs?status=completed&per_page="+strconv.Itoa(ciPerPage), true, &p); err != nil {
+	if err := c.ghJSON("repos/"+repo+"/actions/runs?status=completed&per_page="+strconv.Itoa(ciRecentRuns), true, &p); err != nil {
 		return fmt.Errorf("completed runs: %w", err)
 	}
 	n := len(p.Runs)
-	whole := n < ciPerPage || now.Sub(p.Runs[n-1].Created) > ciWeek
+	whole := n < ciRecentRuns || now.Sub(p.Runs[n-1].Created) > ciWeek
 	c.mu.Lock()
 	if !whole && !c.gh.hasRun(repo, p.Runs[n-1]) {
 		delete(c.gh.from, repo)
 	}
 	c.mu.Unlock()
-	for i, run := range p.Runs {
-		if i >= ciRecentRuns && now.Sub(run.Created) > ciWeek {
-			break // newest first: the rest are older still
-		}
+	for _, run := range p.Runs {
 		if err := c.ghRun(repo, run); err != nil {
 			return err
 		}
@@ -388,8 +385,8 @@ func (c *ciTracker) ghDone(repo string, now time.Time) error {
 }
 
 // ghFill fills in a repo's finished runs from where the known ones end (gh.from) down to floor, a page at a time,
-// newest first. It fetches the jobs of at most *left runs, and stops for the round once the hour's calls reach
-// ciFillBudget or ciMaxRuns runs are kept.
+// newest first. It makes at most *left calls, and stops for the round once the hour's calls reach ciFillBudget or
+// ciMaxRuns runs are kept.
 func (c *ciTracker) ghFill(repo string, floor time.Time, left *int) error {
 	full := func() bool {
 		c.mu.Lock()
@@ -405,6 +402,7 @@ func (c *ciTracker) ghFill(repo string, floor time.Time, left *int) error {
 			return nil
 		}
 		var p ciRunsPage
+		*left--
 		span := floor.UTC().Format(time.RFC3339) + ".." + from.UTC().Format(time.RFC3339)
 		if err := c.ghJSON("repos/"+repo+"/actions/runs?status=completed&per_page="+strconv.Itoa(ciPerPage)+"&created="+span, false, &p); err != nil {
 			return fmt.Errorf("completed runs %s: %w", span, err)

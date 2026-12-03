@@ -249,7 +249,7 @@ func TestCIPollsOnlyWithClients(t *testing.T) {
 // ciDonePages is one repo's finished runs: the owner's failed PR run, a teammate's failed run, and a teammate's
 // run that the owner re-ran.
 var ciDonePages = map[string]string{
-	"repos/example-org/app/actions/runs?status=completed&per_page=100": `{"workflow_runs":[
+	"repos/example-org/app/actions/runs?status=completed&per_page=30": `{"workflow_runs":[
 		{"id":1,"run_attempt":1,"name":"CI","display_title":"Mine","event":"pull_request","head_branch":"feat/a","actor":{"login":"Owner"},"triggering_actor":{"login":"Owner"},"pull_requests":[{"number":5,"base":{"ref":"stage"}}]},
 		{"id":2,"run_attempt":1,"name":"CI","display_title":"Theirs","event":"push","head_branch":"feat/b","actor":{"login":"teammate"},"triggering_actor":{"login":"teammate"},"pull_requests":[]},
 		{"id":3,"run_attempt":2,"name":"Deploy","display_title":"Re-run","event":"push","head_branch":"main","actor":{"login":"teammate"},"triggering_actor":{"login":"owner"},"pull_requests":[]}]}`,
@@ -299,7 +299,7 @@ func TestCINotifyOnlyOwnRuns(t *testing.T) {
 	if len(n.Notes) != 0 {
 		t.Fatalf("GitHub's first answer is history, not news: %+v", n.Notes)
 	}
-	list := "repos/example-org/app/actions/runs?status=completed&per_page=100"
+	list := "repos/example-org/app/actions/runs?status=completed&per_page=30"
 	gh.mu.Lock()
 	gh.pages[list] = strings.Replace(ciDonePages[list], "[", `[
 		{"id":4,"run_attempt":1,"name":"CI","display_title":"Later","event":"push","head_branch":"feat/c","actor":{"login":"owner"},"triggering_actor":{"login":"owner"},"pull_requests":[]},

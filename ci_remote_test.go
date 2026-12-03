@@ -18,7 +18,7 @@ func TestCIRunJobsCachedForever(t *testing.T) {
 		t.Fatalf("a finished run's jobs are fetched once: %v", gh.calls)
 	}
 	// a re-run is a new attempt of the same run: its jobs are fetched once more
-	gh.pages["repos/example-org/app/actions/runs?status=completed&per_page=100"] = strings.Replace(ciDonePages["repos/example-org/app/actions/runs?status=completed&per_page=100"], `"id":1,"run_attempt":1`, `"id":1,"run_attempt":2`, 1)
+	gh.pages["repos/example-org/app/actions/runs?status=completed&per_page=30"] = strings.Replace(ciDonePages["repos/example-org/app/actions/runs?status=completed&per_page=30"], `"id":1,"run_attempt":1`, `"id":1,"run_attempt":2`, 1)
 	c.poll(t0.Add(20*time.Minute), true)
 	if gh.count("/runs/1/jobs") != 2 {
 		t.Fatalf("re-run attempt: %v", gh.calls)
@@ -65,17 +65,17 @@ func TestCIFillsTheWeek(t *testing.T) {
 		}
 		return ids
 	}
-	head := "repos/example-org/app/actions/runs?status=completed&per_page=100"
-	headAt := func(i int) time.Time { return now.Add(-time.Duration(i+1) * time.Minute) }             // 13:00 back to 11:20
-	dayAt := func(i int) time.Time { return now.Add(-2*time.Hour - time.Duration(i)*10*time.Minute) } // 11:00 back to 03:40
-	oldest := headAt(99)
-	cut := dayAt(39) // where the first round's 40 runs end
+	head := "repos/example-org/app/actions/runs?status=completed&per_page=30"
+	headAt := func(i int) time.Time { return now.Add(-time.Duration(i+1) * time.Minute) }             // 12:59 back to 12:30
+	dayAt := func(i int) time.Time { return now.Add(-2*time.Hour - time.Duration(i)*10*time.Minute) } // 11:00 back to 00:20
+	oldest := headAt(29)
+	cut := dayAt(58) // where the first round ends: one list and 59 runs' jobs
 	gh := ciFakeGH(t, map[string]string{
-		head:                                   ciRunsJSON(seq(1, 100), headAt),
-		ciSpan(now.Add(-24*time.Hour), oldest): ciRunsJSON(seq(201, 45), dayAt),
-		ciSpan(now.Add(2*time.Minute-24*time.Hour), cut):                           ciRunsJSON(seq(240, 6), func(i int) time.Time { return dayAt(39 + i) }),
+		head:                                   ciRunsJSON(seq(1, 30), headAt),
+		ciSpan(now.Add(-24*time.Hour), oldest): ciRunsJSON(seq(201, 65), dayAt),
+		ciSpan(now.Add(2*time.Minute-24*time.Hour), cut):                           ciRunsJSON(seq(259, 7), func(i int) time.Time { return dayAt(58 + i) }),
 		ciSpan(now.Add(2*time.Minute-ciWeek), now.Add(2*time.Minute-24*time.Hour)): ciRunsJSON([]int{301, 302}, func(i int) time.Time { return now.Add(-time.Duration(2+4*i) * 24 * time.Hour) }),
-		"repos/example-org/app/actions/runs/245/jobs?per_page=100":                 `{"jobs":[{"id":2451,"name":"test","status":"completed","conclusion":"failure","started_at":"2026-11-05T03:40:00Z","completed_at":"2026-11-05T03:50:00Z"}]}`,
+		"repos/example-org/app/actions/runs/265/jobs?per_page=100":                 `{"jobs":[{"id":2651,"name":"test","status":"completed","conclusion":"failure","started_at":"2026-11-05T00:20:00Z","completed_at":"2026-11-05T00:30:00Z"}]}`,
 		"repos/example-org/app/actions/runs/301/jobs?per_page=100":                 `{"jobs":[{"id":3011,"name":"test","status":"completed","conclusion":"success","started_at":"2026-11-03T13:00:00Z","completed_at":"2026-11-03T13:05:00Z"}]}`,
 		"repos/example-org/app/actions/runs/302/jobs?per_page=100":                 `{"jobs":[{"id":3021,"name":"test","status":"completed","conclusion":"success","started_at":"2026-10-30T13:00:00Z","completed_at":"2026-10-30T13:05:00Z"}]}`,
 	})
@@ -83,19 +83,19 @@ func TestCIFillsTheWeek(t *testing.T) {
 
 	// nobody looking: the newest page only, and the totals say they are whole from its oldest run
 	got := c.poll(now, false)
-	if gh.count("/jobs") != 100 || gh.count("created=") != 0 || got.TotalsFrom != oldest.Unix() {
+	if gh.count("/jobs") != 30 || gh.count("created=") != 0 || got.TotalsFrom != oldest.Unix() {
 		t.Fatalf("without a browser: %d jobs lists, %d backfill lists, totals from %d (want %d)", gh.count("/jobs"), gh.count("created="), got.TotalsFrom, oldest.Unix())
 	}
 
-	// someone looks: the last 24 hours first, 40 runs a round
+	// someone looks: the last 24 hours first, ciFillRound calls a round
 	c.gh.doneAt = time.Time{}
 	got = c.poll(now, true)
-	if gh.count("/jobs") != 140 || gh.count("created=") != 1 || got.TotalsFrom != cut.Unix() {
+	if gh.count("/jobs") != 89 || gh.count("created=") != 1 || got.TotalsFrom != cut.Unix() {
 		t.Fatalf("first round: %d jobs lists, %d backfill lists, totals from %d (want %d)", gh.count("/jobs"), gh.count("created="), got.TotalsFrom, cut.Unix())
 	}
 	// the next round finishes the day, then the week, and the totals cover it
 	got = c.poll(now.Add(2*time.Minute), true)
-	if gh.count("/jobs") != 147 || got.TotalsFrom != 0 || got.Day.Jobs != 1 || got.Day.Failed != 1 || got.Week.Jobs != 3 || got.Week.Failed != 1 {
+	if gh.count("/jobs") != 97 || got.TotalsFrom != 0 || got.Day.Jobs != 1 || got.Day.Failed != 1 || got.Week.Jobs != 3 || got.Week.Failed != 1 {
 		t.Fatalf("second round: %d jobs lists, totals from %d, day %+v, week %+v", gh.count("/jobs"), got.TotalsFrom, got.Day, got.Week)
 	}
 	var spans []string
@@ -121,10 +121,10 @@ func TestCIFillsTheWeek(t *testing.T) {
 	// more finished than one page holds since the last look: the backfill starts again under the new page
 	c.gh.calls = nil
 	gh.mu.Lock()
-	gh.pages[head] = ciRunsJSON(seq(501, 100), func(i int) time.Time { return now.Add(6*time.Minute - time.Duration(i)*time.Second) })
+	gh.pages[head] = ciRunsJSON(seq(501, 30), func(i int) time.Time { return now.Add(6*time.Minute - time.Duration(i)*time.Second) })
 	gh.mu.Unlock()
 	c.poll(now.Add(6*time.Minute), true)
-	under := now.Add(6*time.Minute - 99*time.Second)
+	under := now.Add(6*time.Minute - 29*time.Second)
 	if gh.count(ciSpan(now.Add(6*time.Minute-24*time.Hour), under)) != 1 {
 		t.Fatalf("after a gap the backfill restarts under the newest page: %v", gh.calls[len(gh.calls)-3:])
 	}

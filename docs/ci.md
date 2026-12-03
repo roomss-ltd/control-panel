@@ -57,15 +57,15 @@ A test panel (one started with `-insecure-no-access`) does not read the settings
 ## How often it asks, and what it costs
 
 - **GitHub**, only while a browser has the panel open: each repository's runners and its in-progress and queued
-  runs' jobs every minute, and its newest 100 completed runs every 2 minutes. A finished run's jobs are fetched
+  runs' jobs every minute, and its newest 30 completed runs every 2 minutes. A finished run's jobs are fetched
   once and kept for the week (and a repository's last 30 runs past it, for Recent). With no browser open, it asks
   only if `notify` names someone, every 5 and 10 minutes, so the notes keep working.
-- **Filling in the week.** The newest 100 runs cover a few hours of a busy repository, so while a browser is open
-  each 2-minute round also lists older finished runs (by creation time, 100 to a call) and fetches the jobs of at
-  most 40 of them: the last 24 hours of every repository first, then the rest of the week. It stops for the hour
-  once the page's calls reach 900, leaving the rest of the budget to the live lists. A week of a few thousand runs
-  takes some hours; a day, well under one. If more than 100 runs finish between two looks (nobody had the page
-  open), it fills in again from under the newest page.
+- **Filling in the week.** The newest 30 runs cover an hour or so of a busy repository, so while a browser is
+  open each 2-minute round also lists older finished runs (by creation time, 100 to a call) and fetches their jobs,
+  at most 60 calls a round: the last 24 hours of every repository first, then the rest of the week. It stops for
+  the hour once the page's calls reach 900, leaving the rest of the budget to the live lists. A day of a few
+  hundred runs takes about a quarter of an hour; a week of a few thousand, some hours. If more than 30 runs finish
+  between two looks (nobody had the page open), it fills in again from under the newest page.
 - Lists go out with the `ETag` of their last answer; GitHub's "not modified" answer costs no quota and reuses it.
   Every other call counts against a cap of **1,200 calls per rolling hour**; past it the page says "GitHub budget
   reached" and catches up as the calls age out. The token's 5,000 calls an hour are shared with the rest of the

@@ -8,7 +8,7 @@ import (
 
 func TestCIRecentFromRuns(t *testing.T) {
 	pages := map[string]string{
-		"repos/example-org/app/actions/runs?status=completed&per_page=100": `{"workflow_runs":[
+		"repos/example-org/app/actions/runs?status=completed&per_page=30": `{"workflow_runs":[
 			{"id":1,"run_attempt":1,"name":"CI","display_title":"Speed up totals","event":"pull_request","head_branch":"feat/x","actor":{"login":"octocat"},"triggering_actor":{"login":"octocat"},"pull_requests":[{"number":7,"base":{"ref":"stage"}}]},
 			{"id":2,"run_attempt":1,"name":"Nightly","display_title":"Nightly","event":"schedule","head_branch":"main","actor":{"login":"octocat"},"triggering_actor":{"login":"octocat"},"pull_requests":[]}]}`,
 		"repos/example-org/app/actions/runs/1/jobs?per_page=100": `{"jobs":[
@@ -17,8 +17,8 @@ func TestCIRecentFromRuns(t *testing.T) {
 		"repos/example-org/app/actions/runs/2/jobs?per_page=100": `{"jobs":[
 			{"id":21,"name":"suite","runner_name":"aws-ec2-be-2","status":"completed","conclusion":"failure","started_at":"2026-11-05T11:00:00Z","completed_at":"2026-11-05T11:02:00Z"},
 			{"id":22,"name":"suite (slow)","runner_name":"aws-ec2-be-3","status":"completed","conclusion":"cancelled","started_at":"2026-11-05T11:00:00Z","completed_at":"2026-11-05T11:01:00Z"}]}`,
-		"repos/example-org/web/actions/runs?status=completed&per_page=100": `{"workflow_runs":[{"id":3,"run_attempt":1,"name":"CI","display_title":"Docs","event":"push","head_branch":"main","actor":{"login":"octocat"},"triggering_actor":{"login":"octocat"},"pull_requests":[]}]}`,
-		"repos/example-org/web/actions/runs/3/jobs?per_page=100":           `{"jobs":[{"id":31,"name":"build","runner_name":"aws-ec2-web-1","status":"completed","conclusion":"success","started_at":"2026-11-05T12:00:00Z","completed_at":"2026-11-05T12:10:00Z"}]}`,
+		"repos/example-org/web/actions/runs?status=completed&per_page=30": `{"workflow_runs":[{"id":3,"run_attempt":1,"name":"CI","display_title":"Docs","event":"push","head_branch":"main","actor":{"login":"octocat"},"triggering_actor":{"login":"octocat"},"pull_requests":[]}]}`,
+		"repos/example-org/web/actions/runs/3/jobs?per_page=100":          `{"jobs":[{"id":31,"name":"build","runner_name":"aws-ec2-web-1","status":"completed","conclusion":"success","started_at":"2026-11-05T12:00:00Z","completed_at":"2026-11-05T12:10:00Z"}]}`,
 	}
 	ciFakeGH(t, pages)
 	now := time.Date(2026, 11, 5, 13, 0, 0, 0, time.UTC)
