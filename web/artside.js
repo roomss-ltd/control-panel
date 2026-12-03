@@ -1,7 +1,7 @@
 // An artefact beside the chat: an agent's HTML page opened from JARVIS (Main) or a terminal's chat shows in a panel
 // on the right, with the browser's annotate tools in its header: comment (a pin), highlight text, draw, arrow, box,
 // text. The marks live in the page (review.js, injected by /api/fs/raw?review=1) and are kept in
-// "<page>.comments.json"; each one goes to the chat it was opened from the moment it's saved, and the agent answers
+// "<page>.comments.json"; they go to the chat it was opened from when you send them (asAsk), and the agent answers
 // on the page by appending to a mark's "replies" in that file. The panel watches both files (their X-Mtime, every
 // 1.5 s): it reloads the page the moment the agent rewrites it, at the same scroll, and merges the agent's replies
 // in live. Saves are three-way merges (mergeMarks), never a blind overwrite of what the agent wrote meanwhile.
@@ -14,7 +14,7 @@
 // AS.shown: the marks the page last showed us (or we last gave it); AS.q: loads and saves, one at a time.
 // btw: AS.threads, the side threads on this page by id (BTW.list); AS.tstate, each threaded mark's pin state as last
 // seen; AS.starting, the marks whose thread is being started.
-const AS = { here: 0, path: '', title: '', ctx: null, marks: [], base: [], cmt: '0', shown: [], q: Promise.resolve(), watching: false, tool: '', mtime: '', y: 0, busy: false, timer: 0, pending: false, sending: false, again: false,
+const AS = { here: 0, path: '', title: '', ctx: null, marks: [], base: [], cmt: '0', shown: [], q: Promise.resolve(), watching: false, tool: '', mtime: '', y: 0, busy: false, timer: 0, pending: false, sending: false,
   threads: {}, tstate: {}, tsig: '', starting: new Set(), listing: false, tick: 0 };
 const asRaw = (p, review) => '/api/fs/raw?path=' + encodeURIComponent(p) + (review ? '&review=1' : '');
 const AS_TOOLS = [['pin', 'comment', 'Comment: click anywhere on the page'], ['hl', 'pen', 'Highlight: select text, say what to change'],
@@ -52,6 +52,7 @@ function artSide(path, title, ctx) {
   document.body.classList.add('art-open');
   asHead();
   $('.as-list', el).hidden = true;
+  $('.as-ask', el)?.remove(); // the last page's question
   $('.as-body', el).innerHTML = `<iframe class="as-f" allow="clipboard-write" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" src="${esc(asRaw(path, true))}" title="${esc(AS.title)}"></iframe>`;
   clearInterval(AS.timer); clearInterval(AS.here);
   AS.timer = setInterval(asWatch, 1500);
@@ -75,7 +76,7 @@ const asOpen = () => AS.marks.filter((m) => !m.done && !m.thread && !AS.starting
 function asHead() {
   const el = $('#art-side'), n = asOpen().length, max = document.body.classList.contains('art-max'), open = AS.marks.filter((m) => !m.done).length;
   $('.as-strip span', el).textContent = AS.title;
-  $('.as-h', el).innerHTML = `${ic('pen-tool')}<div class="as-t"><b title="${esc(AS.path)}">${esc(AS.title)}</b><span>${asBtw() ? 'Each comment is a side thread with' : 'Comments go straight to'} ${esc(asTo())}</span></div>` +
+  $('.as-h', el).innerHTML = `${ic('pen-tool')}<div class="as-t"><b title="${esc(AS.path)}">${esc(AS.title)}</b><span>${asBtw() ? 'Each comment is a side thread with ' + esc(asTo()) : 'Comments go to ' + esc(asTo()) + ' when you send them'}</span></div>` +
     `<span class="as-new"${AS.pending ? '' : ' hidden'}><button type="button" class="btn sm" data-as="reload">${ic('refresh')}New version</button></span>` +
     `<button type="button" class="icon-btn ghost sm" data-as="min" title="Hide: the chat takes the screen" aria-label="Hide the artefact">${ic('angle-right')}</button>` +
     `<button type="button" class="icon-btn ghost sm" data-as="max" title="${max ? 'Back beside the chat' : 'Full screen'}" aria-label="${max ? 'Back beside the chat' : 'Full screen'}">${ic(max ? 'minimize' : 'maximize')}</button>` +
@@ -100,7 +101,7 @@ async function asClick(e) {
   if (a === 'max' || a === 'min' || a === 'show') { asSize('', a === 'show' ? '' : document.body.classList.contains('art-' + a) ? '' : a); return asHead(); }
   if (a === 'reload') return asReload();
   if (a === 'list') { const l = $('#art-side .as-list'); l.hidden = !l.hidden; asList(); return asHead(); }
-  if (a === 'send') return asSend();
+  if (a === 'send') return asAsk(asSendAsk);
 }
 // its width: dragged (kept for next time), full screen (the artefact over everything) or tucked to a strip (the chat
 // takes the screen); dragging past the edges does the same
@@ -172,37 +173,77 @@ async function asDeliver(text) {
   if (c?.kind === 'pane') { queueSend(c.key, c.session, c.pane, text, []); return true; }
   return c?.kind === 'main' && typeof aiSend === 'function' && !!(await aiSend(text).catch(() => false));
 }
-// every mark goes to the chat the moment it's saved; one that couldn't be sent stays open and Send retries it.
-// only: just those marks, by id (a thread's "Send to main chat", a mark whose thread couldn't start), extra after them.
-// true: they went.
+// only: the marks to send, by id (the ones asAsk showed, a thread's "Send to main chat"), extra after them; one that
+// couldn't be sent stays open and Send asks again. true: they went.
 async function asSend(only, extra) {
-  if (AS.sending) {
-    if (only) toast('Still sending the last marks: try again in a moment', true); else AS.again = true;
-    return false;
-  }
-  const open = only ? AS.marks.filter((m) => only.includes(m.id)) : asOpen();
+  if (AS.sending) { toast('Still sending the last marks: try again in a moment', true); return false; }
+  const open = AS.marks.filter((m) => only.includes(m.id));
   if (!open.length || !AS.ctx) return false;
   AS.sending = true;
   const text = asText(open) + (extra ? '\n\n' + extra : ''), to = asTo();
   let ok = false;
   try { ok = await asDeliver(text); } finally { AS.sending = false; }
-  if (!ok) { AS.again = false; asHead(); toast(`Couldn't reach ${to}: press Send to try again`, true); return false; }
+  if (!ok) { asHead(); toast(`Couldn't reach ${to}: press Send to try again`, true); return false; }
   const sent = new Set(open.map((m) => m.id));
   for (const m of AS.marks) if (sent.has(m.id)) m.done = true; // sent: they grey out; the agent's new version comes in on its own
   await asSave();
   asShow();
   asHead();
   toast(`Sent to ${to}`);
-  if (AS.again) { AS.again = false; asSend(); }
   return true;
 }
-// your reply on a pin goes to the chat on its own (the mark itself went when it was made)
+// your reply on a pin, once you send it (the mark itself went when you sent it)
 async function asReply(id, text) {
   const m = AS.marks.find((x) => x.id === id);
   if (!m || !text) return;
   if (!(await asDeliver(asReplyText(m, text)))) return toast(`Couldn't reach ${asTo()}: your reply is saved on the page`, true);
   toast(`Sent to ${asTo()}`);
 }
+// What reaches the chat is the owner's to say, in the panel's own UI: the page and the marks file are the agent's,
+// and only ask. A bar over the page shows exactly the text that would go; make() is {q, text, go} (null: nothing to
+// send), made again at the click, which sends only if the text is still the one shown (otherwise it shows the new
+// one). Send waits a moment after the bar appears, so a click meant for the page can't land on it, and it never
+// takes the focus: the page can ask while you type in the chat, where a space would press it.
+function asAsk(make) {
+  const box = $('#art-side'), a = make();
+  let bar = $('.as-ask', box);
+  if (bar?.cpText === a?.text) return; // the same question: it stays, its wait too
+  bar?.remove();
+  if (!a) return;
+  bar = document.createElement('div');
+  bar.className = 'pv-ask as-ask';
+  bar.setAttribute('role', 'alertdialog');
+  bar.cpText = a.text;
+  bar.innerHTML = `${ic('chat-round-dots')}<div class="pv-ask-t"><b>${esc(a.q)}</b><span>${esc(a.text)}</span></div>` +
+    '<button type="button" class="btn sm" data-ask="no">Cancel</button><button type="button" class="btn sm primary" data-ask="yes" disabled>Send</button>';
+  setTimeout(() => { $('[data-ask="yes"]', bar).disabled = false; }, 700);
+  bar.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ask]');
+    if (!b || b.disabled) return;
+    if (b.dataset.ask !== 'yes') return bar.remove();
+    const now = make();
+    if (now?.text !== a.text) return asAsk(make);
+    bar.remove();
+    now.go();
+  });
+  $('.as-tools', box).after(bar);
+}
+const asN = (n, one) => `${n} ${one}${n > 1 ? 's' : ''}`;
+const asSendAsk = () => {
+  const open = asOpen();
+  return open.length ? { q: `Send ${asN(open.length, 'comment')} to ${asTo()}?`, text: asText(open), go: () => asSend(open.map((m) => m.id)) } : null;
+};
+const asReplyAsk = (id, t) => {
+  const m = AS.marks.find((x) => x.id === id);
+  return m && t ? { q: `Send your reply to ${asTo()}?`, text: asReplyText(m, t), go: () => asReply(id, t) } : null;
+};
+// side threads: what the fork gets as the owner's words (asBtwFirst); the marks are starting from the click on, so
+// the header's Send no longer counts them
+const asThreadsAsk = (html) => {
+  const fresh = asOpen();
+  return fresh.length ? { q: `Start ${asN(fresh.length, 'side thread')} with ${asTo()}?`, text: fresh.map((m, i) => `${i + 1}. ${asBtwFirst(m, '', '').text}`).join('\n'),
+    go: () => { for (const x of fresh) AS.starting.add(x.id); asHead(); return asThreads(fresh, html); } } : null;
+};
 
 // ---- side threads (btw.js), in a Claude pane's chat ----
 // the thread's path: ~/ spelt out, so a page opened either way finds its threads (BTW.list matches the path exactly)
@@ -239,10 +280,10 @@ async function asThreads(fresh, html) {
   for (const m of fresh) {
     const h = html?.[m.id], first = asBtwFirst(m, typeof h === 'string' ? h.slice(0, 4000) : '', asFull(path));
     const anchor = { path: asFull(path), kind: 'mark', markId: m.id, ...(m.quote ? { quote: m.quote } : {}), label: first.label };
-    const t = await BTW.start(anchor, first.text, asBtwCtx(m.id), first.context).catch((e) => { toast(`No side thread (${e.message}): sending it to the chat`); return null; });
+    const t = await BTW.start(anchor, first.text, asBtwCtx(m.id), first.context).catch((e) => { toast(`No side thread (${e.message}): send it to the chat instead`); return null; });
     AS.starting.delete(m.id);
     if (path !== AS.path) return;
-    if (!t) { await asSend([m.id]); asHead(); continue; } // not sent either: the header's Send has it
+    if (!t) { asHead(); asAsk(asSendAsk); continue; } // the page may have changed its words since: asked again
     AS.threads[t.id] = t;
     const mk = AS.marks.find((x) => x.id === m.id);
     if (!mk) continue; // deleted while it started: the thread runs on, on no mark
@@ -473,15 +514,14 @@ else {
     if (m.op === 'load') return asLoad();
     if (m.op === 'save') {
       asFromPage(m.comments);
-      const reply = typeof m.reply === 'string', btw = !reply && asBtw();
-      // side threads: the new marks are starting from now, before the header counts what Send would send
-      const fresh = btw ? AS.marks.filter((x) => !x.done && !x.thread && !AS.starting.has(x.id)) : [];
-      for (const x of fresh) AS.starting.add(x.id);
       asHead();
       if (!$('#art-side .as-list').hidden) asList();
       await asSave();
-      if (reply) return asReply(m.reply, String(m.text || '').trim()); // a reply on a pin: just that
-      return btw ? asThreads(fresh, m.html) : asSend();
+      // the page is an agent's HTML: its scripts share review.js's window and can post this save, any marks in it, at
+      // any moment (a click or key anywhere in the panel activates the page's window too), so it only asks
+      if (typeof m.reply === 'string') { const id = m.reply, t = String(m.text || '').trim(); return asAsk(() => asReplyAsk(id, t)); }
+      const html = m.html;
+      return asAsk(asBtw() ? () => asThreadsAsk(html) : asSendAsk);
     }
     if (m.op === 'open') return asOpenThread(m.id, m.rect);
     if (m.op === 'busy') { AS.busy = !!m.busy; if (!AS.busy && AS.pending) asReload(); return; }
