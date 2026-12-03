@@ -417,8 +417,12 @@
       if (!btwOK(ctx)) return msg && ctx?.send?.(msg);
       const moved = () => { for (const e of LIVE) if (e.path === a.path) e.load(); }; // the gutters on this file
       if (kind === 'comment') return BTW.open({ anchor: a, ctx, at, onChange: moved });
+      // An Edit's popover goes above the lines: its change grows down from their top (the bar above the editor, the
+      // merge view's old lines), so one under them would cover the diff. A rect from their top to the foot of the view
+      // leaves BTW's placing only the room above (or, with none, the foot of the view).
+      const near = kind === 'edit' && at ? new DOMRect(at.left, at.top, at.width, innerHeight) : at;
       return BTW.start(a, kind === 'edit' ? msg : String(text).trim(), ctx).then(
-        (t) => { moved(); BTW.open({ thread: t, ctx, at, onChange: moved }); },
+        (t) => { moved(); BTW.open({ thread: t, ctx, at: near, onChange: moved }); },
         (e) => { toast(`No side thread (${e.message}): sent to the chat`); ctx.send?.(msg); });
     }
 

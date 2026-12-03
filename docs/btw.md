@@ -38,21 +38,25 @@ Threads start from the two review surfaces beside a **Claude pane's** chat: only
 
 - **The artefact panel** (`web/artside.js`, `web/review.js`). Every new mark (pin, highlight, drawing, arrow, box or
   text) and the selection's **Ask** starts a thread anchored `{path, kind:"mark", markId, quote}`. Its first message
-  is the comment and what the mark is on, in words found in the page's source. The thread's popover opens at the pin,
-  and a click on the pin opens it again: `review.js` posts `{type:'cp-comments', op:'open', id, rect}` from inside the
-  page, and `artside.js` adds the frame's offset to the rect.
+  is the comment and what the mark is on, in words found in the page's source. The thread's popover opens at the pin
+  once the thread has started, unless the owner is typing (in the page's own pop, the chat or another popover): it
+  never takes a draft away. A click on the pin opens it again: `review.js` posts
+  `{type:'cp-comments', op:'open', id, rect}` from inside the page, and `artside.js` adds the frame's offset to the
+  rect.
   - The mark keeps the thread's id in `thread`, saved with the other marks (the three-way merge of `mergeMarks`).
   - The pin shows the thread's state: amber and pulsing while a turn runs, green once Claude replied, red when a turn
     failed. Resolving the thread resolves the mark (it greys out); a reply on a resolved thread reopens it.
   - **Send to main chat** sends the mark to the pane's chat as the panel's Send does (the change it asks for and
-    where it is on the page), then the thread's comment and last reply, and marks it done.
-  - A threaded mark never goes to the chat on its own: the header's **Send** sends only marks without a thread. A
-    mark whose thread can't start (409: the pane's Claude has no session yet) goes to the chat instead, as before.
+    where it is on the page), then the thread's comment and last reply, and marks it done. The popover says whether
+    it went.
+  - A threaded mark never goes to the chat on its own: the header's **Send** sends only marks without a thread, and
+    not a mark whose thread is still starting. A mark whose thread can't start (409: the pane's Claude has no session
+    yet) goes to the chat instead, as before.
 - **The code editor** (`web/parts/code.js`, `CODE.ask`). **Ask**, **Edit** and **Comment** on a selection start a
   thread anchored `{path, kind:"lines", from, to, quote}`.
   - Ask sends the question. Edit sends "Edit only lines a-b of the file: ... Change nothing else." and arms the
-    editor's merge view, so the thread's change shows there to accept or reject. Comment opens the popover to write
-    the first message in.
+    editor's merge view, so the thread's change shows there to accept or reject; its popover opens above the lines,
+    clear of the diff. Comment opens the popover to write the first message in.
   - A dot in its own column left of the line numbers marks each of this pane's threads at its first line (the newest
     one per line), coloured as the pins are; a click opens its popover under those lines.
 - **J.A.R.V.I.S** (Main) is unchanged. Comments on an artefact go to Main through `aiSend` and the agent answers in
@@ -133,5 +137,9 @@ pin or gutter marker it was opened from follows at once.
   the marker.
 - **A threaded mark is resolved, not deleted.** Its pin opens the thread's popover, which has no Delete; Resolve
   greys it out. A mark deleted another way (by hand in `comments.json`) leaves its thread in `btw.json` and the digest.
+- **The page can start threads.** The artefact's own scripts run in the same frame as `review.js`, so they can post
+  the same `save` message with marks of their own, and in a Claude pane each one starts a thread (which may edit
+  files with the pane's flags). Before side threads, such marks went to the main chat. Open only pages from agents
+  you trust in the artefact panel.
 - **J.A.R.V.I.S is not covered.** Hermes has no verified fork mechanism, so comments in J.A.R.V.I.S still go to its
   Main conversation.

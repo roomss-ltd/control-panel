@@ -54,8 +54,8 @@ const asTo = () => AS.ctx?.kind === 'pane' ? (findPane(AS.ctx.session, AS.ctx.pa
 // marks are side threads: a pane's chat whose pane runs Claude (only Claude sessions fork), with btw.js on the page
 const asBtw = () => AS.ctx?.kind === 'pane' && !!window.BTW && findPane(AS.ctx.session, AS.ctx.pane)?.p.kind === 'claude';
 // the marks still to send: open, and not a side thread's (that went to its thread; its popover's "Send to main chat"
-// sends it on)
-const asOpen = () => AS.marks.filter((m) => !m.done && !m.thread);
+// sends it on), nor one whose thread is starting (it goes to the chat only if that fails)
+const asOpen = () => AS.marks.filter((m) => !m.done && !m.thread && !AS.starting.has(m.id));
 function asHead() {
   const el = $('#art-side'), n = asOpen().length, max = document.body.classList.contains('art-max'), open = AS.marks.filter((m) => !m.done).length;
   $('.as-strip span', el).textContent = AS.title;
@@ -155,15 +155,19 @@ async function asDeliver(text) {
 }
 // every mark goes to the chat the moment it's saved; one that couldn't be sent stays open and Send retries it.
 // only: just those marks, by id (a thread's "Send to main chat", a mark whose thread couldn't start), extra after them.
+// true: they went.
 async function asSend(only, extra) {
-  if (AS.sending) return only ? toast('Still sending the last marks: try again in a moment', true) : (AS.again = true);
+  if (AS.sending) {
+    if (only) toast('Still sending the last marks: try again in a moment', true); else AS.again = true;
+    return false;
+  }
   const open = only ? AS.marks.filter((m) => only.includes(m.id)) : asOpen();
-  if (!open.length || !AS.ctx) return;
+  if (!open.length || !AS.ctx) return false;
   AS.sending = true;
   const text = asText(open) + (extra ? '\n\n' + extra : ''), to = asTo();
   let ok = false;
   try { ok = await asDeliver(text); } finally { AS.sending = false; }
-  if (!ok) { AS.again = false; asHead(); return toast(`Couldn't reach ${to}: press Send to try again`, true); }
+  if (!ok) { AS.again = false; asHead(); toast(`Couldn't reach ${to}: press Send to try again`, true); return false; }
   const sent = new Set(open.map((m) => m.id));
   for (const m of AS.marks) if (sent.has(m.id)) m.done = true; // sent: they grey out; the agent's new version comes in on its own
   await asSave();
@@ -171,6 +175,7 @@ async function asSend(only, extra) {
   asHead();
   toast(`Sent to ${to}`);
   if (AS.again) { AS.again = false; asSend(); }
+  return true;
 }
 // your reply on a pin goes to the chat on its own (the mark itself went when it was made)
 async function asReply(id, text) {
@@ -186,19 +191,23 @@ const asFull = (p) => (window.cpHome && /^~(\/|$)/.test(p) ? window.cpHome + p.s
 // a thread's first words: the comment, then what the mark is on (the thread's anchor names the page and any quote)
 const asBtwText = (m) => `${m.text || '(no words: see the mark)'}${m.ask ? ' (a question: answer it, the page needs no change for it)' : ''}\n\n${asWhat(m)} on the page: ${m.target || 'the page'}`;
 // the popover's chat: this pane's, its "Send to main chat" sending the mark as Send does, the thread's answer after it
+// (a promise of whether it went, which the popover shows)
 const asBtwCtx = (id) => ({ key: AS.ctx?.key, session: AS.ctx?.session, pane: AS.ctx?.pane, send: (t) => asSend([id], t) });
 
-// every new mark starts its side thread, then opens the thread's popover at its pin (the answer comes in there). A
-// mark whose thread can't start (say the pane's Claude has no session yet) goes to the chat instead, as before.
-async function asThreads() {
+// someone is writing in a box: the page's own pop (AS.busy), the chat, another thread's popover. A new thread's popover
+// would close the first and take the focus from the others, so then it waits for a click on its pin.
+const asTyping = () => AS.busy || typingIn(document.activeElement);
+// fresh: new marks (already in AS.starting, so no Send takes them meanwhile). Each starts its side thread, then the
+// thread's popover opens at its pin (the answer comes in there). A mark whose thread can't start (say the pane's
+// Claude has no session yet) goes to the chat instead, as before.
+async function asThreads(fresh) {
   const path = AS.path;
-  for (const m of AS.marks.filter((x) => !x.done && !x.thread && !AS.starting.has(x.id))) {
-    AS.starting.add(m.id);
+  for (const m of fresh) {
     const anchor = { path: asFull(path), kind: 'mark', markId: m.id, ...(m.quote ? { quote: m.quote } : {}) };
     const t = await BTW.start(anchor, asBtwText(m), asBtwCtx(m.id)).catch((e) => { toast(`No side thread (${e.message}): sending it to the chat`); return null; });
     AS.starting.delete(m.id);
     if (path !== AS.path) return;
-    if (!t) { await asSend([m.id]); continue; }
+    if (!t) { await asSend([m.id]); asHead(); continue; } // not sent either: the header's Send has it
     AS.threads[t.id] = t;
     const mk = AS.marks.find((x) => x.id === m.id);
     if (!mk) continue; // deleted while it started: the thread runs on, on no mark
@@ -206,7 +215,8 @@ async function asThreads() {
     await asSave();
     asShow();
     asPins();
-    asPost({ op: 'show', id: m.id }); // review.js answers with 'open' and the pin's rect
+    asHead();
+    if (!asTyping()) asPost({ op: 'show', id: m.id }); // review.js answers with 'open' and the pin's rect
   }
 }
 // a threaded pin was clicked (review.js 'open', with the pin's rect in the page's viewport): its popover there
@@ -415,11 +425,15 @@ else {
     if (m.op === 'load') return asLoad();
     if (m.op === 'save') {
       asFromPage(m.comments);
+      const reply = typeof m.reply === 'string', btw = !reply && asBtw();
+      // side threads: the new marks are starting from now, before the header counts what Send would send
+      const fresh = btw ? AS.marks.filter((x) => !x.done && !x.thread && !AS.starting.has(x.id)) : [];
+      for (const x of fresh) AS.starting.add(x.id);
       asHead();
       if (!$('#art-side .as-list').hidden) asList();
       await asSave();
-      if (typeof m.reply === 'string') return asReply(m.reply, String(m.text || '').trim()); // a reply on a pin: just that
-      return asBtw() ? asThreads() : asSend();
+      if (reply) return asReply(m.reply, String(m.text || '').trim()); // a reply on a pin: just that
+      return btw ? asThreads(fresh) : asSend();
     }
     if (m.op === 'open') return asOpenThread(m.id, m.rect);
     if (m.op === 'busy') { AS.busy = !!m.busy; if (!AS.busy && AS.pending) asReload(); return; }

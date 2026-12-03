@@ -195,15 +195,19 @@
     try { return (await post(path, body)).thread; } catch (e) { if (P) { P.err = e.message; paintStatus(); } }
   }
 
-  // sendMain hands the thread to the main chat: the comment and the latest reply, as the owner's message
-  function sendMain() {
+  // sendMain hands the thread to the main chat: the comment and the latest reply, as the owner's message. ctx.send
+  // answering false (or a promise of false, or throwing) means it did not go, and the status says so.
+  async function sendMain() {
     if (gone()) return close();
     if (!canSend()) return;
-    const first = P.items.find((it) => it.k === 'user')?.text || '';
-    const last = P.thread?.last || [...P.items].reverse().find((it) => it.k === 'text')?.text || '';
-    P.ctx.send(`From a side thread on ${where(P.anchor)}:\n\n> ${first.replace(/\n/g, '\n> ')}\n\n${last}`);
-    P.err = '';
-    P.el.querySelector('.btw-status').textContent = 'Sent to the main chat.';
+    const p = P, first = p.items.find((it) => it.k === 'user')?.text || '';
+    const last = p.thread?.last || [...p.items].reverse().find((it) => it.k === 'text')?.text || '';
+    const text = `From a side thread on ${where(p.anchor)}:\n\n> ${first.replace(/\n/g, '\n> ')}\n\n${last}`;
+    let ok;
+    try { ok = await p.ctx.send(text); } catch { ok = false; }
+    if (P !== p) return;
+    p.err = ok === false ? 'Not sent to the main chat: try again' : '';
+    if (ok === false) paintStatus(); else p.el.querySelector('.btw-status').textContent = 'Sent to the main chat.';
   }
 
   function close() {
