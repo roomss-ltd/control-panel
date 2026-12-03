@@ -163,7 +163,7 @@ default `claude`), `DOCKER_HOST` (a `unix://` socket for the chats' Docker stack
 go vet ./... && gofmt -l . | grep -v novnc    # nothing should print
 go test .                                      # the Go suite, a few minutes
 go test -run 'TestPIN|TestLockout' .          # a targeted run
-node --test lib_test.js sheet_test.js components_test.js rich_test.js html_test.js code_test.js replay_test.js
+node --test lib_test.js sheet_test.js components_test.js rich_test.js html_test.js code_test.js replay_test.js btw-wire_test.js
 ```
 
 The Go tests inject fakes for zellij, Hermes, `gh`, `aws`, `claude` and Docker where they need them. Four of them drive a real shared Chromium

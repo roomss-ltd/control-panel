@@ -77,7 +77,7 @@ pane}` or `{kind:'main'}` (the old `thread` kind is gone with the threads). Leav
  replies?: [{by: 'owner'|'agent', text, at}]}
 ```
 
-`thread` is unused in this version (comment threads use it later).
+`thread` holds the id of the mark's btw thread, in a Claude pane ([btw.md](btw.md) § Where threads start).
 
 - **Replies.** A pin's pop lists the mark's replies (as text, never HTML) and has a reply box. An owner reply is
   appended to the mark, saved, and sent to the chat as `[Reply on the artefact "…"]`, quoting the mark. Pins carry a
@@ -86,8 +86,9 @@ pane}` or `{kind:'main'}` (the old `thread` kind is gone with the threads). Leav
   appending `{"by":"agent","text":"…","at":"<ISO time>"}` to that mark's `replies` in `<page>.comments.json`,
   keeping every other field.
 - **Ask.** Select text with no tool in hand: the bar offers Comment, **Ask** and Copy. Ask is one click: a
-  highlight mark with the quote, `ask: true` and the text "Explain this passage.", saved and sent at once. The
-  message tells the agent it is a question to answer on the page.
+  highlight mark with the quote, `ask: true` and the text "Explain this passage.". In J.A.R.V.I.S it is saved and
+  sent at once, and the message tells the agent it is a question to answer on the page; in a Claude pane it starts
+  a side thread instead ([btw.md](btw.md)).
 - **Live comments.** Every 1.5 s the panel HEADs the page (a changed page reloads at the same scroll) and, while the
   marks file exists, the marks file. A change is fetched, merged and handed to the page
   (`{type:'cp-comments', op:'loaded'}`), so an agent's reply shows in an open pop within about 1.5 s, without a
