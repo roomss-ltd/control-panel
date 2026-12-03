@@ -156,9 +156,12 @@
 .rp-err { color: #b91c1c; background: #fef2f2; }
 .rp-errt { color: #b91c1c; }
 .rp-q1 { padding: 0.125rem 0; color: #4b5563; }
-.rp-mem { width: 100%; border-collapse: collapse; }
-.rp-mem th { text-align: left; padding: 0.375rem 0.5rem; color: var(--muted); font-size: 0.6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid #e5e7eb; }
-.rp-mem td { padding: 0.4375rem 0.5rem; border-bottom: 1px solid #f3f4f6; vertical-align: top; }
+/* The card sits in a chat bubble (.md), whose generic table rules (a dark header band, column borders, a rounded
+   frame, the even-row tint) outrank a bare .rp-mem; the .rp prefix and the tbody/tr steps beat them, so the white
+   card keeps plain lines. */
+.rp .rp-mem { display: table; width: 100%; max-width: none; margin: 0; border-collapse: collapse; border-radius: 0; box-shadow: none; overflow: visible; font-size: inherit; line-height: inherit; }
+.rp .rp-mem thead tr > th { background: none; border: 0; border-bottom: 1px solid #e5e7eb; text-align: left; padding: 0.375rem 0.5rem; color: var(--muted); font-size: 0.6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.rp .rp-mem tbody tr > td { background: none; border: 0; border-bottom: 1px solid #f3f4f6; padding: 0.4375rem 0.5rem; vertical-align: top; }
 .rp-mem td:first-child { width: 5rem; } .rp-mem td:nth-child(2) { width: 9rem; } .rp-mem td:last-child { width: 4rem; text-align: right; }
 .rp-tq { margin-left: 0.25rem; background: #eff6ff !important; color: #1d4ed8 !important; }
 
