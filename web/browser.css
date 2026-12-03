@@ -388,6 +388,8 @@ body.br-resizing-y, body.br-resizing-y * { cursor: ns-resize !important; user-se
 .br.narrow .br-tab:not(.on) { flex-basis: 7.5rem; }
 .br.narrow .br-dev { height: 45%; }
 .br.narrow .br-filter { width: 8rem; }
+.br.narrow .br-dev-h { overflow-x: auto; scrollbar-width: none; } /* tabs, filter and actions: a strip, not off the screen */
+.br.narrow .br-ls { max-width: 6rem; } /* the source column leaves the message room to wrap by words */
 .br.narrow [data-act="devsend"] span { display: none; }
 .br.narrow.agents .br-main { flex-direction: column; }
 .br.narrow.agents .br-rail { width: auto; display: flex; gap: 0.5rem; overflow-x: auto; overflow-y: hidden; border-right: 0; border-bottom: 1px solid var(--border); flex: 0 0 auto; }

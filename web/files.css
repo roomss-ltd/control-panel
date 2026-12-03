@@ -367,7 +367,7 @@ textarea.fm-in { height: auto; padding: 0.5625rem 0.6875rem; font: 0.84375rem/1.
 .fm.narrow .fm-places { order: 9; flex-basis: 100%; overflow-x: auto; scrollbar-width: none; }
 .fm.narrow .fm-places + .vsep { display: none; }
 .fm.narrow .fm-q { width: auto; padding: 0 0.5rem; }
-.fm.narrow .fm-body { grid-template-columns: minmax(0, 1fr); position: relative; }
+.fm.narrow .fm-body { grid-template-columns: minmax(0, 1fr); position: relative; overflow: clip; } /* the viewer waits off to the right: no sideways page */
 .fm.narrow .fm-tree { border-right: 0; }
 .fm.narrow .fm-rz { display: none; }
 .fm.narrow .fm-groups { position: absolute; inset: 0; z-index: 5; background: var(--bg); transform: translateX(100%); visibility: hidden; transition: transform .22s cubic-bezier(.23, 1, .32, 1), visibility 0s .22s; }

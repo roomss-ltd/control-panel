@@ -262,7 +262,10 @@ function aiRender(jump) {
     if (AI.conn) { // the control room (ai-control.js) redraws when its data changes, so its fields keep focus
       const ck = AIC.v + ':' + AIC.tab + ':' + (AIC.tab === 'overview' ? JSON.stringify([AI.state, AI.google, AI.tg, AI.models]) : '');
       const typing = conns.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
-      if (conns.dataset.k !== ck && !typing) { conns.innerHTML = aicHTML(); aicAfter(conns); conns.dataset.k = ck; }
+      if (conns.dataset.k !== ck && !typing) {
+        conns.innerHTML = aicHTML(); aicAfter(conns); conns.dataset.k = ck;
+        $('.aic-t[aria-selected="true"]', conns)?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); // a phone's tab strip scrolls: the selected tab stays in sight
+      }
       return;
     }
     if (AI.tab === 'files') { // its search stays put (and keeps focus) while the list under it redraws
