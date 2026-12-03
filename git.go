@@ -1,9 +1,12 @@
 package main
 
 import (
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 // This file answers "which repository and branch is this directory in?" by reading .git directly, which is
@@ -28,7 +31,7 @@ func gitInfo(dir string) GitInfo {
 			g := GitInfo{Root: d, Repo: filepath.Base(d)}
 			gitdir := dot
 			if !fi.IsDir() {
-				b, _ := os.ReadFile(dot)
+				b, _ := readSmall(dot)
 				p, ok := strings.CutPrefix(strings.TrimSpace(string(b)), "gitdir: ")
 				if !ok {
 					return GitInfo{}
@@ -41,7 +44,7 @@ func gitInfo(dir string) GitInfo {
 					g.Repo = filepath.Base(filepath.Dir(main))
 				}
 			}
-			head, _ := os.ReadFile(filepath.Join(gitdir, "HEAD"))
+			head, _ := readSmall(filepath.Join(gitdir, "HEAD"))
 			h := strings.TrimSpace(string(head))
 			if ref, ok := strings.CutPrefix(h, "ref: refs/heads/"); ok {
 				g.Branch = trunc(ref, 120)
@@ -55,4 +58,19 @@ func gitInfo(dir string) GitInfo {
 		}
 	}
 	return GitInfo{}
+}
+
+// readSmall reads up to 64 KiB of a small regular file in a folder another local user may write (a pane's cwd or
+// any folder above it, such as /tmp): the open never blocks and anything but a regular file is refused, so a planted
+// FIFO cannot hang the caller and /dev/zero or a huge sparse file cannot exhaust memory.
+func readSmall(p string) ([]byte, error) {
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, errors.New("not a file")
+	}
+	return io.ReadAll(io.LimitReader(f, 64<<10))
 }

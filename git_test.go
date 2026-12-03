@@ -3,7 +3,9 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestGitInfo(t *testing.T) {
@@ -28,5 +30,24 @@ func TestGitInfo(t *testing.T) {
 	}
 	if g := gitInfo(root); g != (GitInfo{}) {
 		t.Fatalf("no repo = %+v", g)
+	}
+}
+
+func TestGitInfoPlantedFIFONeverHangs(t *testing.T) {
+	shared := t.TempDir() // a folder another user can write, above the pane's cwd
+	if err := syscall.Mkfifo(filepath.Join(shared, ".git"), 0o600); err != nil {
+		t.Skip("no mkfifo:", err)
+	}
+	sub := filepath.Join(shared, "x")
+	os.Mkdir(sub, 0o755)
+	done := make(chan GitInfo, 1)
+	go func() { done <- gitInfo(sub) }()
+	select {
+	case g := <-done:
+		if g != (GitInfo{}) {
+			t.Errorf("fifo .git = %+v", g)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("gitInfo hung on a fifo .git")
 	}
 }
