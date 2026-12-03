@@ -160,9 +160,10 @@ the active tab in a browser tab and close it. Drag the panel's left edge to resi
 - Closing a tab with unsaved edits asks first (the code editor asks in its own bar: Save and close, Discard,
   Cancel).
 - Keyboard: Alt+] and Alt+[ (Ctrl+Tab where the browser lets a page have it) cycle the tabs while focus is in the
-  panel; the tabs are a `tablist` with arrows, Home, End and Delete on a tab. Esc in the panel never closes the
-  chat.
-- On a phone the panel is full screen and the tab strip scrolls sideways.
+  panel, an HTML page's frame included (its review layer passes the two keys on, and that is all it can ask); the
+  tabs are a `tablist` with arrows, Home, End and Delete on a tab. A click in a document leaves the focus off the
+  chat box, so PageDown and the arrows scroll it. Esc in the panel never closes the chat.
+- On a phone the panel is full screen and the tab strip scrolls sideways; hidden, its strip pushes the chat aside.
 - J.A.R.V.I.S's artefact panel and a split-view tile keep their own ways: J.A.R.V.I.S opens a page in the artefact
   panel alone, and a tile shows a file in its own preview pane.
 

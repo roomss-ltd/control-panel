@@ -336,6 +336,14 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
   });
   root.addEventListener('click', (e) => { const pin = e.target.closest('.pin'); if (pin) show(+pin.dataset.i); });
   addEventListener('resize', draw);
+  // Alt+] and Alt+[ go to the next and previous tab beside the chat (sidetabs.js), as they do outside this frame;
+  // not while typing in one of the page's own fields
+  addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (!e.altKey || e.ctrlKey || e.metaKey || (e.code !== 'BracketRight' && e.code !== 'BracketLeft') || t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return;
+    e.preventDefault();
+    parent.postMessage({ cpSideTab: e.code === 'BracketRight' ? 1 : -1 }, '*');
+  }, true);
   let st = 0;
   addEventListener('scroll', () => { clearTimeout(st); st = setTimeout(() => post({ op: 'scrolled', y: scrollY }), 150); }, { passive: true });
 

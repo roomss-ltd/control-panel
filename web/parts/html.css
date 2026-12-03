@@ -20,9 +20,8 @@ figure.cpc-snap, figure.cpc-artifact { flex: none; border-radius: 1rem; backgrou
 @media (hover: none) { .snap-x kbd { display: none; } }
 @media (max-width: 599px) { .snap-h .btn { padding: 0.25rem 0.5rem; } .snap-h .btn:not([data-snap="side"]) { font-size: 0; gap: 0; } .snap-h .btn .i { width: 1rem; height: 1rem; } }
 
-/* artifact: title, who and when, comments, Open; the note and path; the page at a quarter scale */
+/* artifact: its type, title, who and when, comments, Open, Download; the note and path; the page at a quarter scale */
 .cpa-h { display: flex; align-items: center; gap: 0.625rem; padding: 0.75rem 0.75rem 0.5rem 1rem; }
-.cpa-h > .i { flex: none; width: 1.125rem; height: 1.125rem; color: #b8a6ff; }
 .cpa-t { flex: 1; min-width: 0; display: grid; }
 .cpa-t b { font-size: 0.875rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cpa-t span { font-size: 0.75rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

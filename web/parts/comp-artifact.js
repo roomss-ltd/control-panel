@@ -1,6 +1,6 @@
 'use strict';
-// cp:artifact (and bare ```artifact in J.A.R.V.I.S) — a page handed over for review. The card shows its title, who
-// made it, the note, the path, how long ago it changed, a live preview at a quarter scale and how many comments it
+// cp:artifact (and bare ```artifact in J.A.R.V.I.S) — a page handed over for review. The card shows its type, title,
+// who made it, the note, the path, how long ago it changed, a live preview at a quarter scale and how many comments it
 // has (<page>.comments.json); Open puts it beside the chat in the artefact panel (artside.js), where the owner marks
 // it up and the agent answers on the page. A new card opens itself once per page: when its message is under a
 // minute old and its chat is on screen. A path that is not HTML opens in the file viewer (cpOpenFile) or the Files
@@ -37,11 +37,12 @@
     async mount(el, data, ctx) {
       const p = abs(String(data.path), ctx), name = p.split('/').pop(), title = data.title || name, html = isHTML(p);
       el.querySelector('.cpc-ph')?.remove(); // the registry's placeholder label; its <template> of the source stays
-      el.insertAdjacentHTML('beforeend', `<div class="cpa-h">${ic(html ? 'pen-tool' : 'file')}<div class="cpa-t"><b>${esc(title)}</b>` +
+      el.insertAdjacentHTML('beforeend', `<div class="cpa-h">${fxBadge(name)}<div class="cpa-t"><b>${esc(title)}</b>` +
         `<span>${esc([data.by, 'updated …'].filter(Boolean).join(' · '))}</span></div>` +
-        `<span class="cpa-n" hidden></span><button type="button" class="btn sm primary" data-cpa>${ic('chat-round-dots')}Open</button></div>` +
+        `<span class="cpa-n" hidden></span><button type="button" class="btn sm primary" data-cpa>${ic('chat-round-dots')}Open</button>` +
+        `<a class="icon-btn ghost sm cpa-dl" href="${fmRaw(p, 1)}" download title="Download" aria-label="Download ${esc(name)}">${ic('download2')}</a></div>` +
         (data.note ? `<div class="cpa-note">${esc(data.note)}</div>` : '') +
-        `<div class="cpa-p" title="${esc(p)}">${esc(p)}</div>` +
+        `<div class="cpa-p" title="${esc(p)}">${esc(tilde(p))}</div>` +
         (html ? `<button type="button" class="cpa-v" data-cpa aria-label="Open ${esc(title)}"></button>` : ''));
       el.addEventListener('click', (e) => { if (e.target.closest('[data-cpa]')) open(p, title, ctx); });
       // the page's folder says whether it is there, when it changed and whether it has marks, in one call (a probe of
@@ -52,7 +53,7 @@
       const ent = (n) => ls?.entries?.find((e) => e.name === n && !e.dir);
       const page = ent(name), mtime = page?.mtime || 0;
       el.querySelector('.cpa-t span').textContent = [data.by, rel ? 'not an absolute path' : !ls ? "can't be read" : !page ? 'not found' : 'updated ' + ago(mtime)].filter(Boolean).join(' · ');
-      if (!page) return el.querySelector('.cpa-v')?.remove();
+      if (!page) return el.querySelectorAll('.cpa-v, .cpa-dl').forEach((n) => n.remove());
       el.querySelector('.cpa-v')?.insertAdjacentHTML('beforeend', `<iframe sandbox="allow-scripts" src="${esc(fmRaw(p))}" loading="lazy" tabindex="-1" title="${esc(title)}"></iframe>`);
       const notes = html && ent(name + '.comments.json') ? await fetch(fmRaw(p + '.comments.json'), { credentials: 'same-origin', cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null;
       const marks = Array.isArray(notes?.comments) ? notes.comments : [], n = el.querySelector('.cpa-n');

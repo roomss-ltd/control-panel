@@ -5,8 +5,8 @@
 // closing the last tab closes the panel. Each chat (pane key) has its own tabs, and what they are (kind, path, title:
 // never their content) is kept per chat in localStorage ('sideTabs'), so a reload brings them back.
 // Hooks: artSide (artside.js) and cpOpenFile (viewer.js) hand their opens to SIDETABS.art and SIDETABS.file, and the
-// replay part its large view to SIDETABS.hold, and app.js's click handler leaves the focus a tab took (no jump back to
-// the chat box). J.A.R.V.I.S's artefact and a split-view tile (EMBED) keep the old ways.
+// replay part its large view to SIDETABS.hold, and app.js's click handler leaves a click in the panel alone (no jump
+// back to the chat box). J.A.R.V.I.S's artefact and a split-view tile (EMBED) keep the old ways.
 // It reads app.js's D four times a second, as artside.js does, to follow the chat on screen.
 // A tab stays alive while hidden (its DOM, laid out but invisible: scroll, cursor, unsaved edits, playback), except:
 // - the artefact: artside.js holds one page at a time (AS), so only the last artefact shown is alive. Another one, or
@@ -232,14 +232,22 @@
       if (b.dataset.mode) return fmMode(t.fm, b.dataset.mode); // Markdown: Preview / Split / Source; CSV: Table / Source
     }
     // Alt+] and Alt+[ go to the next and previous tab (Ctrl+Tab too where the browser lets a page have it), from
-    // anywhere while the panel shows: in it (but on the artefact's page, a frame whose keys never reach us), on the
-    // page around it, or in the chat box (where a Mac's Option+] and Option+[ quotes are not typed then); never in
-    // another field or a dialog. On a tab, the arrows, Home, End and Delete, as in any tab list.
+    // anywhere while the panel shows: in it, on the page around it, or in the chat box (where a Mac's Option+] and
+    // Option+[ quotes are not typed then); never in another field or a dialog. On a tab, the arrows, Home, End and
+    // Delete, as in any tab list. The artefact's page is a frame whose keys never reach us: its review layer
+    // (review.js) passes those two on as {cpSideTab: 1 | -1}, which can only move to the next or previous tab, and
+    // only while the frame holds the focus (as a real key in it implies): the page's own scripts can post it too,
+    // and must never take the focus from the chat box or anywhere else.
     document.addEventListener('keydown', (e) => {
       const t = e.target;
       if (!el || el.hidden || !el.contains(t) && ($('dialog[open]') || typingIn(t) && t.id !== 'dr-text')) return;
       onKey(e);
     }, true); // ahead of the viewers' and the editor's own keys
+    addEventListener('message', (e) => {
+      const d = e.data?.cpSideTab, f = el && !el.hidden && $('.st-art .as-f', el), set = sets.get(shown);
+      if (!f || e.source !== f.contentWindow || document.activeElement !== f || (d !== 1 && d !== -1) || !set?.tabs.length || active()?.kind !== 'art') return;
+      go(stStep(set, d), true);
+    });
     function onKey(e) {
       const set = sets.get(shown);
       if (!set?.tabs.length) return;
