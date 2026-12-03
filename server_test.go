@@ -162,6 +162,10 @@ func TestLoginFlowAndCookieFlags(t *testing.T) {
 		t.Fatalf("wrong PIN: %d", r.StatusCode)
 	}
 	resp := e.do(t, "POST", "/api/login", `{"pin":"482913"}`, jwt)
+	var in struct{ Home string }
+	if json.NewDecoder(resp.Body).Decode(&in); in.Home != e.s.cfg.home || in.Home == "" { // the app expands ~ from it at once
+		t.Errorf("login answered home %q, want %q", in.Home, e.s.cfg.home)
+	}
 	sc := resp.Header.Get("Set-Cookie")
 	for _, flag := range []string{"cp_session=", "HttpOnly", "Secure", "SameSite=Strict", "Path=/"} {
 		if !strings.Contains(sc, flag) {

@@ -90,7 +90,6 @@
       el.addEventListener('click', onClick);
       el.addEventListener('mousedown', (e) => { if (e.button === 1 && e.target.closest('.st-tw')) e.preventDefault(); }); // no autoscroll
       el.addEventListener('auxclick', (e) => { const w = e.button === 1 && e.target.closest('.st-tw'); if (w) close(tabAt(w)); });
-      el.addEventListener('keydown', onKey, true);
       // the panel covers nothing: an Esc in it never reaches app.js's, which would close the chat (in the bubble phase,
       // after the editor and the viewers had theirs)
       el.addEventListener('keydown', (e) => { if (e.key === 'Escape') e.stopPropagation(); });
@@ -233,8 +232,14 @@
       if (b.dataset.mode) return fmMode(t.fm, b.dataset.mode); // Markdown: Preview / Split / Source; CSV: Table / Source
     }
     // Alt+] and Alt+[ go to the next and previous tab (Ctrl+Tab too where the browser lets a page have it), from
-    // anywhere in the panel but the artefact's page (a frame: its keys never reach us); on a tab, the arrows, Home,
-    // End and Delete, as in any tab list
+    // anywhere while the panel shows: in it (but on the artefact's page, a frame whose keys never reach us), on the
+    // page around it, or in the chat box (where a Mac's Option+] and Option+[ quotes are not typed then); never in
+    // another field or a dialog. On a tab, the arrows, Home, End and Delete, as in any tab list.
+    document.addEventListener('keydown', (e) => {
+      const t = e.target;
+      if (!el || el.hidden || !el.contains(t) && ($('dialog[open]') || typingIn(t) && t.id !== 'dr-text')) return;
+      onKey(e);
+    }, true); // ahead of the viewers' and the editor's own keys
     function onKey(e) {
       const set = sets.get(shown);
       if (!set?.tabs.length) return;
@@ -243,7 +248,7 @@
         : e.altKey && !e.ctrlKey && !e.metaKey && (e.code === 'BracketRight' || e.code === 'BracketLeft') ? (e.code === 'BracketRight' ? 1 : -1)
           : onTab && (e.key === 'ArrowRight' || e.key === 'ArrowLeft') ? (e.key === 'ArrowRight' ? 1 : -1) : 0;
       const to = d ? stStep(set, d) : onTab && e.key === 'Home' ? set.tabs[0].path : onTab && e.key === 'End' ? set.tabs.at(-1).path : '';
-      if (to) { e.preventDefault(); e.stopPropagation(); return go(to, true); }
+      if (to) { e.preventDefault(); e.stopPropagation(); return go(to, el.contains(e.target)); } // the chat box keeps its focus
       if (onTab && e.key === 'Delete') { e.preventDefault(); close(tabAt(e.target)); }
     }
     // the drag handle on the panel's left edge, as the artefact panel's (artside.js asGrip): past the edges it goes

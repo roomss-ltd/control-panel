@@ -549,7 +549,7 @@ func (s *server) pinError(w http.ResponseWriter, err error) bool {
 // ---- auth endpoints ----
 
 // login handles POST /api/login: it checks the PIN (counting failures towards the lockout) and sets the session
-// cookie.
+// cookie. It answers with home, as /api/me does.
 func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	var body struct{ PIN string }
 	readJSON(r, &body)
@@ -560,7 +560,7 @@ func (s *server) login(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{Name: "cp_session", Value: tok, Path: "/", HttpOnly: true,
 		Secure: true, SameSite: http.SameSiteStrictMode, MaxAge: int(sessionIdle.Seconds())})
 	s.audit.add("login", identity(r), clientIP(r))
-	writeJSON(w, 200, map[string]any{"ok": true})
+	writeJSON(w, 200, map[string]any{"ok": true, "home": s.cfg.home}) // home as /api/me gives it: the app starts without asking again
 }
 
 // logout handles POST /api/logout: it ends the session and clears the cookie.

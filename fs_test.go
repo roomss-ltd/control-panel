@@ -4,8 +4,10 @@ import (
 	"bufio"
 	"bytes"
 	"compress/gzip"
+	"encoding/base64"
 	"encoding/json"
 	"io"
+	"maps"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -133,6 +135,45 @@ func TestFsRawServesRangesAndSandboxesHTML(t *testing.T) {
 	}
 	if c := f.call(t, "GET", "/api/fs/raw?path=~", nil, nil); c != 400 {
 		t.Fatalf("raw of a folder: %d", c)
+	}
+}
+
+func TestFsRawShowsAPageWithThePicturesBesideIt(t *testing.T) {
+	f := newFsEnv(t)
+	png := "\x89PNG\r\n\x1a\n0123"
+	writeFile(t, filepath.Join(f.home, "out", "chart.png"), png)
+	writeFile(t, filepath.Join(f.home, "out", "img", "my pic.png"), png)
+	writeFile(t, filepath.Join(f.home, "out", "s.css"), "b{color:red}")
+	writeFile(t, filepath.Join(f.home, "out", "notes.txt"), "secret")
+	writeFile(t, filepath.Join(f.home, "secret.png"), png)
+	page := `<img src="chart.png" alt="Chart"><IMG alt=x SRC='img/my%20pic.png'><link rel="stylesheet" href="s.css">` +
+		`<img src="../secret.png"><img src="notes.txt"><img src="https://x.test/a.png"><img src="` + f.home + `/secret.png">` +
+		`<a href="chart.png">a link stays</a><link rel="canonical" href="chart.png"><img data-src="chart.png">`
+	writeFile(t, filepath.Join(f.home, "out", "page.html"), page)
+	data := `"data:image/png;base64,` + base64.StdEncoding.EncodeToString([]byte(png)) + `"`
+	get := func(extra string, hdr map[string]string) string {
+		h := f.authed(f.tok)
+		maps.Copy(h, hdr)
+		r := f.do(t, "GET", "/api/fs/raw?path="+q(f.home+"/out/page.html")+extra, "", h)
+		b, _ := io.ReadAll(r.Body)
+		return string(b)
+	}
+	want := `<img src=` + data + ` alt="Chart"><IMG alt=x SRC=` + data + `><link rel="stylesheet" href="data:text/css;base64,` +
+		base64.StdEncoding.EncodeToString([]byte("b{color:red}")) + `">` + strings.TrimPrefix(page, `<img src="chart.png" alt="Chart"><IMG alt=x SRC='img/my%20pic.png'><link rel="stylesheet" href="s.css">`)
+	for _, c := range []struct {
+		extra string
+		hdr   map[string]string
+	}{{"&review=1", nil}, {"", map[string]string{"Sec-Fetch-Dest": "iframe"}}, {"", map[string]string{"Sec-Fetch-Dest": "document"}}} {
+		if got := get(c.extra, c.hdr); !strings.HasPrefix(got, want) {
+			t.Errorf("%s %v served\n%s\nwant\n%s", c.extra, c.hdr, got, want)
+		}
+	}
+	// read (the editor's fetch) or downloaded: the bytes as they are
+	if got := get("", map[string]string{"Sec-Fetch-Dest": "empty"}); got != page {
+		t.Errorf("a read got %q", got)
+	}
+	if got := get("&dl=1", map[string]string{"Sec-Fetch-Dest": "document"}); got != page {
+		t.Errorf("a download got %q", got)
 	}
 }
 
@@ -538,5 +579,36 @@ func TestFsTimingKeepsALineAnOpen(t *testing.T) {
 	var got map[string]any
 	if err := json.Unmarshal(bytes.TrimSpace(b), &got); err != nil || got["ms"] != 812.0 || got["ext"] != "xlsx" || got["narrow"] != true {
 		t.Fatalf("%v %s", err, b)
+	}
+}
+
+// What a page never brings in: a link named like a picture (it could stand for any file beside it), anything under a
+// hidden folder, and, for a page at the top of home (a Files root), nothing at all.
+func TestFsRawPageInliningRefusesLinksHiddenAndRoots(t *testing.T) {
+	f := newFsEnv(t)
+	png := "\x89PNG\r\n\x1a\n0123"
+	writeFile(t, filepath.Join(f.home, "out", "notes.txt"), "secret")
+	writeFile(t, filepath.Join(f.home, "out", ".hidden", "a.png"), png)
+	writeFile(t, filepath.Join(f.home, "out", "ok.png"), png)
+	if err := os.Symlink(filepath.Join(f.home, "out", "notes.txt"), filepath.Join(f.home, "out", "x.png")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.home, "top.png"), png)
+	page := `<img src="x.png"><img src=".hidden/a.png"><img src="ok.png">`
+	writeFile(t, filepath.Join(f.home, "out", "page.html"), page)
+	writeFile(t, filepath.Join(f.home, "page.html"), `<img src="top.png">`)
+	get := func(path string) string {
+		h := f.authed(f.tok)
+		h["Sec-Fetch-Dest"] = "iframe"
+		r := f.do(t, "GET", "/api/fs/raw?path="+q(path), "", h)
+		b, _ := io.ReadAll(r.Body)
+		return string(b)
+	}
+	got := get(f.home + "/out/page.html")
+	if !strings.HasPrefix(got, `<img src="x.png"><img src=".hidden/a.png"><img src="data:image/png;base64,`) || strings.Contains(got, base64.StdEncoding.EncodeToString([]byte("secret"))) {
+		t.Errorf("served %q", got)
+	}
+	if got := get(f.home + "/page.html"); got != `<img src="top.png">` {
+		t.Errorf("a page at the top of home inlined: %q", got)
 	}
 }
