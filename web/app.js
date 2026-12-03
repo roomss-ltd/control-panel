@@ -1189,7 +1189,7 @@ function findPane(session, id) {
 const coarse = matchMedia('(pointer: coarse)').matches;
 const D = { key: null, session: '', pane: -1, mode: 'chat', es: null, got: false, items: [], before: 0, title: '', root: '', seen: 0, q: '', pick: null,
   view: null, cols: 0, rows: 0, state: '', fit: !coarse, openTools: new Set(), ended: false, stale: false, files: [], sending: false };
-const F = { open: false, list: null, root: '', filter: 'all', path: '', file: null, timer: 0 };
+const F = { open: false, list: null, root: '', filter: 'all', path: '', timer: 0 };
 // the Files panel lists the documents a session made (HTML, Markdown), not code or Claude's own memory files
 const isDoc = (p) => /\.(md|markdown|html?)$/i.test(p) && !p.includes('/.claude/projects/');
 const isHTML = (p) => /\.html?$/i.test(p);
@@ -1597,7 +1597,7 @@ function chatHTML(p, c = D) {
     if (t.work.length) {
       const live = (working && n >= openFrom) || (last && t.final < 0); // the turn in progress stays open, as a live trace
       // a finished turn's messages that carry a component (```cp:…) stay out of the fold, after it: what it drew is
-      // meant to be seen
+      // meant to be seen (and when they were all its work, there is no fold at all)
       const shown = live ? [] : t.work.filter((i) => items[i].k === 'text' && /^`{3,}cp:/m.test(items[i].text || ''));
       const work = shown.length ? t.work.filter((i) => !shown.includes(i)) : t.work;
       const body = workHTML(work, changed, live ? CHUNK : '');
@@ -1608,7 +1608,7 @@ function chatHTML(p, c = D) {
         const id = 'turn-' + (t.work.map((i) => items[i].id).find(Boolean) || t.work[0]);
         const took = t.worked >= 0 ? items[t.worked].text : '';
         const label = [nt && plural(nt, 'tool call'), nm && plural(nm, 'message')].filter(Boolean).join(', ');
-        h += `<details class="fold"${opened(id)} data-id="${esc(id)}"><summary>${ic('angle-right')}<span>${esc(label || took || 'Thought')}</span>` +
+        if (work.length) h += `<details class="fold"${opened(id)} data-id="${esc(id)}"><summary>${ic('angle-right')}<span>${esc(label || took || 'Thought')}</span>` +
           `${label && took ? `<span class="faint">· ${esc(took)}</span>` : ''}</summary><div class="fold-b">${body}</div></details>`;
         for (const i of shown) h += textMsg(items[i], i, fresh(i));
       }
@@ -3308,7 +3308,7 @@ function closePreview() {
   // the viewer's own teardown (a PDF's document, a sheet's worker, an editor); unsaved edits it keeps, and false
   // keeps the pane open (a code editor's)
   if (!F.path || $('#dr-preview').cpClose?.() === false) return;
-  Object.assign(F, { path: '', file: null });
+  F.path = '';
   $('#dr-preview').hidden = true;
   $('#dr-preview').innerHTML = '';
   renderFilesPanel();

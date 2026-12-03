@@ -148,7 +148,10 @@ only called with valid data. Actions use attributes that one global click handle
 Open targets: `pane:<session>:<pane>` (that chat), `file:<path>[#L<from>[-<to>]]` (`window.cpOpenFile` when it
 exists, else the Files page), `page:<res|ci|term|files|browser|ai>` or the bare page name,
 `control:<overview|memory|skills|tools|mcp|jobs|logs>` (J.A.R.V.I.S only) and `url:<https://…>`.
-`CPC.abs(path, ctx)` resolves `~/`, absolute and repository-relative paths.
+`CPC.abs(path, ctx)` resolves `~/`, absolute and repository-relative paths. J.A.R.V.I.S has no repository (its
+`ctx.cwd` is empty), so a relative path stays relative there: `cp:code` needs an absolute or `~/` path in
+J.A.R.V.I.S, and the gallery's two repository-relative `cp:code` examples draw as error cards in `#ai`
+([code.md](code.md)).
 
 The open dispatcher is the last line of defence, because a part may pass model data through unchecked. It keeps one
 table of these five kinds, each with its own check, and refuses everything else, logging each refused target once

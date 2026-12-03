@@ -42,7 +42,7 @@
       el.insertAdjacentHTML('beforeend', `<div class="cpa-h">${ic(html ? 'pen-tool' : 'file')}<div class="cpa-t"><b>${esc(title)}</b>` +
         `<span>${esc([data.by, 'updated …'].filter(Boolean).join(' · '))}</span></div>` +
         `<span class="cpa-n" hidden></span><button type="button" class="btn sm primary" data-cpa>${ic('chat-round-dots')}Open</button></div>` +
-        (data.note ? `<p class="cpa-note">${esc(data.note)}</p>` : '') +
+        (data.note ? `<div class="cpa-note">${esc(data.note)}</div>` : '') +
         `<div class="cpa-p" title="${esc(p)}">${esc(p)}</div>` +
         (html ? `<button type="button" class="cpa-v" data-cpa aria-label="Open ${esc(title)}"></button>` : ''));
       el.addEventListener('click', (e) => { if (e.target.closest('[data-cpa]')) open(p, title, ctx); });

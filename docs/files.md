@@ -36,14 +36,14 @@ Chat cards and the viewer read files through the **Files roots**, your home fold
 `/api/fs/raw` (`fsResolve` in `fs.go`): the same rule as the Files page, which already lets you open, edit and
 download anything there.
 
-Before this, a chat's cards read only **that session's own files** (`/api/pane/file`, `sessionFile` in
-`artifacts.go`): files the session wrote, edited or named in its messages. That rule was narrower than it looked,
-because the Files page could already read the same paths, and it kept the viewer from opening files the agent
-pointed at but did not write. Nothing outside home and `/tmp` is readable, and every request still needs your
+Before this, a chat's cards read only **that session's own files** (the old `/api/pane/file` route, now removed,
+which used `sessionFile` in `artifacts.go`): files the session wrote, edited or named in its messages. That rule
+was narrower than it looked, because the Files page could already read the same paths, and it kept the viewer from
+opening files the agent pointed at but did not write. Nothing outside home and `/tmp` is readable, and every request still needs your
 panel session.
 
-`/api/pane/file`, its comments route and `/api/pane/files` (the Documents list) are unchanged: the Documents list
-still lists the session's own files, and the comment relay of an HTML page shown in a split-view tile still keeps
-its comments through `/api/pane/file/comments`.
+Panel-v2 removed the single-file viewer route `/api/pane/file`. Only `/api/pane/files` (the Documents list) and
+`/api/pane/file/comments` remain: the Documents list still lists the session's own files, and the comment relay of
+an HTML page shown in a split-view tile still keeps its comments through `/api/pane/file/comments`.
 
 Downloads are served with `Content-Disposition: attachment` (`/api/fs/raw?…&dl=1`).

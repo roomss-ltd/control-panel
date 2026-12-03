@@ -121,7 +121,9 @@ func TestFsRawServesRangesAndSandboxesHTML(t *testing.T) {
 	}
 	for _, p := range []string{"page.html", "noext"} {
 		r = f.do(t, "GET", "/api/fs/raw?path="+q(f.home+"/"+p), "", f.authed(f.tok))
-		if csp := r.Header.Get("Content-Security-Policy"); !strings.HasPrefix(csp, "sandbox") || !strings.Contains(csp, "frame-ancestors 'self'") {
+		// scripts run (mockups need them) but in an opaque origin: no allow-same-origin, no calls home
+		if csp := r.Header.Get("Content-Security-Policy"); !strings.HasPrefix(csp, "sandbox") || !strings.Contains(csp, "frame-ancestors 'self'") ||
+			strings.Contains(csp, "allow-same-origin") || !strings.Contains(csp, "connect-src 'none'") {
 			t.Fatalf("%s served with CSP %q", p, csp)
 		}
 	}
