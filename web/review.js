@@ -3,6 +3,9 @@
 // panel's header (artside.js): a pin (comment anywhere), a highlight (select text, say what to change), and pen,
 // arrow, box and text drawn over the page. Each mark carries what it points at in words an agent can find in the
 // source. The panel keeps them in "<page>.comments.json" ({type:'cp-comments', op:'load'|'save'}) and sends them.
+// A mark: {id, kind, at, x, y, pts?, target, quote?, text, label?, done?, ask?, thread?, replies?: [{by: 'owner' |
+// 'agent', text, at}]}. The agent answers on the page by appending to a mark's replies; they come in live
+// (op 'loaded') and show in the pin's pop, where you can reply in turn ({op:'save', reply: <mark id>, text}).
 // Everything lives in a shadow root, so the page's own CSS can't reach it and it can't reach the page's.
 (() => {
   if (window.parent === window || window.__cpReview) return;
@@ -19,11 +22,19 @@ svg{position:absolute;left:0;top:0;overflow:visible;pointer-events:none}
 svg.on{pointer-events:auto;cursor:crosshair}
 .pin{position:absolute;width:24px;height:24px;margin:-24px 0 0 0;border-radius:12px 12px 12px 2px;background:${C};color:#fff;display:grid;place-items:center;font-weight:700;font-size:11px;cursor:pointer;box-shadow:0 0 0 2px #fff,0 4px 12px rgba(0,0,0,.4)}
 .pin.done{background:#737373}
+.pin i{position:absolute;right:-9px;top:-7px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:#1c1c1c;color:#fff;box-shadow:0 0 0 1.5px #fff;font:700 10px/15px ui-sans-serif,system-ui,sans-serif;font-style:normal;text-align:center}
 .pin.flash{animation:f 1s 2}@keyframes f{50%{transform:scale(1.4)}}
 .pop{position:absolute;width:290px;padding:10px;border-radius:12px;background:#1c1c1c;color:#e5e5e5;box-shadow:0 0 0 1px rgba(255,255,255,.12),0 16px 40px rgba(0,0,0,.6);display:flex;flex-direction:column;gap:8px}
 .pop small{color:#a3a3a3;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pop q{color:#d8ccff;font-style:italic;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
 .pop p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.reps{display:flex;flex-direction:column;gap:6px;max-height:240px;overflow:auto}
+.reps:empty{display:none}
+.rep{padding:6px 8px;border-radius:8px;background:#262626}
+.rep.agent{background:#241f38}
+.rep b{display:block;color:#a3a3a3;font-size:11px;font-weight:600}
+.rep span{display:block;white-space:pre-wrap;overflow-wrap:anywhere}
+.pop textarea.re{min-height:40px}
 textarea{width:100%;min-height:64px;resize:vertical;padding:8px;border-radius:8px;border:1px solid #404040;background:#111;color:#f5f5f5}
 textarea:focus{outline:none;border-color:${C}}
 .row{display:flex;gap:6px;justify-content:flex-end}
@@ -35,7 +46,7 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
   const $ = (s) => root.querySelector(s);
   const svg = $('.ink');
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  let marks = [], tool = '', pop = null, cur = null;
+  let marks = [], tool = '', pop = null, popId = '', cur = null;
   const docW = () => Math.max(document.documentElement.scrollWidth, 1);
   const docH = () => Math.max(document.documentElement.scrollHeight, 1);
   const X = (fx) => fx * docW(); // x is kept as a fraction of the page's width (it reflows), y in px
@@ -106,11 +117,14 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
   function draw() {
     svg.setAttribute('width', docW()); svg.setAttribute('height', docH());
     svg.innerHTML = marks.filter((m) => !m.done).map(shape).join('') + (cur ? shape(cur) : '');
-    $('.pins').innerHTML = marks.map((m, i) => { const [x, y] = anchor(m); return m.done && m.kind !== 'pin' ? '' : `<div class="pin${m.done ? ' done' : ''}" data-i="${i}" style="left:${x}px;top:${y}px">${i + 1}</div>`; }).join('');
+    $('.pins').innerHTML = marks.map((m, i) => {
+      const [x, y] = anchor(m), n = Array.isArray(m.replies) ? m.replies.length : 0;
+      return m.done && m.kind !== 'pin' && !n ? '' : `<div class="pin${m.done ? ' done' : ''}" data-i="${i}" style="left:${x}px;top:${y}px">${i + 1}${n ? `<i title="${n} ${n === 1 ? 'reply' : 'replies'}">${n}</i>` : ''}</div>`;
+    }).join('');
     paintHighlights();
   }
   const save = () => { post({ op: 'save', comments: marks }); draw(); };
-  const close = () => { pop?.remove(); pop = null; post({ op: 'busy', busy: false }); };
+  const close = () => { pop?.remove(); pop = null; popId = ''; post({ op: 'busy', busy: false }); };
 
   function openPop(x, y, html) {
     pop?.remove();
@@ -133,16 +147,45 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     ta.addEventListener('keydown', (k) => { if (k.key === 'Enter' && !k.shiftKey) { k.preventDefault(); ok(); } if (k.key === 'Escape') cancel(); });
     p.addEventListener('click', (k) => { const b = k.target.closest('[data-p]'); if (b) b.dataset.p === 'ok' ? ok() : cancel(); });
   }
+  // a mark's replies, as text only (the agent wrote them)
+  function paintReplies() {
+    const box = pop?.querySelector('.reps'), m = marks.find((x) => x.id === popId);
+    if (!box || !m) return;
+    box.replaceChildren(...(Array.isArray(m.replies) ? m.replies : []).filter((r) => r && typeof r === 'object').map((r) => {
+      const d = document.createElement('div'), b = document.createElement('b'), t = document.createElement('span');
+      d.className = 'rep' + (r.by === 'agent' ? ' agent' : '');
+      b.textContent = (r.by === 'agent' ? 'Agent' : 'You') + (r.at && !isNaN(Date.parse(r.at)) ? ' · ' + new Date(r.at).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
+      t.textContent = String(r.text ?? '');
+      d.append(b, t);
+      return d;
+    }));
+    box.scrollTop = box.scrollHeight;
+  }
+  // a mark's pop: what it says, the conversation on it, and a box to reply (marks are found by id: the list can be
+  // replaced under an open pop when replies come in)
   function show(i) {
     const m = marks[i];
     if (!m) return;
     const [x, y] = anchor(m);
     scrollTo({ top: Math.max(0, y - innerHeight / 3), behavior: 'smooth' });
-    const p = openPop(x, y, `<small>${esc(m.target)}</small>${m.quote ? `<q>${esc(m.quote)}</q>` : ''}<p>${esc(m.text || '(a drawing)')}</p><div class="row"><button type="button" data-p="rm">Delete</button><button type="button" data-p="done">${m.done ? 'Reopen' : 'Resolve'}</button></div>`);
+    const p = openPop(x, y, `<small>${esc(m.target)}</small>${m.quote ? `<q>${esc(m.quote)}</q>` : ''}<p>${esc(m.text || '(a drawing)')}</p><div class="reps"></div><textarea class="re" placeholder="Reply"></textarea><div class="row"><button type="button" data-p="rm">Delete</button><button type="button" data-p="done">${m.done ? 'Reopen' : 'Resolve'}</button><button type="button" class="go" data-p="re">Reply</button></div>`);
+    popId = m.id;
+    paintReplies();
+    const ta = p.querySelector('textarea');
+    const reply = () => {
+      const t = ta.value.trim(), mk = marks.find((x) => x.id === popId);
+      if (!t || !mk) return;
+      mk.replies = [...(Array.isArray(mk.replies) ? mk.replies : []), { by: 'owner', text: t, at: new Date().toISOString() }];
+      ta.value = '';
+      post({ op: 'save', comments: marks, reply: mk.id, text: t });
+      draw(); paintReplies();
+    };
+    ta.addEventListener('keydown', (k) => { if (k.key === 'Enter' && !k.shiftKey) { k.preventDefault(); reply(); } });
     p.addEventListener('click', (k) => {
-      const b = k.target.closest('[data-p]');
-      if (!b) return;
-      if (b.dataset.p === 'rm') marks.splice(i, 1); else m.done = !m.done;
+      const b = k.target.closest('[data-p]'), j = marks.findIndex((x) => x.id === popId);
+      if (!b || j < 0) return;
+      if (b.dataset.p === 're') return reply();
+      if (b.dataset.p === 'rm') marks.splice(j, 1); else marks[j].done = !marks[j].done;
       close(); save();
     });
   }
@@ -163,27 +206,31 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     ta.addEventListener('keydown', (k) => { if (k.key === 'Enter' && !k.shiftKey) { k.preventDefault(); ok(); } if (k.key === 'Escape') close(); });
     p.addEventListener('click', (k) => { const b = k.target.closest('[data-p]'); if (b) b.dataset.p === 'ok' ? ok() : close(); });
   }, true);
-  // a selection: with the highlight tool it's a comment at once; with no tool a bar offers Comment or Copy (as in the chats)
-  const comment = (e) => {
+  // a selection: with the highlight tool it's a comment at once; with no tool a bar offers Comment, Ask or Copy (as in
+  // the chats). Ask is one click: the passage goes to the agent as a question, answered on the page as a reply.
+  const comment = (e, asking) => {
     const sel = getSelection(), q = String(sel || '').replace(/\s+/g, ' ').trim();
     if (!q || !sel.rangeCount) return;
     const r = sel.getRangeAt(0).getBoundingClientRect();
     const m = newMark('hl', e);
     Object.assign(m, { x: (r.left + scrollX) / docW(), y: r.top + scrollY, quote: q.slice(0, 400), target: describe(sel.anchorNode?.parentElement) });
     sel.removeAllRanges();
-    ask(m, r.left + scrollX, r.bottom + scrollY, false);
+    if (!asking) return ask(m, r.left + scrollX, r.bottom + scrollY, false);
+    Object.assign(m, { ask: true, text: 'Explain this passage.' });
+    marks.push(m);
+    save();
   };
   const bar = document.createElement('div');
   bar.className = 'selbar';
   bar.hidden = true;
-  bar.innerHTML = '<button type="button" class="go" data-s="c">Comment</button><button type="button" data-s="copy">Copy</button>';
+  bar.innerHTML = '<button type="button" class="go" data-s="c">Comment</button><button type="button" data-s="ask">Ask</button><button type="button" data-s="copy">Copy</button>';
   root.append(bar);
   bar.addEventListener('pointerdown', (k) => k.preventDefault()); // keep the selection
   bar.addEventListener('click', (k) => {
     const b = k.target.closest('[data-s]');
     if (!b) return;
     bar.hidden = true;
-    if (b.dataset.s === 'c') return comment(k);
+    if (b.dataset.s === 'c' || b.dataset.s === 'ask') return comment(k, b.dataset.s === 'ask');
     const t = String(getSelection());
     try { document.execCommand('copy'); } catch { navigator.clipboard?.writeText(t).catch(() => {}); }
     getSelection().removeAllRanges();
@@ -238,7 +285,7 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
   addEventListener('message', (e) => {
     const m = e.data;
     if (e.source !== parent || !m || m.type !== 'cp-comments') return;
-    if (m.op === 'loaded') { marks = m.ok && Array.isArray(m.comments) ? m.comments.filter((c) => c && typeof c === 'object') : []; draw(); if (m.y) scrollTo(0, m.y); }
+    if (m.op === 'loaded') { marks = m.ok && Array.isArray(m.comments) ? m.comments.filter((c) => c && typeof c === 'object') : []; draw(); paintReplies(); if (m.y) scrollTo(0, m.y); }
     if (m.op === 'tool') {
       tool = m.tool || '';
       svg.classList.toggle('on', ['pen', 'arrow', 'box'].includes(tool));

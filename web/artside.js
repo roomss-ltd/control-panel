@@ -1,15 +1,19 @@
-// An artefact beside the chat: an agent's HTML page opened from a JARVIS chat (Main or a thread) or a terminal's chat
-// shows in a panel on the right, with the browser's annotate tools in its header: comment (a pin), highlight text,
-// draw, arrow, box, text. The marks live in the page (review.js, injected by /api/fs/raw?review=1) and are kept in
-// "<page>.comments.json"; each one goes to the chat it was opened from the moment it's saved. The panel watches the
-// file (its X-Mtime, every 1.5 s) and reloads the page the moment the agent rewrites it, at the same scroll.
+// An artefact beside the chat: an agent's HTML page opened from JARVIS (Main) or a terminal's chat shows in a panel
+// on the right, with the browser's annotate tools in its header: comment (a pin), highlight text, draw, arrow, box,
+// text. The marks live in the page (review.js, injected by /api/fs/raw?review=1) and are kept in
+// "<page>.comments.json"; each one goes to the chat it was opened from the moment it's saved, and the agent answers
+// on the page by appending to a mark's "replies" in that file. The panel watches both files (their X-Mtime, every
+// 1.5 s): it reloads the page the moment the agent rewrites it, at the same scroll, and merges the agent's replies
+// in live. Saves are three-way merges (mergeMarks), never a blind overwrite of what the agent wrote meanwhile.
 // It belongs to the chat it was opened from: switch to another chat and it closes.
-const AS = { here: 0, path: '', title: '', ctx: null, marks: [], tool: '', mtime: '', y: 0, busy: false, timer: 0, pending: false, sending: false, again: false };
+// AS.base: the marks as last loaded from or saved to disk, and AS.cmt that file's X-Mtime ('0': no file yet);
+// AS.shown: the marks the page last showed us (or we last gave it); AS.q: loads and saves, one at a time.
+const AS = { here: 0, path: '', title: '', ctx: null, marks: [], base: [], cmt: '0', shown: [], q: Promise.resolve(), watching: false, tool: '', mtime: '', y: 0, busy: false, timer: 0, pending: false, sending: false, again: false };
 const asRaw = (p, review) => '/api/fs/raw?path=' + encodeURIComponent(p) + (review ? '&review=1' : '');
 const AS_TOOLS = [['pin', 'comment', 'Comment: click anywhere on the page'], ['hl', 'pen', 'Highlight: select text, say what to change'],
   ['pen', 'brush', 'Draw'], ['arrow', 'arrow-up-right', 'Arrow'], ['box', 'br-rect', 'Box'], ['text', 'text', 'Text on the page']];
 
-// ctx: {kind: 'pane', key, session, pane} | {kind: 'thread', id} | {kind: 'main'}
+// ctx: {kind: 'pane', key, session, pane} | {kind: 'main'}
 function artSide(path, title, ctx) {
   let el = $('#art-side');
   if (!el) {
@@ -19,7 +23,7 @@ function artSide(path, title, ctx) {
     asGrip($('.as-grip', el));
   }
   asSize(store.get('artW', ''), '');
-  Object.assign(AS, { path, title: title || path.split('/').pop(), ctx, marks: [], tool: '', y: 0, busy: false, pending: false, mtime: '' });
+  Object.assign(AS, { path, title: title || path.split('/').pop(), ctx, marks: [], base: [], cmt: '0', shown: [], q: Promise.resolve(), watching: false, tool: '', y: 0, busy: false, pending: false, mtime: '' });
   el.hidden = false;
   document.body.classList.add('art-open');
   asHead();
@@ -38,7 +42,7 @@ function artSideClose() {
   if (el) { el.hidden = true; $('.as-body', el).innerHTML = ''; }
   document.body.classList.remove('art-open');
 }
-const asTo = () => AS.ctx?.kind === 'pane' ? (findPane(AS.ctx.session, AS.ctx.pane)?.tb?.name || AS.ctx.key) : AS.ctx?.kind === 'thread' ? (typeof thOf === 'function' && thOf(AS.ctx.id)?.title) || 'the thread' : 'Main JARVIS';
+const asTo = () => AS.ctx?.kind === 'pane' ? (findPane(AS.ctx.session, AS.ctx.pane)?.tb?.name || AS.ctx.key) : 'Main JARVIS';
 const asOpen = () => AS.marks.filter((m) => !m.done);
 function asHead() {
   const el = $('#art-side'), n = asOpen().length, max = document.body.classList.contains('art-max');
@@ -102,27 +106,39 @@ function asGrip(g) {
     g.addEventListener('pointermove', move); g.addEventListener('pointerup', up); g.addEventListener('pointercancel', up);
   });
 }
-// it belongs to the chat it was opened from: leave that chat (another terminal, thread, Main, page) and it closes
+// it belongs to the chat it was opened from: leave that chat (another terminal, Main, page) and it closes
 function asHere() {
   const c = AS.ctx;
   if (!c || !AS.path) return;
-  if (c.kind === 'thread' && c.id === 'new' && TH.id && TH.id !== 'new') c.id = TH.id;
-  const here = c.kind === 'pane' ? D.key === c.key
-    : c.kind === 'thread' ? S.view === 'ai' && !D.key && TH.id === c.id
-    : S.view === 'ai' && !D.key && !TH.id;
-  if (!here) artSideClose();
+  if (!(c.kind === 'pane' ? D.key === c.key : S.view === 'ai' && !D.key)) artSideClose();
 }
 const asFrame = () => $('#art-side .as-f');
 const asPost = (o) => asFrame()?.contentWindow?.postMessage({ type: 'cp-comments', ...o }, '*');
+const asCopy = (marks) => JSON.parse(JSON.stringify(marks));
+// the page shows these marks now (replies that came in, a merge after a save)
+const asShow = (extra) => { AS.shown = asCopy(AS.marks); asPost({ op: 'loaded', ok: true, comments: AS.marks, ...extra }); };
+const asReplyHow = () => `Answer each comment on the page: append {"by":"agent","text":"…","at":"<ISO time>"} to that mark's "replies" in ${AS.path}.comments.json (keep every other field).`;
 
 // what the agent gets: the file to change in place, and each open mark with where it is
 function asText(open) {
   const lines = open.map((m) => {
     const n = AS.marks.indexOf(m) + 1;
     const what = { pin: 'Comment', hl: 'Highlighted text', pen: 'Drawing', arrow: 'Arrow', box: 'Box', text: 'Text added' }[m.kind] || 'Comment';
-    return `${n}. ${m.text || '(no words: see the mark)'}\n   ${what}: ${m.target || ''}${m.quote ? `\n   the text: "${m.quote}"` : ''}`;
+    const ask = m.ask ? ' (a question: answer it on the page, the file needs no change for it)' : '';
+    return `${n}. ${m.text || '(no words: see the mark)'}${ask}\n   ${what}: ${m.target || ''}${m.quote ? `\n   the text: "${m.quote}"` : ''}`;
   });
-  return `[Changes to the artefact "${AS.title}"]\nFile: ${AS.path}\nMake these changes in that file, in place: it's open beside my chat and reloads the moment it changes.\n\n${lines.join('\n')}\n\n(Every mark, with its position on the page: ${AS.path}.comments.json)`;
+  return `[Changes to the artefact "${AS.title}"]\nFile: ${AS.path}\nMake these changes in that file, in place: it's open beside my chat and reloads the moment it changes.\n\n${lines.join('\n')}\n\n${asReplyHow()}\n(Every mark, with its position on the page: ${AS.path}.comments.json)`;
+}
+// what the agent gets when you answer it on a pin: the mark it is about, and your reply
+function asReplyText(m, text) {
+  const n = AS.marks.indexOf(m) + 1;
+  return `[Reply on the artefact "${AS.title}"]\nFile: ${AS.path}\nOn mark ${n} ("${m.text || 'a drawing'}", ${m.target || 'on the page'}): ${text}\n\n${asReplyHow()}`;
+}
+// hands text to the chat the artefact was opened from; true when it went
+async function asDeliver(text) {
+  const c = AS.ctx;
+  if (c?.kind === 'pane') { queueSend(c.key, c.session, c.pane, text, []); return true; }
+  return c?.kind === 'main' && typeof aiSend === 'function' && !!(await aiSend(text).catch(() => false));
 }
 // every mark goes to the chat the moment it's saved; one that couldn't be sent stays open and Send retries it
 async function asSend() {
@@ -130,40 +146,104 @@ async function asSend() {
   const open = asOpen();
   if (!open.length || !AS.ctx) return;
   AS.sending = true;
-  const text = asText(open), c = AS.ctx, to = asTo();
+  const text = asText(open), to = asTo();
   let ok = false;
-  try {
-    if (c.kind === 'pane') { queueSend(c.key, c.session, c.pane, text, []); ok = true; }
-    else if (c.kind === 'thread') ok = (await api('/api/ai/send', { thread: c.id, text }).catch(() => ({}))).status === 200;
-    else if (typeof aiSend === 'function') ok = !!(await aiSend(text));
-  } finally { AS.sending = false; }
+  try { ok = await asDeliver(text); } finally { AS.sending = false; }
   if (!ok) { AS.again = false; asHead(); return toast(`Couldn't reach ${to}: press Send to try again`, true); }
   const ids = new Set(open.map((m) => m.id));
   for (const m of AS.marks) if (ids.has(m.id)) m.done = true; // sent: they grey out; the agent's new version comes in on its own
   await asSave();
-  asPost({ op: 'loaded', ok: true, comments: AS.marks });
+  asShow();
   asHead();
   toast(`Sent to ${to}`);
   if (AS.again) { AS.again = false; asSend(); }
 }
-async function asSave() {
-  const body = JSON.stringify({ page: AS.path, saved_at: new Date().toISOString(), comments: AS.marks }, null, 2);
-  if (body.length > 2 << 20) return toast('Marks go up to 2 MB', true);
-  const r = await fetch(`/api/fs/file?path=${encodeURIComponent(AS.path + '.comments.json')}&force=1&nolink=1`, { method: 'PUT', credentials: 'same-origin', body }).catch(() => null);
-  if (r?.status !== 200) toast("Couldn't save your marks", true);
+// your reply on a pin goes to the chat on its own (the mark itself went when it was made)
+async function asReply(id, text) {
+  const m = AS.marks.find((x) => x.id === id);
+  if (!m || !text) return;
+  if (!(await asDeliver(asReplyText(m, text)))) return toast(`Couldn't reach ${asTo()}: your reply is saved on the page`, true);
+  toast(`Sent to ${asTo()}`);
 }
-async function asLoad() {
-  const r = await fetch(asRaw(AS.path + '.comments.json'), { credentials: 'same-origin' }).catch(() => null);
+
+// ---- the marks file: loads and saves one at a time (AS.q), each a three-way merge against AS.base ----
+const asQ = (fn) => (AS.q = AS.q.then(fn).catch(() => {}));
+// Is there a marks file? Asked of its folder's listing, not by fetching it: the browser logs a 404 as an error, and a
+// page without marks yet is normal. null: the folder can't be read (a relative path has none the panel can read).
+async function asListed(file) {
+  const i = file.lastIndexOf('/');
+  if (!/^~?\//.test(file)) return null;
+  const r = await fetch('/api/fs/list?path=' + encodeURIComponent(file.slice(0, i) || '/'), { credentials: 'same-origin', cache: 'no-store' }).catch(() => null);
   const j = r?.ok ? await r.json().catch(() => null) : null;
-  AS.marks = Array.isArray(j?.comments) ? j.comments : [];
-  asPost({ op: 'loaded', ok: true, comments: AS.marks, y: AS.y });
-  asPost({ op: 'tool', tool: AS.tool });
-  asHead();
+  return j ? j.entries.some((e) => e.name === file.slice(i + 1) && !e.dir) : null;
+}
+// GET the marks file and merge what is there into ours. false: it can't be read.
+async function asPull() {
+  const path = AS.path, file = path + '.comments.json';
+  const there = AS.cmt !== '0' || (await asListed(file));
+  const r = there ? await fetch(asRaw(file), { credentials: 'same-origin', cache: 'no-store' }).catch(() => null) : null;
+  if (path !== AS.path || there === null || (there && (!r || (!r.ok && r.status !== 404)))) return false;
+  const j = r?.ok ? await r.json().catch(() => null) : { comments: [] };
+  if (!j || path !== AS.path) return false;
+  const disk = Array.isArray(j.comments) ? j.comments : [];
+  AS.marks = mergeMarks(AS.base, AS.marks, disk).slice(0, 500);
+  AS.base = asCopy(disk);
+  AS.cmt = r?.ok ? r.headers.get('X-Mtime') || '0' : '0';
+  return true;
+}
+// write the marks against the version we last saw (mtime=), never force. The file's version is asked first (a HEAD;
+// the folder's listing while there is no file) and a newer one merged in, so the PUT meets a 409, which the browser
+// logs as an error, only when the agent writes in that same instant; then its copy is merged in and it tries once more.
+function asSave() {
+  return asQ(async () => {
+    const path = AS.path, before = JSON.stringify(AS.marks);
+    const mt = AS.cmt === '0' ? '' : await fetch(asRaw(path + '.comments.json'), { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' }).then((r) => (r.ok ? r.headers.get('X-Mtime') || '' : '')).catch(() => '');
+    if (mt !== AS.cmt) await asPull();
+    for (let i = 0; i < 2 && path === AS.path; i++) {
+      const body = JSON.stringify({ page: path, saved_at: new Date().toISOString(), comments: AS.marks }, null, 2);
+      if (body.length > 2 << 20) return toast('Marks go up to 2 MB', true);
+      const r = await fetch(`/api/fs/file?path=${encodeURIComponent(path + '.comments.json')}&mtime=${encodeURIComponent(AS.cmt || '0')}&nolink=1`, { method: 'PUT', credentials: 'same-origin', body }).catch(() => null);
+      if (path !== AS.path) return;
+      if (r?.status === 200) {
+        AS.cmt = String((await r.json().catch(() => ({}))).mtime || '0');
+        AS.base = JSON.parse(body).comments; // what is on disk now, whatever changed in AS.marks meanwhile
+        if (JSON.stringify(AS.marks) !== before) asShow(); // merged with the agent's copy: the page shows both
+        return;
+      }
+      if (r?.status !== 409 || !(await asPull())) break;
+    }
+    if (path === AS.path) toast("Couldn't save your marks", true);
+  });
+}
+// the page (re)loaded: it gets the marks on disk merged with any of ours not saved yet, and the tool in hand
+function asLoad() {
+  return asQ(async () => {
+    await asPull();
+    asShow({ y: AS.y });
+    asPost({ op: 'tool', tool: AS.tool });
+    asHead();
+  });
+}
+// the agent answered (or rewrote the marks): merge it in and show it, without reloading the page. Only a file that
+// exists is watched: marks come from your saves, which make it (and a HEAD of a missing file is logged as an error).
+function asWatchMarks() {
+  if (AS.cmt === '0' || AS.watching) return; // one check queued at a time, however slow the last one is
+  AS.watching = true;
+  return asQ(async () => {
+    const path = AS.path;
+    const r = await fetch(asRaw(path + '.comments.json'), { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' }).catch(() => null);
+    const mt = r?.ok ? r.headers.get('X-Mtime') || '0' : r?.status === 404 ? '0' : '';
+    if (path !== AS.path || !mt || mt === AS.cmt || !(await asPull())) return;
+    asShow();
+    asHead();
+    if (!$('#art-side .as-list').hidden) asList();
+  }).finally(() => { AS.watching = false; });
 }
 
 // the agent rewrote the page: reload it where you were (unless you're mid-comment: then a button says so)
 async function asWatch() {
   if (!AS.path || document.hidden) return;
+  asWatchMarks();
   const path = AS.path;
   const r = await fetch(asRaw(path), { method: 'HEAD', credentials: 'same-origin' }).catch(() => null);
   const mt = r?.ok ? r.headers.get('X-Mtime') : '';
@@ -180,12 +260,65 @@ function asReload() {
   if (f) f.src = asRaw(AS.path, true) + '&v=' + AS.mtime; // review.js asks for its marks again (op 'load')
   asHead();
 }
-addEventListener('message', async (e) => {
-  const f = asFrame(), m = e.data;
-  if (!f || e.source !== f.contentWindow || !m || m.type !== 'cp-comments' || !AS.path) return;
-  if (m.op === 'load') return asLoad();
-  if (m.op === 'save') { AS.marks = Array.isArray(m.comments) ? m.comments.slice(0, 500) : []; asHead(); if (!$('#art-side .as-list').hidden) asList(); await asSave(); return asSend(); }
-  if (m.op === 'busy') { AS.busy = !!m.busy; if (!AS.busy && AS.pending) asReload(); return; }
-  if (m.op === 'scrolled') AS.y = +m.y || 0;
-});
-addEventListener('keydown', (e) => { if (e.key === 'Escape' && AS.path && AS.tool && !e.target.closest?.('input, textarea')) { AS.tool = ''; asPost({ op: 'tool', tool: '' }); asHead(); } });
+// The page's marks against ours: the page's edits win, and anything that reached us meanwhile (an agent reply merged
+// in while the page was saving) stays, because AS.shown is what the page had when it made its edits.
+function asFromPage(comments) {
+  const page = Array.isArray(comments) ? comments.slice(0, 500) : [];
+  AS.marks = mergeMarks(AS.shown, page, AS.marks).slice(0, 500);
+  const behind = JSON.stringify(AS.marks) !== JSON.stringify(page);
+  AS.shown = asCopy(page); // copies: asSend marks AS.marks done in place, which must not rewrite history
+  if (behind) asShow();
+}
+
+// mergeMarks(base, local, disk) is a three-way merge of comment marks (review.js's), keyed by id. For a mark on both
+// sides, each field comes from the side that changed it since base (local when both did) and the replies are the
+// union of both, keyed by (by, at, text) and sorted by time. A mark on one side only was added there (not in base:
+// kept) or deleted on the other (in base: dropped, unless this side changed it since, then kept). Pure: the
+// arguments are not changed.
+function mergeMarks(base, local, disk) {
+  const arr = (x) => (Array.isArray(x) ? x.filter((m) => m && typeof m === 'object') : []);
+  const key = (m) => (typeof m.id === 'string' && m.id ? m.id : JSON.stringify(m));
+  const byKey = (list) => new Map(arr(list).map((m) => [key(m), m]));
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const B = byKey(base), L = byKey(local), R = byKey(disk);
+  const replies = (a, b) => {
+    const u = new Map(arr([...arr(a), ...arr(b)]).map((r) => [JSON.stringify([r.by, r.at, r.text]), r]));
+    return [...u.values()].sort((x, y) => (Date.parse(x.at) || 0) - (Date.parse(y.at) || 0));
+  };
+  const both = (b, l, r) => {
+    const out = {};
+    for (const f of new Set([...Object.keys(l), ...Object.keys(r)])) {
+      if (f === 'replies') continue;
+      const v = !same(l[f], b?.[f]) || same(r[f], b?.[f]) ? l[f] : r[f];
+      if (v !== undefined) out[f] = v;
+    }
+    if (l.replies !== undefined || r.replies !== undefined) out.replies = replies(l.replies, r.replies);
+    return out;
+  };
+  const out = [];
+  for (const [k, m] of [...L, ...[...R].filter(([k]) => !L.has(k))]) {
+    const b = B.get(k), l = L.get(k), r = R.get(k);
+    if (l && r) out.push(both(b, l, r));
+    else if (!b || !same(b, m)) out.push(m); // added on its side, or changed there since the other side deleted it
+  }
+  return out;
+}
+
+if (typeof module === 'object') module.exports = { mergeMarks };
+else {
+  addEventListener('message', async (e) => {
+    const f = asFrame(), m = e.data;
+    if (!f || e.source !== f.contentWindow || !m || m.type !== 'cp-comments' || !AS.path) return;
+    if (m.op === 'load') return asLoad();
+    if (m.op === 'save') {
+      asFromPage(m.comments);
+      asHead();
+      if (!$('#art-side .as-list').hidden) asList();
+      await asSave();
+      return typeof m.reply === 'string' ? asReply(m.reply, String(m.text || '').trim()) : asSend(); // a reply on a pin: just that
+    }
+    if (m.op === 'busy') { AS.busy = !!m.busy; if (!AS.busy && AS.pending) asReload(); return; }
+    if (m.op === 'scrolled') AS.y = +m.y || 0;
+  });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && AS.path && AS.tool && !e.target.closest?.('input, textarea')) { AS.tool = ''; asPost({ op: 'tool', tool: '' }); asHead(); } });
+}

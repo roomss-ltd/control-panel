@@ -1,0 +1,36 @@
+/* cp:snap and cp:artifact (web/parts/comp-snap.js, comp-artifact.js): a framed card in the chat. No margin here: the
+   registry's figure.cpc sets it, and its figure.cpc-wide centres a snap on the chat with margin-left. */
+figure.cpc-snap, figure.cpc-artifact { flex: none; border-radius: 1rem; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
+
+/* snap: a header of actions over the page itself, which sizes itself to its content */
+.snap-h { display: flex; align-items: center; gap: 0.375rem; padding: 0.5rem 0.5rem 0.5rem 0.875rem; }
+.snap-h > .i { flex: none; width: 1rem; height: 1rem; color: var(--muted); }
+.snap-h b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.8125rem; font-weight: 600; }
+.snap-h .spacer { flex: 1; }
+.snap-h .btn { display: inline-flex; align-items: center; gap: 0.3125rem; white-space: nowrap; }
+.snap-h .btn .i { width: 0.875rem; height: 0.875rem; }
+.snap-b { border-top: 1px solid var(--border); background: #fff; }
+.snap-f { display: block; width: 100%; height: 160px; border: 0; background: #fff; }
+.snap-wait { display: block; padding: 1.5rem; background: var(--surface); color: var(--faint); font-size: 0.8125rem; }
+.snap-full { position: fixed; inset: 0; z-index: 90; display: flex; flex-direction: column; background: var(--bg); }
+.snap-full header { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.5rem 0.5rem 0.5rem 1rem; border-bottom: 1px solid var(--border); padding-top: max(0.5rem, env(safe-area-inset-top)); }
+.snap-full iframe { flex: 1; width: 100%; border: 0; background: #fff; }
+@media (max-width: 599px) { .snap-h .btn { padding: 0.25rem 0.5rem; } .snap-h .btn:not([data-snap="side"]) { font-size: 0; gap: 0; } .snap-h .btn .i { width: 1rem; height: 1rem; } }
+
+/* artifact: title, who and when, comments, Open; the note and path; the page at a quarter scale */
+.cpa-h { display: flex; align-items: center; gap: 0.625rem; padding: 0.75rem 0.75rem 0.5rem 1rem; }
+.cpa-h > .i { flex: none; width: 1.125rem; height: 1.125rem; color: #b8a6ff; }
+.cpa-t { flex: 1; min-width: 0; display: grid; }
+.cpa-t b { font-size: 0.875rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpa-t span { font-size: 0.75rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpa-n { display: inline-flex; align-items: center; gap: 0.25rem; height: 1.5rem; padding: 0 0.5rem; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.cpa-n[hidden] { display: none; }
+.cpa-n .i { width: 0.875rem; height: 0.875rem; color: #b8a6ff; }
+.cpa-h .btn { display: inline-flex; align-items: center; gap: 0.3125rem; }
+.cpa-h .btn .i { width: 0.875rem; height: 0.875rem; }
+.cpa-note { margin: 0 1rem 0.375rem; font-size: 0.8125rem; color: var(--muted); }
+.cpa-p { margin: 0 1rem 0.75rem; font: 0.6875rem/1.4 "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpa-v { display: block; position: relative; width: 100%; height: 14rem; padding: 0; border: 0; border-top: 1px solid var(--border); background: #fff; overflow: hidden; cursor: zoom-in; }
+.cpa-v iframe { position: absolute; left: 0; top: 0; width: 400%; height: 400%; border: 0; transform: scale(.25); transform-origin: 0 0; pointer-events: none; background: #fff; }
+.cpa-v::after { content: ""; position: absolute; inset: 0; transition: background-color .15s; }
+.cpa-v:hover::after { background: rgba(154, 123, 255, .08); }
