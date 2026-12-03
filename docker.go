@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -78,6 +79,10 @@ func dockerGet(ctx context.Context, path string, timeout time.Duration) ([]byte,
 	}
 	resp, err := dockerClient.Do(req)
 	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // the reason (a refused or missing socket) without the request's URL, for the chip's tooltip
+		}
 		return nil, err
 	}
 	defer resp.Body.Close()
