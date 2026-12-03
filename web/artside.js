@@ -140,7 +140,10 @@ function asText(open) {
     const ask = m.ask ? ' (a question: answer it on the page, the file needs no change for it)' : '';
     return `${n}. ${m.text || '(no words: see the mark)'}${ask}\n   ${what}: ${m.target || ''}${m.quote ? `\n   the text: "${m.quote}"` : ''}`;
   });
-  return `[Changes to the artefact "${AS.title}"]\nFile: ${AS.path}\nMake these changes in that file, in place: it's open beside my chat and reloads the moment it changes.\n\n${lines.join('\n')}\n\n${asReplyHow()}\n(Every mark, with its position on the page: ${AS.path}.comments.json)`;
+  // a side thread's mark (its popover's "Send to main chat") is answered in the chat: its pin opens the thread, which
+  // never shows replies written to the mark
+  const how = open.some((m) => !m.thread) ? asReplyHow() : 'Answer here in the chat, not in the marks file: the page shows this mark\'s side thread, not replies written to the mark.';
+  return `[Changes to the artefact "${AS.title}"]\nFile: ${AS.path}\nMake these changes in that file, in place: it's open beside my chat and reloads the moment it changes.\n\n${lines.join('\n')}\n\n${how}\n(Every mark, with its position on the page: ${AS.path}.comments.json)`;
 }
 // what the agent gets when you answer it on a pin: the mark it is about, and your reply
 function asReplyText(m, text) {
@@ -188,8 +191,9 @@ async function asReply(id, text) {
 // ---- side threads (btw.js), in a Claude pane's chat ----
 // the thread's path: ~/ spelt out, so a page opened either way finds its threads (BTW.list matches the path exactly)
 const asFull = (p) => (window.cpHome && /^~(\/|$)/.test(p) ? window.cpHome + p.slice(1) : p);
-// a thread's first words: the comment, then what the mark is on (the thread's anchor names the page and any quote)
-const asBtwText = (m) => `${m.text || '(no words: see the mark)'}${m.ask ? ' (a question: answer it, the page needs no change for it)' : ''}\n\n${asWhat(m)} on the page: ${m.target || 'the page'}`;
+// a thread's first words: the comment, then what the mark is on and where to find it (the thread's anchor names the
+// page and any quote; a drawing's shape and place are only in the marks file)
+const asBtwText = (m) => `${m.text || '(no words: see the mark)'}${m.ask ? ' (a question: answer it, the page needs no change for it)' : ''}\n\n${asWhat(m)} on the page: ${m.target || 'the page'}\n(The mark, with its position: id ${m.id} in ${asFull(AS.path)}.comments.json)`;
 // the popover's chat: this pane's, its "Send to main chat" sending the mark as Send does, the thread's answer after it
 // (a promise of whether it went, which the popover shows)
 const asBtwCtx = (id) => ({ key: AS.ctx?.key, session: AS.ctx?.session, pane: AS.ctx?.pane, send: (t) => asSend([id], t) });

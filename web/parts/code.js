@@ -92,7 +92,19 @@
     return out;
   };
 
-  const pure = { codeLang, codeLines, codeAbs, codeRel, codeFence, codeAskPrompt, codeEditPrompt, codeSpan, codeThreads };
+  // codeBtw is a selection action as the start of a side thread: its anchor, and its first message (empty for Comment,
+  // whose words are written in the popover). Ask's message quotes the lines as selected, since the thread reads the
+  // file on disk and the editor may hold unsaved changes. The anchor has no quote: btw.go refuses one over 4,000 bytes
+  // (about 60 lines), and a thread on lines is told the lines, not the quote. Lines too long to quote within btw.go's
+  // 64 KB message are named instead.
+  const BTW_QUOTE = 16000; // characters: at most 48 KB of UTF-8
+  const codeBtw = (kind, anchor, text, cwd, home) => {
+    const a = String(anchor.quote || '').length > BTW_QUOTE ? { ...anchor, quote: '' } : anchor;
+    return { anchor: { path: anchor.path, kind: 'lines', from: anchor.from, to: anchor.to },
+      text: kind === 'comment' ? '' : (kind === 'edit' ? codeEditPrompt : codeAskPrompt)(a, text, cwd, home) };
+  };
+
+  const pure = { codeLang, codeLines, codeAbs, codeRel, codeFence, codeAskPrompt, codeEditPrompt, codeSpan, codeThreads, codeBtw };
   if (typeof module === 'object' && module.exports) module.exports = pure;
 
   if (typeof window === 'object') {
@@ -207,7 +219,7 @@
         if (!it || !st.ed) return;
         const v = st.ed.view, doc = v.state.doc, r = b.getBoundingClientRect();
         const end = v.lineBlockAt(doc.line(Math.min(Math.max(it.t.anchor.to || 0, it.line), doc.lines)).from);
-        BTW.open({ thread: it.t, ctx, at: new DOMRect(r.left, r.top, r.width, Math.max(r.height, v.documentTop + end.bottom - r.top)), onChange: gutLoad });
+        BTW.open({ thread: it.t, ctx, at: new DOMRect(r.left, r.top, r.width, Math.max(r.height, v.documentTop + end.bottom - r.top)), below: barEl, onChange: gutLoad });
       });
       const merge = (mode, original) => { st.mode = mode; st.ed.merge(mode ? original : null); };
 
@@ -333,7 +345,7 @@
         const s = st.sel, text = selEl.querySelector('input')?.value.trim();
         if (!s?.input || !text) return;
         if (s.input === 'edit') { st.armed = s.a; bar('wait'); }
-        window.CODE.ask(s.input, s.a, text, ctx, s.rect);
+        window.CODE.ask(s.input, s.a, text, ctx, s.rect, barEl);
         selHide();
       }
 
@@ -366,7 +378,7 @@
           bar('');
         },
         ask: () => selInput('ask'), edit: () => selInput('edit'), go: () => send(),
-        comment: () => { const s = st.sel; selHide(); window.CODE.ask('comment', s.a, '', ctx, selRect(st.ed.view)); },
+        comment: () => { const s = st.sel; selHide(); window.CODE.ask('comment', s.a, '', ctx, selRect(st.ed.view), barEl); },
       };
       root.addEventListener('mousedown', (e) => { if (e.target.closest('.code-sel button')) e.preventDefault(); }); // the editor keeps focus and selection
       root.addEventListener('click', (e) => {
@@ -406,23 +418,23 @@
       return { close, dirty: () => !!st.ed?.dirty(), reveal: (n) => (st.ed ? st.ed.reveal(n) : (st.line = n)) }; // before the load: kept for it
     }
 
-    // ask routes a selection action (kind ask, edit or comment; at: the selection's DOMRect, for the popover). In a
-    // Claude pane's chat each is a side thread on the lines (btw.js): Ask and Edit start it with the words typed and
-    // open its popover, where the answer comes in; Comment opens the popover to write the first words in. An Edit's
-    // change reaches the editor through its armed merge view. Elsewhere (J.A.R.V.I.S, no chat) Ask and Edit go to the
-    // chat as a message, as does a thread that can't start.
-    function ask(kind, anchor, text, ctx, at) {
-      const a = { path: anchor.path, kind: 'lines', from: anchor.from, to: anchor.to, quote: anchor.quote };
+    // ask routes a selection action (kind ask, edit or comment; at: the selection's DOMRect, for the popover; bar: the
+    // editor's bar, which the popover never covers). In a Claude pane's chat each is a side thread on the lines
+    // (btw.js): Ask and Edit start it with their message and open its popover, where the answer comes in; Comment
+    // opens the popover to write the first words in. An Edit's change reaches the editor through its armed merge view.
+    // Elsewhere (J.A.R.V.I.S, no chat) Ask and Edit go to the chat as a message, as does a thread that can't start.
+    function ask(kind, anchor, text, ctx, at, bar) {
       const msg = kind === 'comment' ? '' : (kind === 'edit' ? codeEditPrompt : codeAskPrompt)(anchor, text, ctx?.cwd, home());
       if (!btwOK(ctx)) return msg && ctx?.send?.(msg);
-      const moved = () => { for (const e of LIVE) if (e.path === a.path) e.load(); }; // the gutters on this file
-      if (kind === 'comment') return BTW.open({ anchor: a, ctx, at, onChange: moved });
-      // An Edit's popover goes above the lines: its change grows down from their top (the bar above the editor, the
+      const b = codeBtw(kind, anchor, text, ctx.cwd, home());
+      const moved = () => { for (const e of LIVE) if (e.path === b.anchor.path) e.load(); }; // the gutters on this file
+      if (kind === 'comment') return BTW.open({ anchor: b.anchor, ctx, at, below: bar, onChange: moved });
+      // An Edit's popover goes above the lines and under the bar: its change grows down from the lines' top (the
       // merge view's old lines), so one under them would cover the diff. A rect from their top to the foot of the view
-      // leaves BTW's placing only the room above (or, with none, the foot of the view).
+      // leaves BTW's placing only that room (or, with none, the foot of the view).
       const near = kind === 'edit' && at ? new DOMRect(at.left, at.top, at.width, innerHeight) : at;
-      return BTW.start(a, kind === 'edit' ? msg : String(text).trim(), ctx).then(
-        (t) => { moved(); BTW.open({ thread: t, ctx, at: near, onChange: moved }); },
+      return BTW.start(b.anchor, b.text, ctx).then(
+        (t) => { moved(); BTW.open({ thread: t, ctx, at: near, below: bar, onChange: moved }); },
         (e) => { toast(`No side thread (${e.message}): sent to the chat`); ctx.send?.(msg); });
     }
 

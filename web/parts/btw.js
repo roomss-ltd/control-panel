@@ -3,17 +3,18 @@
 // (lines of code, a mark on a page, a quote) runs in a fork of the pane's Claude session; its replies come back here,
 // in a popover beside what it is about, so a side conversation never touches the main chat. Publishes
 // window.BTW = { open, start, list }:
-//   BTW.open({id | thread, anchor, ctx, at, onChange})
+//   BTW.open({id | thread, anchor, ctx, at, below, onChange})
 //                                             the popover at a DOMRect: a thread's conversation, or (no id) a new
-//                                             comment on anchor; Enter starts the thread. onChange(thread) runs each
-//                                             time the popover learns the thread's state (a pin or a gutter marker
-//                                             follows it without waiting for its own poll)
+//                                             comment on anchor; Enter starts the thread. below: an element it never
+//                                             covers when it goes above at. onChange(thread) runs each time the
+//                                             popover learns the thread's state (a pin or a gutter marker follows it
+//                                             without waiting for its own poll)
 //   BTW.start(anchor, text, ctx) → thread     POST /api/btw
 //   BTW.list(path) → [thread]                 GET /api/btw/list, newest first
 // ctx is the chat's ({key, session, pane, send(text)}); without one, the open drawer's, frozen when the popover
 // opens. The popover closes when that drawer closes, shows another pane, or the PIN screen comes up.
 {
-  let P = null; // the open popover: { el, id, thread, items, anchor, ctx, at, onChange, pending, timer, tick, sig, dkey }
+  let P = null; // the open popover: { el, id, thread, items, anchor, ctx, at, below, onChange, pending, timer, tick, sig, dkey }
 
   // got: the server's latest copy of p's thread; the opener hears of it (onChange) when its state moved
   function got(p, t) {
@@ -135,12 +136,15 @@
     place();
   }
 
-  // place: under the anchor's rect, or above it when there is no room, always inside the viewport
+  // place: under the anchor's rect, or above it when there is no room, always inside the viewport. Above means under
+  // P.below too (an element it must leave clear, such as the code editor's bar with Accept and Reject); with no room
+  // there either, it sits at the foot of the view. A hidden or removed element measures 0, so it limits nothing.
   function place() {
     const m = 8, w = P.el.offsetWidth, h = P.el.offsetHeight;
     const r = P.at || { left: (innerWidth - w) / 2, top: innerHeight / 3, bottom: innerHeight / 3 };
+    const lo = (P.below?.getBoundingClientRect().bottom || 0) + m;
     let y = r.bottom + m;
-    if (y + h > innerHeight - m) y = r.top - h - m >= m ? r.top - h - m : innerHeight - h - m;
+    if (y + h > innerHeight - m) y = r.top - h - m >= lo ? r.top - h - m : innerHeight - h - m;
     P.el.style.left = `${Math.round(Math.min(Math.max(m, r.left), innerWidth - w - m))}px`;
     P.el.style.top = `${Math.round(Math.max(m, Math.min(y, innerHeight - h - m)))}px`; // an anchor below the view too
   }
@@ -218,7 +222,7 @@
     P = null;
   }
 
-  function open({ id, thread, anchor, ctx, at, onChange } = {}) {
+  function open({ id, thread, anchor, ctx, at, below, onChange } = {}) {
     close();
     const el = Object.assign(document.createElement('div'), { className: 'btw-pop' });
     el.setAttribute('role', 'dialog');
@@ -227,7 +231,7 @@
     const dkey = typeof D === 'object' ? D.key : null;
     const base = !ctx?.key || ctx.key === dkey ? drawerCtx() : {}; // another pane's ctx never borrows the drawer's send
     P = { el, id: id || thread?.id || '', thread: thread || null, items: [], anchor: thread?.anchor || anchor || null,
-      ctx: { ...base, ...ctx }, at, onChange, pending: '', err: '', sig: '', dkey };
+      ctx: { ...base, ...ctx }, at, below, onChange, pending: '', err: '', sig: '', dkey };
     P.tick = setInterval(() => { if (gone()) close(); else if (P.thread?.state === 'running') paintStatus(); }, 1000);
     el.addEventListener('click', async (e) => {
       const b = e.target.closest('button');
