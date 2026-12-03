@@ -44,11 +44,17 @@ const (
 	btwTimeout    = 15 * time.Minute // one turn
 	btwMaxRun     = 2                // turns running at once, across every thread
 	btwMaxText    = 64 << 10         // a comment or reply (it goes on stdin, not argv)
-	btwPreTail    = "End with one line: what you decided or changed."
-	btwDigestTo   = 600  // characters of the last reply a digest carries
-	btwDigestSaid = 1000 // characters of the owner's messages a digest carries, all of them together
+	btwDigestTo   = 600              // characters of the last reply a digest carries
+	btwDigestSaid = 1000             // characters of the owner's messages a digest carries, all of them together
 	// btwCarryOn is Retry's prompt when the failed one is gone (a restart): the fork already holds the question.
 	btwCarryOn = "Your last turn did not finish. Carry on from where you stopped."
+)
+
+// btwPreTail closes every turn's prompt (the first message's rules, btwReplyTail on later ones): the popover hides
+// that Outcome line, the digest reads it. btwTailEnd is how it ends, now and before it asked for the prefix.
+const (
+	btwPreTail = `End with one line that starts "Outcome:" and says what you decided or changed.`
+	btwTailEnd = "what you decided or changed."
 )
 
 // btwAnchor is what a thread is about: a mark on a page, lines of a file, or a quoted passage.
@@ -240,6 +246,10 @@ func btwPrompt(id string, a btwAnchor, context, text string) string {
 	return p + btwOwner(id) + text
 }
 
+// btwReplyTail closes a later turn's prompt with btwPreTail, so every turn ends on its Outcome line, not only the
+// first. It names the thread's id, so btwSince can cut it from what the owner typed.
+func btwReplyTail(id string) string { return "\n\n(Side thread " + id + ": " + btwPreTail + ")" }
+
 // btwOwner opens the owner's words in a first message. It names the thread's random id, so no context (a page's
 // HTML, a file's lines) can hold it and cut the message in the wrong place.
 func btwOwner(id string) string { return "\n\nThe owner's comment (side thread " + id + "):\n" }
@@ -342,7 +352,11 @@ func (b *btwStore) run(id, prompt string) {
 		t, _ := b.snap(id)
 		forked := b.s.term.tr.path(id) != "" // its transcript exists: resume it (also after a failed turn)
 		ctx, cancel := context.WithTimeout(context.Background(), btwTimeout)
-		out, err := btwExec(btwCmd(ctx, t, forked, prompt))
+		p := prompt
+		if forked { // a later turn: the house rules were in the first message, the Outcome line is asked for again
+			p += btwReplyTail(id)
+		}
+		out, err := btwExec(btwCmd(ctx, t, forked, p))
 		cancel()
 		<-b.sem
 		res, ok := btwParse(out)
@@ -672,7 +686,7 @@ func (b *btwStore) items(t btwThread) []ChatItem {
 
 // btwSince keeps the items from thread id's own first message (its preamble marks it; failing that, its time) and
 // cuts that message down to the owner's words: what follows btwOwner(id), or (a thread started before the context
-// was split off) btwPreTail.
+// was split off) the rules' btwTailEnd. Every owner message loses its btwReplyTail.
 func btwSince(its []ChatItem, id string, created int64) []ChatItem {
 	from := -1
 	for i, it := range its {
@@ -693,8 +707,14 @@ func btwSince(its []ChatItem, id string, created int64) []ChatItem {
 	out = append(out, its[from:]...)
 	if _, rest, ok := strings.Cut(out[0].Text, strings.TrimSpace(btwOwner(id))); ok {
 		out[0].Text = strings.TrimSpace(rest)
-	} else if _, rest, ok := strings.Cut(out[0].Text, btwPreTail); ok {
+	} else if _, rest, ok := strings.Cut(out[0].Text, btwTailEnd); ok {
 		out[0].Text = strings.TrimSpace(rest)
+	}
+	tail := strings.TrimSpace(btwReplyTail(id))
+	for i, it := range out {
+		if j := strings.LastIndex(it.Text, tail); it.K == "user" && j >= 0 {
+			out[i].Text = strings.TrimSpace(it.Text[:j])
+		}
 	}
 	return out
 }
@@ -718,6 +738,31 @@ func btwTurns(its []ChatItem) []btwTurn {
 
 // btwOneLine flattens s to one line of at most n characters, so each entry of a digest stays one line.
 func btwOneLine(s string, n int) string { return trunc(strings.Join(strings.Fields(s), " "), n) }
+
+// btwOutcome is what a reply says it did: its last line starting "Outcome:" (markdown emphasis around the word
+// allowed), without the word; ok is false when it has none.
+func btwOutcome(reply string) (string, bool) {
+	lines := strings.Split(strings.TrimSpace(reply), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimLeft(strings.TrimSpace(lines[i]), "*_>#- ")
+		if len(l) > 8 && strings.EqualFold(l[:7], "outcome") {
+			if rest := strings.TrimLeft(l[7:], "*_"); strings.HasPrefix(rest, ":") {
+				return strings.TrimSpace(strings.Trim(strings.TrimSpace(rest[1:]), "*_")), true
+			}
+		}
+	}
+	return "", false
+}
+
+// btwFirstSentence: a reply's first sentence, for a turn that gave no Outcome line (its last line is as likely a tip
+// as a summary).
+func btwFirstSentence(reply string) string {
+	s := strings.Join(strings.Fields(reply), " ")
+	if i := strings.Index(s, ". "); i >= 0 {
+		s = s[:i+1]
+	}
+	return s
+}
 
 // digest rewrites thread t's section of its main session's pending digest from its conversation its: every message
 // the owner wrote in it (a change asked for in a later reply is what the main session most needs to hear), each
@@ -756,9 +801,16 @@ func (b *btwStore) digest(t btwThread, its []ChatItem) {
 			fmt.Fprintf(&sec, "(left out here: %d more from the owner)\n", left)
 		}
 		fmt.Fprintf(&sec, "%s: %s\n", who, btwOneLine(tu.said, btwDigestSaid/len(turns)))
-		if lines := strings.Split(strings.TrimSpace(tu.reply), "\n"); i < len(turns)-1 && tu.reply != "" {
-			fmt.Fprintf(&sec, "Outcome: %s\n", btwOneLine(lines[len(lines)-1], 200)) // the line a turn ends on says what it did
+		oc, ok := btwOutcome(tu.reply)
+		if !ok && i < len(turns)-1 && tu.reply != "" { // the last turn without one is the Last reply below
+			oc, ok = btwFirstSentence(tu.reply), true
 		}
+		if ok && oc != "" {
+			fmt.Fprintf(&sec, "Outcome: %s\n", btwOneLine(oc, 200))
+		}
+	}
+	if t.State == "resolved" {
+		sec.WriteString("Resolved by the owner: nothing in it is left to do.\n")
 	}
 	if t.Error != "" {
 		fmt.Fprintf(&sec, "Its last turn failed: %s\n", t.Error)

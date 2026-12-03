@@ -42,7 +42,7 @@ blocks, specs in `web/components/`, renderers in `web/parts/`).
   (`document.compatMode === 'CSS1Compat'`), or first in a fragment. The panel takes the message only from that
   frame's own window and sets the height, up to 1200 px; `height=` fixes it instead (120–2000).
 - **Header.** The title, **Open beside chat** (the artefact panel, comments on, through `artSide(path, title,
-  ctx.side)`), **Copy HTML** and **Full screen** (an overlay with the same frame; Esc closes it).
+  ctx.side)`), **Copy HTML** and **Full screen** (an overlay with the same frame; Esc or its Close button, with an Esc hint beside it, closes it).
 
 ## Artefact card
 
@@ -78,9 +78,9 @@ pane}` or `{kind:'main'}` (the old `thread` kind is gone with the threads). Leav
 ```
 
 `x`, `y` is the point the mark is about (`x` a fraction of the page's width, `y` in px; a box's or a drawing's
-middle, an arrow's tip). `el` is `{p, fx, fy}`: a CSS path to the element under that point (from the body, or from
-the nearest unique id) and where the point sits in its box, as fractions. When the page reflows (another panel
-width, a phone), each mark is drawn where its element is now, moved by the same amount, so a pin stays on what it
+middle, an arrow's tip, a highlight's end, where its pin sits as on a Figma text comment). `el` is `{p, fx, fy}`: a
+CSS path to the element under that point (from the body, or from the nearest unique id) and where the point sits
+in its box, as fractions. When the page reflows (another panel width, a phone), each mark is drawn where its element is now, moved by the same amount, so a pin stays on what it
 marks; a box is about the element it covers best (`el.fw`, `el.fh`: its size against that element's) and stays
 around it at any width; a highlight follows its quote. A mark whose element is gone, or made before `el` existed, stays at `x`, `y`.
 

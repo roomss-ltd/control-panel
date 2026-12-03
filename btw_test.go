@@ -188,8 +188,8 @@ func TestBtwForkArgs(t *testing.T) {
 				t.Fatalf("argv:\n%q\n%q\nwant\n%q\n%q", c[0].args, c[1].args, first, later)
 			}
 			want := "[Side thread on app.go L3-5] Answer or change only this. You may edit files. Don't commit or push. " +
-				"End with one line: what you decided or changed.\n\nThe owner's comment (side thread " + id + "):\nWhy this loop?"
-			if c[0].stdin != want || c[1].stdin != "And the second one?" {
+				"End with one line that starts \"Outcome:\" and says what you decided or changed.\n\nThe owner's comment (side thread " + id + "):\nWhy this loop?"
+			if c[0].stdin != want || c[1].stdin != "And the second one?\n\n(Side thread "+id+": "+btwPreTail+")" {
 				t.Fatalf("stdin = %q, %q", c[0].stdin, c[1].stdin)
 			}
 			for _, x := range c {
@@ -236,7 +236,7 @@ func TestBtwOneTurnPerThread(t *testing.T) {
 	}
 	hold <- struct{}{}
 	v.fake.waitCalls(t, 2)
-	if c := v.fake.calls[1]; c.stdin != "second\n\nthird" || !slices.Contains(c.args, id) || slices.Contains(c.args, "--fork-session") {
+	if c := v.fake.calls[1]; c.stdin != "second\n\nthird"+btwReplyTail(id) || !slices.Contains(c.args, id) || slices.Contains(c.args, "--fork-session") {
 		t.Fatalf("queued replies went as %q with %q", c.stdin, c.args)
 	}
 	hold <- struct{}{}
@@ -265,7 +265,7 @@ func TestBtwResolveMidTurn(t *testing.T) {
 	}
 	hold <- struct{}{}
 	v.fake.waitCalls(t, 2)
-	if c := v.fake.calls[1]; c.stdin != "one more" || slices.Contains(c.args, "--fork-session") {
+	if c := v.fake.calls[1]; c.stdin != "one more"+btwReplyTail(id) || slices.Contains(c.args, "--fork-session") {
 		t.Fatalf("the queued reply went as %q with %q", c.stdin, c.args)
 	}
 	hold <- struct{}{}
@@ -372,9 +372,10 @@ func TestBtwOwnerWordsOnly(t *testing.T) {
 	if d := string(raw); !strings.Contains(d, "Owner: Is $12 fair?\n") || strings.Contains(d, "span class") {
 		t.Fatalf("the digest's comment is not the owner's words:\n%s", d)
 	}
-	old := []ChatItem{{K: "user", T: 10, Text: "[Side thread on a.go L1-2] Answer or change only this. " + btwPreTail + "\n\nWhy?"}}
-	if got := btwSince(old, id, 10_000); got[0].Text != "Why?" {
-		t.Fatalf("an old first message = %q", got[0].Text)
+	old := []ChatItem{{K: "user", T: 10, Text: "[Side thread on a.go L1-2] Answer or change only this. End with one line: what you decided or changed.\n\nWhy?"},
+		{K: "text", T: 11, Text: "Because."}, {K: "user", T: 12, Text: "And now?" + btwReplyTail(id)}}
+	if got := btwSince(old, id, 10_000); got[0].Text != "Why?" || got[2].Text != "And now?" {
+		t.Fatalf("an old first message, a later one = %q, %q", got[0].Text, got[2].Text)
 	}
 	for _, bad := range []map[string]any{{"context": strings.Repeat("x", btwMaxText+1)}, {"anchor": map[string]any{"path": "a", "kind": "mark", "label": strings.Repeat("x", 401)}}} {
 		body := map[string]any{"session": "dev-1", "pane": 3, "text": "hi", "anchor": map[string]any{"path": "a", "kind": "mark"}}
@@ -508,7 +509,7 @@ func TestBtwDigestNamesEveryRequest(t *testing.T) {
 		t.Fatalf("the digest lacks the owner's later request:\n%s", d)
 	}
 
-	long := []ChatItem{{K: "user", Text: "first " + strings.Repeat("a", 600)}, {K: "text", Text: "ok\nkept as is"},
+	long := []ChatItem{{K: "user", Text: "first " + strings.Repeat("a", 600)}, {K: "text", Text: "ok\n**Outcome:** kept as is"},
 		{K: "user", Text: "middle " + strings.Repeat("b", 600)}, {K: "text", Text: "done"},
 		{K: "user", Text: "hook says", Via: "hook"}, {K: "user", Text: "latest: rename it"}, {K: "text", Text: "renamed"}}
 	th, _ := v.b.snap(id)
@@ -521,6 +522,21 @@ func TestBtwDigestNamesEveryRequest(t *testing.T) {
 	if !strings.Contains(sec, "Owner: first aaa") || !strings.Contains(sec, "Outcome: kept as is\n(left out here: 1 more from the owner)\nOwner (later): latest: rename it\n") ||
 		strings.Contains(sec, "middle") || strings.Contains(sec, "hook says") || len(sec) > 2500 {
 		t.Fatalf("a long thread's digest:\n%s", sec)
+	}
+
+	// A turn without an Outcome line reads as its first sentence, never its closing tip; a resolved thread says so.
+	tips := []ChatItem{{K: "user", Text: "change 85 to 89"}, {K: "text", Text: "Changed 85 to 89 in the table. Reopen the page.\nYou may want to resolve the old comment."},
+		{K: "user", Text: "thanks"}, {K: "text", Text: "Glad it helps.\nOutcome: no change."}}
+	th.State = "resolved"
+	v.b.mu.Lock()
+	v.b.digest(th, tips)
+	v.b.mu.Unlock()
+	raw, _ = os.ReadFile(file)
+	d = string(raw)
+	sec = d[strings.Index(d, "## Thread "+id):]
+	if !strings.Contains(sec, "Owner: change 85 to 89\nOutcome: Changed 85 to 89 in the table.\nOwner (later): thanks\nOutcome: no change.\nResolved by the owner") ||
+		strings.Contains(sec, "Outcome: You may") {
+		t.Fatalf("outcomes of a resolved thread:\n%s", sec)
 	}
 }
 
@@ -642,7 +658,7 @@ func TestBtwRestartMarksFailed(t *testing.T) {
 	want := map[string]string{run: "go on", run2: btwCarryOn}
 	for _, c := range v.fake.calls {
 		id := c.args[slices.Index(c.args, "--resume")+1]
-		if slices.Contains(c.args, "--fork-session") || c.stdin != want[id] {
+		if slices.Contains(c.args, "--fork-session") || c.stdin != want[id]+btwReplyTail(id) {
 			t.Fatalf("should resume %s with %q: %q on stdin %q", id, want[id], c.args, c.stdin)
 		}
 		delete(want, id)

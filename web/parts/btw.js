@@ -49,10 +49,19 @@
   // `said` was kept count one message per turn, and the one running.
   const btwCount = (t) => (t ? (t.said || t.turns + (t.state === 'running' || t.state === 'failed' ? 1 : 0)) + (t.turns || 0) : 0);
 
+  // btwOutcome drops the "Outcome: …" line a turn ends on (btw.go asks for it, for the main session's digest): the
+  // reply above it already says it. A reply that is only that line keeps its words.
+  const btwOutcome = (text) => {
+    const m = /(^|\n)[ \t>*_#-]*outcome[*_]*:[*_]*[ \t]*([^\n]*?)[*_ \t]*\s*$/i.exec(text);
+    if (!m) return text;
+    const rest = text.slice(0, m.index).trimEnd();
+    return rest || m[2];
+  };
+
   // btwEntries turns a thread's chat items into its entries: each owner message is one; everything Claude wrote between
-  // two of them is one reply (its texts, and the edits it made: a refused edit says so). Tool calls that change
-  // nothing (reads, searches, commands) are the thread's plumbing and are left out. pending: the owner's message sent
-  // but not in the transcript yet.
+  // two of them is one reply (its texts, and the edits it made, one row per file with their lines summed; a refused
+  // edit is its own row). Tool calls that change nothing (reads, searches, commands) are the thread's plumbing and are
+  // left out. pending: the owner's message sent but not in the transcript yet.
   function btwEntries(items, pending, now) {
     const out = [], refused = new Set((items || []).filter((it) => it.k === 'result' && it.err).map((it) => it.id));
     let cl = null;
@@ -62,8 +71,13 @@
         : it.k === 'tool' && it.diff ? { k: 'edit', path: it.path || '', add: it.add || 0, del: it.del || 0, refused: refused.has(it.id) } : null;
       if (!part) continue;
       if (!cl) out.push((cl = { who: 'claude', t: it.t || 0, parts: [] }));
-      cl.parts.push(part);
+      const same = part.k === 'edit' && !part.refused && cl.parts.find((p) => p.k === 'edit' && !p.refused && p.path === part.path);
+      if (same) { same.add += part.add; same.del += part.del; same.n = (same.n || 1) + 1; } else cl.parts.push(part);
       cl.t = it.t || cl.t; // a reply's time is when it was last written to
+    }
+    for (const e of out) {
+      const last = e.parts?.findLast((p) => p.k === 'text');
+      if (last) last.text = btwOutcome(last.text);
     }
     const p = String(pending || '').trim();
     if (p && !out.some((e) => e.who === 'owner' && e.text.trim() === p)) out.push({ who: 'owner', t: now, text: p, sending: true });
@@ -82,12 +96,12 @@
       if (p.k === 'text') return `<div class="btw-et md">${mdf(p.text)}</div>`;
       const name = esc(String(p.path).split('/').pop() || p.path);
       return p.refused ? `<div class="btw-ed bad" title="${esc(p.path)}">${icn('pen')}<span>Edit refused</span><code>${name}</code></div>`
-        : `<div class="btw-ed" title="${esc(p.path)}">${icn('pen')}<span>Edited</span><code>${name}</code><b class="add">+${p.add}</b><b class="del">−${p.del}</b></div>`;
+        : `<div class="btw-ed" title="${esc(p.path)}">${icn('pen')}<span>Edited</span><code>${name}</code><b class="add">+${p.add}</b><b class="del">−${p.del}</b>${p.n > 1 ? `<i>· ${p.n} edits</i>` : ''}</div>`;
     }).join('');
     return `<div class="btw-e claude"><span class="btw-av btw-cl">${CLAUDE}</span><div class="btw-eb">${head('Claude')}${body}</div></div>`;
   }
 
-  if (typeof module === 'object' && module.exports) module.exports = { btwEntries, btwEntryHTML, btwAgo, btwInitials, btwCount };
+  if (typeof module === 'object' && module.exports) module.exports = { btwEntries, btwEntryHTML, btwAgo, btwInitials, btwCount, btwOutcome };
 
   if (typeof window === 'object') {
     let P = null; // the open popover: { el, id, thread, items, anchor, context, ctx, at, below, onChange, pending, err, note, sig, dkey, busy, loaded, timer, tick }

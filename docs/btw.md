@@ -24,7 +24,7 @@ or fill its history.
 
   ```
   [Side thread on <path> L<from>-<to> | "quote"] Answer or change only this. You may edit files. Don't commit or
-  push. End with one line: what you decided or changed.
+  push. End with one line that starts "Outcome:" and says what you decided or changed.
 
   <context: the element and its HTML, or the lines around a selection>
 
@@ -36,22 +36,28 @@ or fill its history.
   thread's random id, so no context (a page's HTML, a file's lines) can hold it and cut in the wrong place. A
   thread started before the context was split off is cut after the rules, as it was. With the fork's copy of the
   main conversation, the context is enough to answer without the main chat.
+- **Every later turn asks for the Outcome line again.** The owner's reply goes to the fork followed by
+  `(Side thread <thread id>: End with one line that starts "Outcome:" …)`, which `GET /api/btw` cuts off, so the
+  thread shows only what the owner typed. The popover hides a reply's closing `Outcome:` line (the reply above it
+  says the same); the digest reads it.
 - **One turn at a time per thread.** Replies sent while a turn runs wait, and go together as the next turn. At most
   two turns run at once across all threads; a third waits for a free slot. A turn stops after 15 minutes. Resolving
   a thread while its turn runs lets the turn finish; a reply sent after that waits for it too, and reopens the
   thread.
 - **The main session learns what its threads did** without seeing their messages. After every turn, and on
   Resolve, the panel rewrites the thread's section of a digest, `<state>/btw/<main session id>.md`: every message the owner wrote in
-  the thread (up to 1,000 characters in all; past that, the first and the latest), each earlier one followed by the
-  line its turn ended on, the last reply (up to 600 characters), and the files the thread edited. A change asked for
-  in a later reply reads as the owner's request:
+  the thread (up to 1,000 characters in all; past that, the first and the latest), each followed by its turn's
+  `Outcome:` line (an earlier turn that gave none: its reply's first sentence, never a closing tip), the last reply
+  (up to 600 characters), and the files the thread edited. A resolved thread says "Resolved by the owner", so the
+  main session does not suggest resolving it. A change asked for in a later reply reads as the owner's request:
 
   ```
   ## Thread <id> on page.html "15 percent" (idle, turns: 2)
   Owner: Explain this passage.
   Outcome: Explained it; changed nothing.
   Owner (later): change 15 percent to 20 percent
-  Last reply: Changed 15 percent to 20 percent in page.html.
+  Outcome: Changed 15 percent to 20 percent in page.html.
+  Last reply: Done: page.html now says 20 percent. Outcome: Changed 15 percent to 20 percent in page.html.
   Files it edited: ~/page.html
   ```
 
@@ -78,7 +84,8 @@ Threads start from the two review surfaces beside a **Claude pane's** chat: only
   once the thread has started, unless the owner is typing (in the page's own pop, the chat or another popover): it
   never takes a draft away. A click on the pin opens it again: `review.js` posts
   `{type:'cp-comments', op:'open', id, rect}` from inside the page, and `artside.js` adds the frame's offset to the
-  rect.
+  rect. A highlight's rect covers its pin and the whole passage, so the popover opens under (or above) the words it
+  is about, never over them.
   - The mark keeps the thread's id in `thread`, saved with the other marks (the three-way merge of `mergeMarks`).
   - The pin is Figma's: a white speech bubble (one sharp corner, at the point) holding a disc with the number of
     entries in the thread (the owner's messages and Claude's replies, `said` + `turns`). The disc is filled while a
@@ -164,9 +171,10 @@ comment thread:
   and the last reply, sent through `ctx.send`), **Copy link** and **Delete thread** (a second click confirms).
 - **Entries,** no bubbles: a round avatar (the owner's initials from the sign-in address, `Y` without one; Claude's
   mark on its orange), the name ("You", "Claude"), the time ("now", "4m", "3h", "2d"), then the words: the owner's
-  as typed, Claude's as markdown. Everything Claude wrote between two owner messages is one reply; the files it
-  edited sit under its words ("Edited page.html +1 −1", or "Edit refused"); its other tool calls (reads, searches,
-  commands) are left out.
+  as typed, Claude's as markdown, without its closing `Outcome:` line. Everything Claude wrote between two owner
+  messages is one reply; the files it edited sit under its words, one row per file with its edits summed ("Edited
+  page.html +14 −14 · 9 edits"; a refused edit is its own "Edit refused" row); its other tool calls (reads,
+  searches, commands) are left out.
 - **While a turn runs:** "Claude is replying…" with the running dots under the last entry; the reply comes in as the
   thread's transcript grows (polled every 1.5 s). The Reply box stays typable, but nothing sends until the reply is
   in. A failed turn shows its error with **Retry** under the entries.

@@ -80,6 +80,22 @@ test('btwEntries: one entry per owner message and per reply; plumbing tool calls
   assert.deepStrictEqual(B.btwEntries([{ k: 'tool', t: 1, name: 'Bash', id: 'b' }], '', 2), []); // a turn that has only run commands so far
 });
 
+test('btwEntries: a reply\'s edits to one file are one row, lines summed; its closing Outcome line is hidden', () => {
+  const ed = (id, path, add, del) => ({ k: 'tool', t: 2, name: 'Edit', id, path, diff: 'x', add, del });
+  const items = [{ k: 'user', t: 1, text: 'Make it £89' }, ed('a', '/p.html', 1, 1), ed('b', '/p.html', 3, 2), ed('c', '/q.html', 1, 0),
+    ed('d', '/p.html', 1, 1), { k: 'result', t: 2, id: 'd', err: true }, ed('e', '/p.html', 2, 4),
+    { k: 'text', t: 3, text: 'Changed £85 to £89 in the table.\n\n**Outcome:** changed the price to £89.' }];
+  const [, cl] = B.btwEntries(items, '', 4);
+  assert.deepStrictEqual(cl.parts.map((p) => [p.k, p.path, p.add, p.del, p.n, p.refused]), [
+    ['edit', '/p.html', 6, 7, 3, false], ['edit', '/q.html', 1, 0, undefined, false], ['edit', '/p.html', 1, 1, undefined, true],
+    ['text', undefined, undefined, undefined, undefined, undefined]]);
+  assert.strictEqual(cl.parts[3].text, 'Changed £85 to £89 in the table.');
+  assert.ok(B.btwEntryHTML(cl, { now: 4 }).includes('<b class="add">+6</b><b class="del">−7</b><i>· 3 edits</i>'));
+  assert.strictEqual(B.btwOutcome('Outcome: no change.'), 'no change.'); // a reply that is only the line keeps its words
+  assert.strictEqual(B.btwOutcome('The outcome: keep it.'), 'The outcome: keep it.');
+  assert.strictEqual(B.btwOutcome('Done.\nOutcome: renamed it\n'), 'Done.');
+});
+
 test('btwEntryHTML: avatar, name, time and the words, no bubbles; the owner\'s as typed, Claude\'s as markdown', () => {
   const md = (t) => `<p>${esc(t)}</p>`;
   const own = B.btwEntryHTML({ who: 'owner', t: 1000, text: 'Is <b>$12</b> fair?\nReally?' }, { me: 'AZ', now: 1130, mdf: md });
