@@ -93,6 +93,7 @@ type btwCall struct {
 type btwFake struct {
 	root, cwd string
 	hold      chan struct{}
+	refuse    bool // the Edit comes back as an error (no permission)
 	mu        sync.Mutex
 	calls     []btwCall
 	now, peak int
@@ -131,6 +132,10 @@ func (f *btwFake) exec(c *exec.Cmd) ([]byte, error) {
 	w.WriteString(line(map[string]any{"type": "assistant", "timestamp": ts, "message": map[string]any{"content": []any{
 		map[string]any{"type": "tool_use", "id": "tu" + reply, "name": "Edit", "input": map[string]any{"file_path": filepath.Join(f.cwd, "app.go"), "old_string": "a", "new_string": "b"}},
 		map[string]any{"type": "text", "text": reply}}}}))
+	if f.refuse {
+		w.WriteString(line(map[string]any{"type": "user", "timestamp": ts, "message": map[string]any{"content": []any{
+			map[string]any{"type": "tool_result", "tool_use_id": "tu" + reply, "is_error": true, "content": "Claude requested permissions to write"}}}}))
+	}
 	p := filepath.Join(f.root, "-proj", id+".jsonl")
 	os.MkdirAll(filepath.Dir(p), 0o755)
 	fh, _ := os.OpenFile(p, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
@@ -362,6 +367,17 @@ func TestBtwDigestAndHook(t *testing.T) {
 		if code, out, _ := btwRunHook(t, dir, strings.NewReader(garbage)); code != 0 || out != "" {
 			t.Fatalf("stdin %q: %d %q", garbage, code, out)
 		}
+	}
+}
+
+func TestBtwDigestSkipsRefusedEdits(t *testing.T) {
+	v := btwNewEnv(t, "", nil)
+	v.fake.refuse = true
+	id := v.start(t, "Change it", "")
+	v.wait(t, id)
+	raw, _ := os.ReadFile(filepath.Join(filepath.Dir(v.s.cfg.auditFile), "btw", btwParent+".md"))
+	if d := string(raw); !strings.Contains(d, "Last reply: reply 1") || strings.Contains(d, "Files it edited") {
+		t.Fatalf("an edit that was refused counts as edited:\n%s", d)
 	}
 }
 

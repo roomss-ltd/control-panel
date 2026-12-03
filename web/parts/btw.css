@@ -1,7 +1,7 @@
 /* btw.css: the side-thread popover (btw.js), a small card anchored beside the comment it answers. */
 .btw-pop {
   position: fixed; z-index: 70; width: min(26rem, calc(100vw - 1rem)); max-height: min(34rem, calc(100dvh - 1rem));
-  display: flex; flex-direction: column; border-radius: 0.875rem; background: var(--surface); box-shadow: var(--raised);
+  display: flex; flex-direction: column; border-radius: 0.875rem; border: 1px solid var(--border); background: var(--surface); box-shadow: var(--raised);
   overflow: hidden; animation: pop-in .17s var(--spring);
 }
 .btw-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.5rem 0.5rem 0.5rem 0.875rem; border-bottom: 1px solid var(--border); }

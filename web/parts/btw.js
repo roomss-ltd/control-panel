@@ -54,13 +54,16 @@
   // markdown through the component registry when it is on the page
   const mdHTML = (t) => (window.CPC?.md ? CPC.md(t, { chat: 'claude', ...P.ctx }, { files: false }) : md(t));
 
-  function itemHTML(it) {
+  // itemHTML draws one chat item; failed: the ids of tool calls whose result was an error (a refused edit changed nothing)
+  function itemHTML(it, failed) {
     switch (it.k) {
       case 'user': return `<div class="msg-u"><div class="bubble">${esc(it.text)}</div></div>`;
       case 'text': return `<div class="btw-a md">${mdHTML(it.text)}</div>`;
-      case 'tool': return it.diff
-        ? `<div class="btw-tool">${ic('pen')}<span>Edited</span><code>${esc(tilde(it.path))}</code><b class="add">+${it.add || 0}</b><b class="del">−${it.del || 0}</b></div>`
-        : `<div class="btw-tool">${ic('code')}<span>${esc(it.name)}</span><code>${esc(it.text || it.path || '')}</code></div>`;
+      case 'tool':
+        if (!it.diff) return `<div class="btw-tool">${ic('code')}<span>${esc(it.name)}</span><code>${esc(it.text || it.path || '')}</code></div>`;
+        return failed.has(it.id)
+          ? `<div class="btw-tool">${ic('pen')}<span>Edit refused</span><code>${esc(tilde(it.path))}</code></div>`
+          : `<div class="btw-tool">${ic('pen')}<span>Edited</span><code>${esc(tilde(it.path))}</code><b class="add">+${it.add || 0}</b><b class="del">−${it.del || 0}</b></div>`;
     }
     return '';
   }
@@ -76,7 +79,7 @@
       case 'failed': return `<span class="bad">Failed: ${esc(t.error || 'unknown error')}</span><button class="btn btw-retry" type="button">Retry</button>`;
       case 'resolved': return 'Resolved · a reply reopens it';
     }
-    return `Replied · ${t.turns} turn${t.turns === 1 ? '' : 's'}${t.cost ? ' · $' + t.cost.toFixed(2) : ''}`;
+    return `Replied · ${t.turns} turn${t.turns === 1 ? '' : 's'}${t.cost ? ' · $' + t.cost.toFixed(t.cost < 0.1 ? 3 : 2) : ''}`;
   }
 
   function paintStatus() { if (P) P.el.querySelector('.btw-status').innerHTML = statusHTML(); }
@@ -84,7 +87,8 @@
   function paintConv() {
     const conv = P.el.querySelector('.btw-conv');
     const atEnd = conv.scrollHeight - conv.scrollTop - conv.clientHeight < 40;
-    let html = P.items.map(itemHTML).join('');
+    const failed = new Set(P.items.filter((it) => it.k === 'result' && it.err).map((it) => it.id));
+    let html = P.items.map((it) => itemHTML(it, failed)).join('');
     if (P.pending && !P.items.some((it) => it.k === 'user' && it.text === P.pending.trim())) {
       html += `<div class="msg-u sending"><div class="bubble">${esc(P.pending)}</div></div>`;
     }
@@ -133,6 +137,7 @@
           const sig = JSON.stringify(r.items);
           const was = p.thread?.state;
           p.thread = r.thread;
+          p.anchor ||= r.thread.anchor; // opened by id: the header learns what the thread is about
           p.err = '';
           if (r.thread.state !== 'running') p.pending = '';
           if (sig !== p.sig || was !== r.thread.state) { p.items = r.items || []; p.sig = sig; paintConv(); place(); }

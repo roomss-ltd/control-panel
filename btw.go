@@ -562,18 +562,23 @@ func (b *btwStore) digest(id string) {
 	}
 	var comment string
 	var files []string
-	seen := map[string]bool{}
-	for _, it := range b.items(t) {
+	its, seen, failed := b.items(t), map[string]bool{}, map[string]bool{}
+	for _, it := range its {
+		if it.K == "result" && it.Err { // an edit that was refused or failed changed nothing
+			failed[it.ID] = true
+		}
+	}
+	for _, it := range its {
 		if it.K == "user" && comment == "" {
 			comment = it.Text
 		}
-		if it.K == "tool" && it.Diff != "" && it.Path != "" && !seen[it.Path] {
+		if it.K == "tool" && it.Diff != "" && it.Path != "" && !failed[it.ID] && !seen[it.Path] {
 			seen[it.Path] = true
 			files = append(files, tilde(it.Path))
 		}
 	}
 	var sec strings.Builder
-	fmt.Fprintf(&sec, "## Thread %s on %s (%s, %d turns)\n", t.ID, btwWhere(t.Anchor), t.State, t.Turns)
+	fmt.Fprintf(&sec, "## Thread %s on %s (%s, turns: %d)\n", t.ID, btwWhere(t.Anchor), t.State, t.Turns)
 	fmt.Fprintf(&sec, "Comment: %s\n", trunc(strings.TrimSpace(comment), 1000))
 	if t.Error != "" {
 		fmt.Fprintf(&sec, "Its last turn failed: %s\n", t.Error)
