@@ -263,9 +263,8 @@ function aiRender(jump) {
       const ck = AIC.v + ':' + AIC.tab + ':' + (AIC.tab === 'overview' ? JSON.stringify([AI.state, AI.google, AI.tg, AI.models]) : '');
       const typing = conns.contains(document.activeElement) && document.activeElement.matches('input, textarea, select');
       if (conns.dataset.k !== ck && !typing) {
-        const sx = $('.aic-tabs', conns)?.scrollLeft; // a phone's tab strip stays where it was scrolled: the tab just tapped stays in sight
         conns.innerHTML = aicHTML(); aicAfter(conns); conns.dataset.k = ck;
-        if (sx) $('.aic-tabs', conns).scrollLeft = sx;
+        $('.aic-t[aria-selected="true"]', conns)?.scrollIntoView({ inline: 'nearest', block: 'nearest' }); // a phone's tab strip scrolls: the selected tab stays in sight
       }
       return;
     }
