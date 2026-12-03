@@ -22,16 +22,18 @@ body.nav-mini .nav-btn[data-view="ai"].fanned .nav-mk { background: none; box-sh
     margin: 0 calc(-1 * clamp(1.5rem, 2.4vw, 3rem)) 0.75rem; padding-left: clamp(1.5rem, 2.4vw, 3rem); padding-right: clamp(1.5rem, 2.4vw, 3rem);
     background: var(--bg); border-bottom: 1px solid var(--border);
   }
-  /* Terminals: its tab row, right under the title bar, draws the line (J.A.R.V.I.S's tabs sit in its own bar's line) */
+  /* Terminals: its tab row, right under the title bar, draws the line */
   main:has(> #view > div:first-child > .thead:first-child) > .top { border-bottom-color: transparent; }
+  /* J.A.R.V.I.S: its tabs sit on its bar's own line (app.css's -1rem for .ai-tabs loses to .views' later -1px) */
+  .top.ai-top .ai-tabs { margin-bottom: -1rem; }
   /* a chat's own header: the same flat strip, on the page's colour */
   .dr-head { background: var(--bg); border-bottom: 1px solid var(--border); border-image: none; }
-  /* what sticks under J.A.R.V.I.S's title bar (5.25rem with its tabs) starts where the bar ends: the day chip with a
+  /* what sticks under J.A.R.V.I.S's title bar (4.97rem with its tabs) starts where the bar ends: the day chip with a
      little air, the control room's tabs against it. (.dk-chart keeps its 5rem: the disk chart only shows in Files'
      Sizes view now, inside its own scrolling pane, where the title bar is hidden.) */
-  .ai-day { top: 5.875rem; }
-  .aic-tabs { top: 5.25rem; }
+  .ai-day { top: 5.625rem; }
+  .aic-tabs { top: 4.9375rem; }
   /* the bell's list opens just under the bar it hangs from: a page's title bar, or a chat's shorter header */
   .notes { top: 5.5rem; }
-  body.drawer-open .notes { top: 4rem; }
+  body.drawer-open .notes { top: 4.5rem; }
 }

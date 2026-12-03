@@ -404,7 +404,7 @@ function nqTerms(limit = Infinity) {
   const rows = xs.slice(0, limit).map(({ x, st }) => {
     const label = x.p.agent?.title || x.label, a = x.p.agent;
     const tip = [label, x.session, ORB_STATES[st]?.label || st, a && (a.add || a.del) ? `+${a.add || 0} −${a.del || 0} lines` : ''].filter(Boolean).join(' · ');
-    return `<button type="button" class="nav-qi nq-t" data-k="${esc(x.key)}" data-nq-pane="${esc(x.key)}" title="${esc(tip)}">${orbHTML(st, 14, tip)}<span>${esc(label)}</span><em>${esc(x.session)}</em></button>`;
+    return `<button type="button" class="nav-qi nq-t" data-k="${esc(x.key)}" data-nq-pane="${esc(x.key)}" title="${esc(tip)}">${orbHTML(st, 14, esc(tip))}<span>${esc(label)}</span><em>${esc(x.session)}</em></button>`;
   });
   if (xs.length > limit) rows.push(`<button type="button" class="nav-qi nq-more" data-nq-more title="Every chat, on Terminals"><span>+${xs.length - limit} more</span></button>`);
   return rows;
@@ -414,7 +414,8 @@ function navDraw() { morph($('#nav-q-term'), nqTerms().join('')); } // the rail 
 async function navQuick() {
   NQ.panes = (await allPanes(8000)).filter((x) => termKind(x.p) === 'agent');
   navDraw();
-  if (S.view === 'term' && !S.data.term) setTimeout(navQuick, 1000); // just opened Terminals: its live list is on its way
+  // just opened Terminals: its live list is on its way. One retry pending at most (setView and the 10 s tick both land here)
+  if (S.view === 'term' && !S.data.term) { clearTimeout(NQ.retry); NQ.retry = setTimeout(navQuick, 1000); }
 }
 function navQClick(e) {
   const pn = e.target.closest('[data-nq-pane]');

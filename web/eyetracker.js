@@ -315,7 +315,8 @@ function jarvisMood() {
   const start = () => {
     const mk = document.querySelector('.nav-btn[data-view="ai"] [data-eyt]'); // the nav leaves a slot for it in the row's mark
     if (!mk || mk.querySelector('.eyt')) return;
-    const w = EyeTracker(mk, { size: 22, eyeScale: 1.55, within: 'nav, .nav, .side', below: 140, ...EYT_MOODS.calm });
+    // eyeScale 2.4: with no ball around them the eyes fill the 22 px frame, so the squint moods still read in the rail
+    const w = EyeTracker(mk, { size: 22, eyeScale: 2.4, within: 'nav, .nav, .side', below: 140, ...EYT_MOODS.calm });
     let mood = '';
     setInterval(() => {
       const m = jarvisMood();

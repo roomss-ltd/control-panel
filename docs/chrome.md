@@ -54,3 +54,18 @@ height there.
 In the New session dialog, the Start option that runs `CP_CLAUDE_CMD` reads "Claude Multi". Its value (`claude`), the
 saved preference and the command are unchanged; on a box where `CP_CLAUDE_CMD` is a team launcher that is what it
 starts.
+
+## Follow-ups for remove-web or integrate
+
+These sit outside chrome's hook points (DESIGN.md §3.2), so chrome left them as they are:
+
+- `web/index.html`: `#nav-q-term` still has `aria-label="Recent terminals"`. It now lists every chat: rename it to
+  "Chats".
+- `web/app.css`: the section comment over the sidebar's quick access ("your latest threads under JARVIS, the
+  terminals you last …") describes the old lists. Update it to "every chat under Terminals".
+- `web/app.css`: `.nav-qi .nq-ln` is dead. The sidebar rows no longer show line counts (those are in the tooltip).
+  The bare `.nq-ln b` / `.nq-ln s` line after it is overridden everywhere `.nq-ln` is still drawn (`.trow` in
+  `terms.js` has its own colours), so it can go with it. Keep the `.trow .nq-ln` rules.
+- `web/app.css`: `.nav-qi[data-nq-th] em` is dead. The thread rows are gone.
+- `web/parts/chrome.css`: `body.nav-mini .nav-btn[data-view="ai"].fanned .nav-mk` can no longer match, because the
+  J.A.R.V.I.S fan is gone. It is harmless and the brief asked for it. Delete it if nothing gives that row a fan again.
