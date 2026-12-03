@@ -1,0 +1,37 @@
+{
+  "name": "replay",
+  "title": "Replay",
+  "body": "json",
+  "summary": "The live card of a rewind run: one case or a benchmark turn by turn (eval), or a long run of many tasks on one timeline (run).",
+  "when": [
+    "you start `python -m rewind case …`, `eval-snap … --watch`, or `mission_page … --snap`: send the block once, pointing at the card file the tool writes, and the card updates by itself",
+    "you show a past run's card (a finished case, benchmark or run)",
+    "the owner asks how a replay or benchmark is going"
+  ],
+  "avoid": [
+    "before the card file exists: start the run first, then send the block",
+    "sending the block again to update it: it re-reads the file on its own"
+  ],
+  "live": true,
+  "wide": true,
+  "maxBytes": 2048,
+  "schema": {
+    "type": "object",
+    "required": ["src"],
+    "additionalProperties": false,
+    "properties": {
+      "src": {
+        "type": "string",
+        "pattern": "\\.json$",
+        "maxLength": 1024,
+        "description": "the card file the rewind tool keeps rewriting: ~/.local/share/nyx/artifacts/$CLAUDE_CODE_SESSION_ID/snaps/<id>.json (the <id> you gave --id or --snap; a case run also names its card file in card.pid in its run folder)"
+      },
+      "title": {"type": "string", "maxLength": 160, "description": "overrides the card's own title"},
+      "open": {"type": "boolean", "default": false, "description": "show the eval card opened instead of as its one-line pill"}
+    }
+  },
+  "examples": [
+    {"src": "~/.local/share/nyx/artifacts/example-session/snaps/case-0042.json", "title": "Does the agent book a heating engineer?"},
+    {"src": "~/.local/share/nyx/artifacts/example-session/snaps/onboarding-day0.json"}
+  ]
+}

@@ -1,0 +1,159 @@
+/* replay.css: the cp:replay cards (web/parts/comp-replay.js). The eval card sits on the chat's dark ground; the run
+   card is white, as in the rewind tools' own cards. State colours: running blue, done green, waiting grey, failed red
+   (and partly amber, open a blue ring). */
+.rp { --rp-run: #3B82F6; --rp-done: #22C55E; --rp-wait: #9CA3AF; --rp-fail: #DC2626; --rp-part: #F59E0B; font-size: 0.8125rem; line-height: 1.45; }
+.rp details > summary { list-style: none; cursor: pointer; }
+.rp details > summary::-webkit-details-marker { display: none; }
+.rp-m { display: inline-block; flex: 0 0 auto; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--rp-wait); }
+.rp-m.s-run { background: var(--rp-run); animation: rp-pulse 1.6s ease-out infinite; }
+.rp-m.s-done { background: var(--rp-done); }
+.rp-m.s-fail { background: var(--rp-fail); }
+.rp-m.s-part { background: var(--rp-part); }
+.rp-m.s-open { background: none; box-shadow: inset 0 0 0 2px var(--rp-run); }
+@keyframes rp-pulse { 0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, .55); } 80%, 100% { box-shadow: 0 0 0 0.375rem rgba(59, 130, 246, 0); } }
+@media (prefers-reduced-motion: reduce) { .rp-m.s-run { animation: none; } }
+.rp-r { margin-left: auto; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 0.75rem; }
+.rp-sub { color: var(--muted); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-msg { margin: 0.25rem 0; color: var(--muted); }
+.rp-msg.rp-bad { color: #fca5a5; }
+.rp-none { color: var(--faint); font-style: italic; }
+.rp-tag { display: inline-block; padding: 0 0.4375rem; border-radius: 99px; background: rgba(255, 255, 255, .07); color: var(--muted); font-size: 0.6875rem; white-space: nowrap; }
+.rp-k { margin: 0.5rem 0 0.25rem; color: var(--faint); font-size: 0.6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.rp-pre { margin: 0; padding: 0.5rem 0.625rem; border-radius: 0.5rem; background: var(--code-bg); color: var(--text); font: 0.7188rem/1.5 "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; word-break: break-word; max-height: 20rem; overflow: auto; }
+
+/* ---- eval card: the pill, then its rows ---- */
+.rp-card { border-radius: 0.875rem; background: var(--surface); box-shadow: var(--card); }
+.rp-card > summary, .rp-case > summary { display: flex; align-items: center; gap: 0.625rem; padding: 0.625rem 0.875rem; position: relative; border-radius: inherit; }
+.rp-card > summary:hover, .rp-case > summary:hover { background: rgba(255, 255, 255, .025); }
+.rp-card > summary::after, .rp-case > summary::after, .rp-sec > summary::after, .rp-tool > summary::after {
+  content: ""; flex: 0 0 auto; width: 0.375rem; height: 0.375rem; margin: 0 0.125rem 0 0.25rem; border-right: 1.5px solid var(--faint); border-bottom: 1.5px solid var(--faint);
+  transform: rotate(-45deg); transition: transform .15s; }
+.rp details[open] > summary::after { transform: rotate(45deg); }
+.rp-st { display: inline-flex; align-items: center; gap: 0.375rem; flex: 0 0 auto; padding: 0.125rem 0.5rem; border-radius: 99px; background: rgba(255, 255, 255, .05); color: var(--muted); font-weight: 600; font-size: 0.75rem; }
+.rp-st.s-run { color: #93c5fd; background: rgba(59, 130, 246, .14); }
+.rp-st.s-done { color: #86efac; background: rgba(34, 197, 94, .12); }
+.rp-st.s-fail { color: #fca5a5; background: rgba(220, 38, 38, .16); }
+.rp-st.s-part { color: #fcd34d; background: rgba(245, 158, 11, .14); }
+.rp-q { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-weight: 550; }
+.rp-stats { color: var(--muted); white-space: nowrap; font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.rp-prog { position: absolute; left: 0.875rem; right: 0.875rem; bottom: 0; height: 2px; border-radius: 2px; background: linear-gradient(90deg, var(--rp-run) calc(var(--p) * 100%), rgba(255, 255, 255, .06) 0); }
+.rp-card > .rp-body, .rp-case > .rp-body { display: flex; flex-direction: column; gap: 0.5rem; padding: 0.25rem 0.875rem 0.875rem; }
+.rp-vd p { margin: 0 0 0.25rem; }
+.rp-vd.s-done b { color: #86efac; } .rp-vd.s-fail b { color: #fca5a5; } .rp-vd.s-part b { color: #fcd34d; }
+.rp-exp { color: var(--muted); }
+.rp-exp span { color: var(--faint); font-size: 0.6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; margin-right: 0.375rem; }
+.rp-al { margin: 0; padding: 0.375rem 0.625rem 0.375rem 1.5rem; border-radius: 0.5rem; background: rgba(245, 158, 11, .08); color: #fcd34d; }
+.rp-sec { border-radius: 0.625rem; background: var(--surface-2); }
+.rp-sec > summary { display: flex; align-items: center; gap: 0.625rem; padding: 0.5rem 0.75rem; }
+.rp-h { font-weight: 600; color: var(--text); flex: 0 0 auto; }
+.rp-sec > summary > .rp-sub { flex: 1 1 auto; } /* pushes the chevron right when the row has no figures */
+.rp-sb { padding: 0 0.75rem 0.625rem; display: flex; flex-direction: column; gap: 0.25rem; }
+.rp-mo { margin: 0 0 0.25rem; color: var(--text); }
+.rp-row { display: flex; align-items: center; gap: 0.5rem; padding: 0.1875rem 0; }
+.rp-ctx { padding: 0.25rem 0.5rem; }
+
+/* a model turn */
+.rp-turn { padding: 0.375rem 0 0.375rem 0.75rem; border-left: 2px solid var(--border); }
+.rp-turn.s-run { border-left-color: var(--rp-run); }
+.rp-turn.s-fail { border-left-color: var(--rp-fail); }
+.rp-th { display: flex; align-items: center; gap: 0.5rem; }
+.rp-note { color: var(--text); font-weight: 550; min-width: 0; }
+.rp-say { margin: 0.375rem 0 0; padding: 0.375rem 0.625rem; border-radius: 0.5rem; background: rgba(109, 124, 255, .1); color: var(--text); }
+.rp-why { margin: 0.375rem 0 0; color: var(--muted); font-size: 0.7812rem; }
+.rp-tools { display: flex; flex-direction: column; gap: 0.125rem; margin-top: 0.375rem; }
+.rp-tool { border-radius: 0.5rem; }
+.rp-tool > summary { display: flex; align-items: center; gap: 0.5rem; padding: 0.3125rem 0.5rem; border-radius: 0.5rem; }
+.rp-tool > summary:hover, .rp-tool[open] > summary { background: rgba(255, 255, 255, .04); }
+.rp-tool code { color: var(--faint); font: 0.7188rem "Geist Mono", ui-monospace, monospace; }
+.rp-tl { color: var(--text); flex: 0 0 auto; }
+.rp-tb { padding: 0 0.5rem 0.5rem 1.5rem; }
+.rp-inner { margin-left: -0.5rem; }
+
+/* messages in their channel's look */
+.rp-msgs { display: flex; flex-direction: column; gap: 0.5rem; }
+.rp-h2 { margin-top: 0.25rem; color: var(--faint); font-size: 0.6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.rp-mail { border-radius: 0.625rem; overflow: hidden; background: #fff; color: #1f2933; box-shadow: var(--card); }
+.rp-mh { display: flex; flex-direction: column; gap: 0.125rem; padding: 0.5rem 0.75rem; background: #f3f4f6; border-bottom: 1px solid #e5e7eb; }
+.rp-mh b { color: #111827; } .rp-mh span { color: #6b7280; font-size: 0.75rem; }
+.rp-mfw { resize: vertical; overflow: hidden; min-height: 4rem; } /* drag the corner: the frame can't size itself */
+.rp-mf { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+.rp-mt { padding: 0.625rem 0.75rem; white-space: pre-wrap; }
+.rp-bw { display: flex; flex-direction: column; align-items: flex-end; gap: 0.125rem; }
+.rp-bw.rp-in { align-items: flex-start; }
+.rp-bub { max-width: min(36rem, 80%); padding: 0.5rem 0.75rem; border-radius: 1rem 1rem 0.25rem 1rem; background: #2563eb; color: #fff; white-space: pre-wrap; word-break: break-word; }
+.rp-bub.rp-sms { background: #15803d; }
+.rp-bub.rp-wa { background: #075e54; }
+.rp-bub.rp-call { background: var(--surface-3); color: var(--text); border-radius: 0.625rem; }
+.rp-bub.rp-call::before { content: "Call · "; color: var(--muted); }
+.rp-in .rp-bub { border-radius: 1rem 1rem 1rem 0.25rem; background: var(--surface-3); color: var(--text); }
+.rp-bm { color: var(--faint); font-size: 0.6875rem; }
+.rp-ho { padding: 0.5rem 0.625rem; border: 1px dashed var(--border); border-radius: 0.5rem; }
+.rp-ho p { margin: 0.25rem 0 0; }
+.rp-to { color: var(--muted); font-size: 0.75rem; font-weight: 600; }
+
+/* ---- run card: white, as wide as the pane ---- */
+.rp-runc { background: #fff; color: #111827; border-radius: 0.875rem; padding: 1rem 1.125rem 1.125rem; box-shadow: 0 0.625rem 1.875rem rgba(0, 0, 0, .25); color-scheme: light;
+  --muted: #6b7280; --faint: #9ca3af; --text: #111827; --code-bg: #f3f4f6; }
+.rp-runc > .rp-body { display: flex; flex-direction: column; gap: 0.75rem; }
+.rp-runc .rp-tag { background: #f3f4f6; color: #4b5563; }
+.rp-rh { display: flex; align-items: center; gap: 0.625rem; }
+.rp-rt { font-size: 0.9375rem; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-rs { color: var(--muted); font-size: 0.75rem; }
+.rp-tabs { margin-left: auto; display: inline-flex; padding: 0.125rem; border-radius: 0.5rem; background: #f3f4f6; }
+.rp-tabs button { border: 0; background: none; padding: 0.25rem 0.75rem; border-radius: 0.375rem; color: #4b5563; font: inherit; font-weight: 550; cursor: pointer; }
+.rp-tabs button[aria-selected="true"] { background: #fff; color: #111827; box-shadow: 0 1px 2px rgba(0, 0, 0, .12); }
+.rp-x { border: 1px solid #e5e7eb; background: #fff; color: #374151; width: 1.875rem; height: 1.875rem; border-radius: 0.5rem; font-size: 0.9375rem; cursor: pointer; }
+.rp-x:hover { background: #f9fafb; }
+.rp-rn { margin: 0; color: #4b5563; }
+.rp-counts { display: flex; flex-wrap: wrap; gap: 1rem; }
+.rp-counts span { display: inline-flex; align-items: center; gap: 0.375rem; color: #4b5563; }
+.rp-counts b { color: #111827; font-variant-numeric: tabular-nums; }
+.rp-ov { padding: 0.5rem 0.75rem; border-radius: 0.5rem; background: #f9fafb; color: #4b5563; }
+.rp-view { display: flex; flex-direction: column; gap: 0.875rem; }
+.rp-steps { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 0.25rem; }
+.rp-steps li { display: grid; grid-template-columns: 1.375rem 1.5rem minmax(8rem, max-content) minmax(0, 1fr) auto; align-items: center; gap: 0.5rem; padding: 0.25rem 0; border-bottom: 1px solid #f3f4f6; }
+.rp-sn { width: 1.375rem; height: 1.375rem; display: grid; place-items: center; border-radius: 50%; background: #eff6ff; color: #1d4ed8; font-size: 0.6875rem; font-weight: 700; }
+.rp-si { text-align: center; }
+.rp-sd { color: #4b5563; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-steps time { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.rp-logo { width: 1rem; height: 1rem; object-fit: contain; vertical-align: -0.1875rem; margin-right: 0.25rem; }
+.rp-chart { position: relative; --lw: 12rem; padding-top: 1.125rem; } /* the top strip holds the now label */
+.rp-axis, .rp-lane > summary { display: grid; grid-template-columns: var(--lw) minmax(0, 1fr); align-items: center; }
+.rp-axis { height: 2.375rem; color: var(--muted); font-size: 0.6875rem; }
+.rp-axis .rp-tr { height: 100%; background: none; }
+.rp-axis .rp-tr span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rp-axis .rp-tr span:first-child { transform: none; } .rp-axis .rp-tr span:nth-child(5) { transform: translateX(-100%); }
+.rp-smk { position: absolute; bottom: 0.125rem; transform: translateX(-50%); width: 1rem; height: 1rem; display: grid; place-items: center; border-radius: 50%; background: #eff6ff; color: #1d4ed8; font-size: 0.625rem; }
+.rp-tr { position: relative; height: 1.375rem; background-image: linear-gradient(90deg, #eef0f3 1px, transparent 1px); background-size: 25% 100%; }
+.rp-lg { margin: 0.5rem 0 0.125rem; color: #6b7280; font-size: 0.6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; }
+.rp-lane > summary { padding: 0.0625rem 0; border-radius: 0.375rem; }
+.rp-lane > summary:hover { background: #f9fafb; }
+.rp-ln { display: flex; align-items: center; gap: 0.375rem; padding-left: calc(var(--d, 0) * 1rem + 0.25rem); min-width: 0; white-space: nowrap; overflow: hidden; }
+.rp-ln span { overflow: hidden; text-overflow: ellipsis; }
+.rp-bar { position: absolute; top: 0.3125rem; bottom: 0.3125rem; border-radius: 0.25rem; background: var(--rp-wait); }
+.rp-bar.s-done { background: var(--rp-done); } .rp-bar.s-run { background: var(--rp-run); } .rp-bar.s-fail { background: var(--rp-fail); }
+.rp-bar.s-part { background: var(--rp-part); } .rp-bar.s-open { background: none; box-shadow: inset 0 0 0 2px var(--rp-run); }
+.rp-now { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--rp-run); left: calc(var(--lw) + (100% - var(--lw)) * var(--x)); pointer-events: none; z-index: 1; }
+.rp-now b { position: absolute; top: 0; right: 0.375rem; white-space: nowrap; padding: 0 0.25rem; border-radius: 0.25rem; background: var(--rp-run); color: #fff; font-size: 0.625rem; }
+.rp-lx { position: relative; z-index: 2; margin: 0.25rem 0 0.5rem var(--lw); padding: 0.5rem 0.75rem; border-radius: 0.5rem; background: #f9fafb; box-shadow: 0 0 0 1px #e5e7eb; }
+.rp-lx > b { display: block; margin-bottom: 0.25rem; }
+.rp-r1 { padding: 0.25rem 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0.375rem; }
+.rp-r1 > p, .rp-r1 > pre, .rp-r1 > .rp-u { flex: 1 0 100%; margin: 0; }
+.rp-u { padding-left: 0.875rem; }
+.rp-c1 { display: flex; align-items: center; gap: 0.375rem; padding: 0.125rem 0; }
+.rp-c1 code { font: 0.6875rem "Geist Mono", ui-monospace, monospace; color: #1d4ed8; }
+.rp-err { color: #b91c1c; background: #fef2f2; }
+.rp-errt { color: #b91c1c; }
+.rp-q1 { padding: 0.125rem 0; color: #4b5563; }
+.rp-mem { width: 100%; border-collapse: collapse; }
+.rp-mem th { text-align: left; padding: 0.375rem 0.5rem; color: var(--muted); font-size: 0.6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; border-bottom: 1px solid #e5e7eb; }
+.rp-mem td { padding: 0.4375rem 0.5rem; border-bottom: 1px solid #f3f4f6; vertical-align: top; }
+.rp-mem td:first-child { width: 5rem; } .rp-mem td:nth-child(2) { width: 9rem; } .rp-mem td:last-child { width: 4rem; text-align: right; }
+.rp-tq { margin-left: 0.25rem; background: #eff6ff !important; color: #1d4ed8 !important; }
+
+/* the large view: the run card moved into a modal dialog above the chat */
+.rp-dlg { width: 94vw; max-width: 94vw; height: 92vh; max-height: 92vh; padding: 0; border: 0; background: transparent; overflow: auto; }
+.rp-dlg::backdrop { background: rgba(0, 0, 0, .6); }
+.rp-dlg .rp-runc { min-height: 100%; }
+.rp-dlg .rp-chart { --lw: 16rem; }
+@media (max-width: 640px) { .rp-chart { --lw: 7.5rem; } .rp-steps li { grid-template-columns: 1.375rem 1.5rem minmax(0, 1fr) auto; } .rp-sd { display: none; } .rp-stats { display: none; } }
