@@ -83,7 +83,8 @@ or fill its history.
 Threads start from the two review surfaces beside a **Claude pane's** chat: only a Claude session can fork.
 
 - **The artefact panel** (`web/artside.js`, `web/review.js`). Every new mark (pin, highlight, drawing, arrow, box or
-  text) and the selection's **Ask** starts a thread anchored `{path, kind:"mark", markId, quote, label}` (`label`:
+  text) and the selection's **Ask** starts a thread, once the owner presses Send in the bar that shows its words
+  ([html.md](html.md): a page can post saves by itself), anchored `{path, kind:"mark", markId, quote, label}` (`label`:
   the element and its words, for the popover's header). The thread shows the owner's comment; its context
   (`asBtwFirst`) is the page's path, what the mark is on (in words found in the page's source) and that element's
   HTML, the marked text, the mark's id in `<page>.comments.json` (where its position and shape are), and to answer
@@ -107,7 +108,7 @@ Threads start from the two review surfaces beside a **Claude pane's** chat: only
     its thread, which never shows the mark's own replies.
   - A threaded mark never goes to the chat on its own: the header's **Send** sends only marks without a thread, and
     not a mark whose thread is still starting. A mark whose thread can't start (409: the pane's Claude has no session
-    yet) goes to the chat instead, as before.
+    yet) is offered to the chat instead, in the same bar.
 - **The code editor** (`web/parts/code.js`, `CODE.ask`). **Ask**, **Edit** and **Comment** on a selection start a
   thread anchored `{path, kind:"lines", from, to, label}` (`label`: `app.py:L13-14 “def with_tax(amount):”`). The
   anchor has no quote: `btw.go` refuses one over 4,000 bytes, which a selection of about 60 lines passes.
@@ -242,9 +243,9 @@ drops the marker.
   reply). A mark deleted another way (by hand in `comments.json`) leaves its thread in `btw.json` and the digest.
 - **A link to a thread opens it over its chat, not at its pin.** The artefact panel is not reopened for it.
 - **Unread is per browser.** Another browser or a cleared `localStorage` shows every reply as new once.
-- **The page can start threads.** The artefact's own scripts run in the same frame as `review.js`, so they can post
-  the same `save` message with marks of their own, and in a Claude pane each one starts a thread (which may edit
-  files with the pane's flags). Before side threads, such marks went to the main chat. Open only pages from agents
-  you trust in the artefact panel.
+- **The page can ask, never start.** The artefact's own scripts run in the same frame as `review.js`, so they can
+  post the same `save` message with marks of their own. They only fill the panel's bar: a thread (which may edit
+  files with the pane's flags) starts when the owner presses Send there, after reading the words it shows. A page
+  can still word its marks to mislead: open only pages from agents you trust in the artefact panel.
 - **J.A.R.V.I.S is not covered.** Hermes has no verified fork mechanism, so comments in J.A.R.V.I.S still go to its
   Main conversation.

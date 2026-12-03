@@ -91,15 +91,22 @@ around it at any width; a highlight follows its quote. A mark whose element is g
 
 `thread` holds the id of the mark's btw side thread, in a Claude pane ([btw.md](btw.md) § Where threads start).
 
+- **Nothing goes to the chat without a click in the panel.** The page is an agent's HTML: its scripts share
+  `review.js`'s window and can post a save, marks or a reply at any moment. So a save only asks (`asAsk` in
+  `web/artside.js`): a bar over the page shows exactly the text that would go, with Cancel and Send. Send wakes
+  700 ms after the bar appears (a click meant for the page can't land on it) and never takes the focus (a space
+  typed in the chat can't press it). At the click the text is built again and goes only if it is still the one
+  shown; otherwise the bar shows the new text. The header's Send, a reply, Ask in J.A.R.V.I.S and a pane's side
+  threads all go through this bar.
 - **Replies.** A pin's pop lists the mark's replies (as text, never HTML) and has a reply box. An owner reply is
-  appended to the mark, saved, and sent to the chat as `[Reply on the artefact "…"]`, quoting the mark. Pins carry a
-  badge with the number of replies; a resolved mark with replies keeps its pin.
+  appended to the mark and saved; the bar then offers to send it to the chat as `[Reply on the artefact "…"]`,
+  quoting the mark. Pins carry a badge with the number of replies; a resolved mark with replies keeps its pin.
 - **Asking the agent to answer on the page.** Every message the panel sends ends with: answer each comment by
   appending `{"by":"agent","text":"…","at":"<ISO time>"}` to that mark's `replies` in `<page>.comments.json`,
   keeping every other field.
 - **Ask.** Select text with no tool in hand: the bar offers Comment, **Ask** and Copy. Ask is one click: a
   highlight mark with the quote, `ask: true` and the text "Explain this passage.". In J.A.R.V.I.S it is saved and
-  sent at once, and the message tells the agent it is a question to answer on the page; in a Claude pane it starts
+  offered in the bar, and the message tells the agent it is a question to answer on the page; in a Claude pane it starts
   a side thread instead ([btw.md](btw.md)).
 - **Live comments.** Every 1.5 s the panel HEADs the page (a changed page reloads at the same scroll) and, while the
   marks file exists, the marks file. A change is fetched, merged and handed to the page

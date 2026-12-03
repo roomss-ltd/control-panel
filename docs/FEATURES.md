@@ -363,7 +363,7 @@ Files viewers. A composer with queue, stop, attachments, dictation and a model p
 conversation ("new session") when a long history keeps the model refusing. **Connections** and a **control room**
 (overview, memory, skills, tools, MCP, jobs, logs) are Hermes' own dashboard inside the panel, plus a form for the
 Telegram bot token and your user id. An agent's HTML page opened from a chat shows beside it with annotate tools
-(comment pins, highlight, draw); marks are saved next to the page and sent to the chat.
+(comment pins, highlight, draw); marks are saved next to the page and go to the chat when you press Send in the bar that shows them.
 
 **Where.** `assistant.go` (the conversation, streaming, Hermes proxy), `aisession.go` (sessions and models),
 `aicard.go` (cards), `telegram.go`, `chapters.go` and `digest.go` (the history rail's one-line summaries and
