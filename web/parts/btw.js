@@ -5,13 +5,16 @@
 // Figma comment thread: the anchor and Resolve / ⋯ / close on top, then the entries (avatar, name, time, words; no
 // bubbles), "Claude is replying" while a turn runs, and a one-line Reply box at the foot. On a phone it is a bottom
 // sheet. Publishes window.BTW = { open, close, place, start, list, count, unread, me, ago }:
-//   BTW.open({id | thread, anchor, context, ctx, at, below, beside, onChange, start, text, onClose})
+//   BTW.open({id | thread, anchor, context, ctx, at, below, beside, onChange, start, text, pending, onClose})
 //                                             the popover at a DOMRect: a thread's conversation, or (no id) a new
 //                                             comment on anchor, which Enter starts with context (for the model only);
 //                                             start(words) → thread, when given, starts it instead (the opener makes
 //                                             its mark first), and text is put in the box to begin with.
 //                                             at may be a function, at(thread) → DOMRect, read each time the popover
 //                                             is placed, so it follows what it is about (BTW.place() re-places it).
+//                                             anchor, given with a thread, is the opener's newer word for what it is
+//                                             about. pending: the owner's words that just started the thread, shown
+//                                             at once until the fork's transcript has them.
 //                                             below: an element it never covers when it goes above at.
 //                                             beside: with no room under at, try beside it before above it (code:
 //                                             what is above the lines is code too)
@@ -393,7 +396,7 @@
       try { p.onClose?.(); } catch { /* the opener's problem */ }
     }
 
-    function open({ id, thread, anchor, context, ctx, at, below, beside, onChange, start, text, onClose } = {}) {
+    function open({ id, thread, anchor, context, ctx, at, below, beside, onChange, start, text, pending, onClose } = {}) {
       close();
       const el = Object.assign(document.createElement('div'), { className: 'btw-pop' });
       el.setAttribute('role', 'dialog');
@@ -401,8 +404,8 @@
       document.body.append(el);
       const dkey = typeof D === 'object' ? D.key : null;
       const base = !ctx?.key || ctx.key === dkey ? drawerCtx() : {}; // another pane's ctx never borrows the drawer's send
-      P = { el, id: id || thread?.id || '', thread: thread || null, items: [], anchor: thread?.anchor || anchor || null, context: context || '',
-        ctx: { ...base, ...ctx }, at, below, beside, onChange, start, onClose, pending: '', err: '', note: '', sig: '', dkey, loaded: false };
+      P = { el, id: id || thread?.id || '', thread: thread || null, items: [], anchor: anchor || thread?.anchor || null, context: context || '',
+        ctx: { ...base, ...ctx }, at, below, beside, onChange, start, onClose, pending: String(pending || ''), err: '', note: '', sig: '', dkey, loaded: false };
       let n = 0;
       P.tick = setInterval(() => { if (gone()) close(); else if (++n % 30 === 0) paintConv(); }, 1000); // the times move on
       el.addEventListener('click', async (e) => {

@@ -83,12 +83,12 @@ test('saves never force: artside.js writes against a version', () => {
   assert.ok(!fs.readFileSync('web/artside.js', 'utf8').includes('force=1'));
 });
 
-test('the snap height reporter goes after a leading doctype, else first', () => {
+test('the snap height reporter goes after a leading doctype, else first after one of its own', () => {
   const doc = snapDoc('<!DOCTYPE html>\n<html><body>hi</body></html>');
   assert.match(doc, /^<!DOCTYPE html><script>/);
   assert.ok(doc.endsWith('\n<html><body>hi</body></html>'));
   assert.match(snapDoc('  <!doctype html><p>x'), /^ {2}<!doctype html><script>/);
-  assert.match(snapDoc('<p>fragment</p>'), /^<script>.*<\/script><p>fragment<\/p>$/);
+  assert.match(snapDoc('<p>fragment</p>'), /^<!DOCTYPE html><script>.*<\/script><p>fragment<\/p>$/); // standards mode: the body is its content's height
   assert.strictEqual(window.CPC_PARTS[0][0], 'snap');
 });
 

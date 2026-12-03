@@ -8,7 +8,8 @@
 {
   const DIR = '~/.cache/control-panel/snaps';
   // The height reporter. It goes after a leading <!DOCTYPE …> (a script before it would put the page in quirks mode),
-  // else first. It measures the content: the lowest of the body's children (with their own bottom margin) and loose
+  // else first, after a doctype of its own: in quirks mode the body is as tall as the frame, so content that stretches
+  // to it (a flex row of cards) follows the frame instead of setting it. It measures the content: the lowest of the body's children (with their own bottom margin) and loose
   // text, fixed ones skipped, then the body's padding, border and margin under it. Never the body's own box: a body
   // sized to the frame (min-height:100vh, height:100%, the usual centred preview) would grow with every report up to
   // the cap. Content that still follows the frame (a 100vh wrapper inside a body margin, a space-between column)
@@ -22,7 +23,7 @@
     "addEventListener('DOMContentLoaded',()=>{o.observe(document.body);for(const c of document.body.children)o.observe(c);p()});addEventListener('load',p)})()</script>";
   const snapDoc = (body) => {
     const m = /^\s*<!doctype[^>]*>/i.exec(body);
-    return m ? m[0] + REPORTER + body.slice(m[0].length) : REPORTER + body;
+    return m ? m[0] + REPORTER + body.slice(m[0].length) : '<!DOCTYPE html>' + REPORTER + body;
   };
   const hex16 = async (s) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(s)))]
     .slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');

@@ -588,7 +588,7 @@
       // beside: with no room under the lines, the popover goes beside them before above them (over other code)
       if (kind === 'comment') return BTW.open({ anchor: b.anchor, context: b.context, ctx, at, below: bar, beside: true, onChange: moved });
       return BTW.start(b.anchor, b.text, ctx, b.context).then(
-        (t) => { moved(); BTW.open({ thread: t, ctx, at, below: bar, beside: true, onChange: moved }); },
+        (t) => { moved(); BTW.open({ thread: t, ctx, at, below: bar, beside: true, onChange: moved, pending: b.text }); },
         (e) => { toast(`No side thread (${e.message}): sent to the chat`); ctx.send?.(msg); });
     }
 
