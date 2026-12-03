@@ -50,7 +50,9 @@
     // the md stage's ctx has no repository (a Claude chat's text is drawn before its pane is known): a relative path
     // is resolved here, with the chat's own ctx, and the cards drawn again
     mount(el, data, ctx) {
-      el.querySelector('.cpf-list')?.replaceWith(document.createRange().createContextualFragment(list(data, ctx)));
+      const t = document.createElement('template'); // inert, unlike a range's fragment, whose <script> would run
+      t.innerHTML = list(data, ctx);
+      el.querySelector('.cpf-list')?.replaceWith(t.content);
       for (const c of el.querySelectorAll('.cpf[data-path]')) meta(c);
     },
   }]);

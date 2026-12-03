@@ -278,13 +278,14 @@ function aiRender(jump) {
       return;
     }
     const key = `${AI.v}:${AI.more}:${AI.loadingMore}:${!!AI.state}:${AI.state?.err || ''}:${!!AI.live}:${Math.floor(now() / 60)}`;
-    if (key !== AI.drawn) { // the history only redraws when it changed: its diagrams and charts stay put
-      hist.innerHTML = aiHistHTML(AI); // its components come back from the registry's cache, still drawn
-      richEnhance(hist);
-      AI.drawn = key;
-    }
-    nowEl.innerHTML = aiNowHTML(AI);
-    richEnhance(nowEl); // the answer's charts and diagrams draw while it streams
+    const histNew = key !== AI.drawn, nowH = aiNowHTML(AI), nowNew = nowH !== nowEl.cpH; // only what changed redraws
+    // the drawn components wait aside in the page and move back (CPC.keep), so a snap or an artefact's frame never
+    // reloads: the history redraws once a minute, the answer on every message it streams
+    CPC.keep([histNew && hist, nowNew && nowEl], () => {
+      if (histNew) { hist.innerHTML = aiHistHTML(AI); richEnhance(hist); AI.drawn = key; }
+      if (nowNew) { nowEl.innerHTML = nowH; nowEl.cpH = nowH; }
+      richEnhance(nowEl); // the answer's charts and diagrams draw while it streams
+    });
   });
   if (away) { if (jump) scrollTo(0, 0); } else if (jump || nearEnd) scrollTo(0, document.documentElement.scrollHeight);
   aiSendState();

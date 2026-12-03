@@ -1596,9 +1596,10 @@ function chatHTML(p, c = D) {
     if (t.user >= 0) h += userMsg(items[t.user], fresh(t.user));
     if (t.work.length) {
       const live = (working && n >= openFrom) || (last && t.final < 0); // the turn in progress stays open, as a live trace
-      // a finished turn's messages that carry a component (```cp:…) stay out of the fold, after it: what it drew is
-      // meant to be seen (and when they were all its work, there is no fold at all)
-      const shown = live ? [] : t.work.filter((i) => items[i].k === 'text' && /^`{3,}cp:/m.test(items[i].text || ''));
+      // a finished turn's messages that draw a component stay out of the fold, after it: what it drew is meant to be
+      // seen (and when they were all its work, there is no fold at all). The registry's own reading (mdc, memoised),
+      // so a cp: fence quoted inside a longer fence stays narration, in the fold
+      const shown = live ? [] : t.work.filter((i) => items[i].k === 'text' && mdc(items[i].text || '').includes('<figure class="cpc'));
       const work = shown.length ? t.work.filter((i) => !shown.includes(i)) : t.work;
       const body = workHTML(work, changed, live ? CHUNK : '');
       if (live) h += CHUNK + body;

@@ -93,7 +93,11 @@ anything else (`components_test.js` fails on any other keyword):
    mounted figure is kept under `<chat>|id:n`, where `<chat>` is the pane's key (or `jarvis`) and `n` counts the
    earlier figures with the same id under `root`, so two copies of one source keep their own nodes and the same
    block in two panes never shares one. When the chat repaints, a kept node that is no longer in the page takes the
-   new placeholder's place instead of drawing again. At most 300 nodes are kept: over that, the least recently used
+   new placeholder's place instead of drawing again. A chat that rewrites its HTML wraps the rewrite and its
+   enhance in `CPC.keep(roots, redraw)`: the mounted figures wait in a hidden box in the page and `enhance` moves
+   each back with `Element.moveBefore`, so an iframe (a snap, an artefact) is never reloaded (J.A.R.V.I.S redraws
+   its history once a minute and its live answer on every streamed message; the Claude chat's `paintChat` keeps
+   unchanged nodes in place itself). At most 300 nodes are kept: over that, the least recently used
    nodes that are no longer in the page are dropped and get `impl.unmount?.(node)`; a node still on screen is never
    stopped. A figure that grows (a chart drawn, a diagram laid out) keeps a chat that was at the bottom at the
    bottom.

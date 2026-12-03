@@ -358,6 +358,21 @@ let RICH_LOCAL;
     t.innerHTML = errorCard(fig.dataset.cpc, errors, src, ctx);
     if (fig.isConnected) fig.replaceWith(t.content);
   }
+  // keep: runs redraw(), which rewrites the roots' HTML and enhances them, with their mounted figures held aside in
+  // the page meanwhile, so enhance moves each back (Element.moveBefore) instead of re-inserting it: an iframe that
+  // leaves the page reloads (a snap's state is lost, a preview flashes white). Without moveBefore a move reloads it
+  // anyway, so redraw just runs. What no enhance takes back leaves the page with the holder.
+  let HOLD = null;
+  function keep(roots, redraw) {
+    if (typeof document !== 'object' || !document.body?.moveBefore) return redraw();
+    HOLD = document.createElement('div');
+    HOLD.hidden = true;
+    document.body.append(HOLD);
+    for (const r of roots) for (const f of r?.isConnected ? r.querySelectorAll('figure.cpc[data-cpc-id][data-cpc-done]') : []) {
+      if (!f.parentElement.closest('figure.cpc')) HOLD.moveBefore(f, null); // a figure inside another goes with it
+    }
+    try { redraw(); } finally { HOLD.remove(); HOLD = null; }
+  }
   // enhance: mounts every figure under root that isn't yet: a node kept from an earlier paint takes its place,
   // else its part mounts it now
   function enhance(root, ctx) {
@@ -368,6 +383,7 @@ let RICH_LOCAL;
     figs.forEach((fig, i) => {
       if (fig.hasAttribute('data-cpc-done')) return;
       const hit = CACHE.get(ks[i]);
+      if (hit && HOLD && hit.parentNode === HOLD && fig.isConnected) { remember(ks[i], hit); fig.parentNode.moveBefore(hit, fig); fig.remove(); return; }
       if (hit && !hit.isConnected) { remember(ks[i], hit); fig.replaceWith(hit); return; }
       mount(fig, ks[i], ctx);
     });
@@ -495,7 +511,7 @@ let RICH_LOCAL;
     enhance(root, ctx);
   }
 
-  const CPC = { load, part, md: cpcMd, enhance, validate, errorCard, claudeCtx, jarvisCtx, abs, gallery };
+  const CPC = { load, part, md: cpcMd, enhance, keep, validate, errorCard, claudeCtx, jarvisCtx, abs, gallery };
   W.CPC = CPC;
   load(W.CPC_SPECS);
   // parts push [name, impl] onto window.CPC_PARTS in any order: what's queued registers now, a later push at once

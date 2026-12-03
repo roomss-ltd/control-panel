@@ -303,6 +303,59 @@ test('open: refuses every target not on its list; a url only http(s) or this pan
   } finally { console.warn = warn; }
 });
 
+// ---- what the chats build on the registry ----
+
+test('the Claude chat lifts a finished turn\'s message out of its fold only when it draws a component', () => {
+  // app.js chatHTML asks mdc(text), this CPC.md, whether a message draws; the turns of the acceptance shot
+  const draws = (t) => CPC.md(t, claude, { files: false }).includes('<figure class="cpc');
+  const cp = '```cp:demo\n{"title":"Q","items":[{"label":"a"}]}\n```';
+  assert.strictEqual(draws(cp), true, 'only a component');
+  assert.strictEqual(draws('Checking the file first.\n\n' + cp + '\n\nThat is the queue.'), true, 'a component with narration');
+  assert.strictEqual(draws('Checking the file first.'), false, 'narration stays in the fold');
+  assert.strictEqual(draws('The skill takes a block like this:\n\n````md\n' + cp + '\n````'), false, 'a quoted cp: example stays in the fold');
+});
+
+test('comp-file: a relative path resolves against the chat\'s repository at mount; without one the card says so', async () => {
+  // page stand-ins for the part (files.js, app.js, lib.js) and just enough DOM for its mount
+  const saved = { fetch: globalThis.fetch };
+  globalThis.window = { CPC, CPC_PARTS: [] }; // the registry's resolver, and a queue of its own (the gate below draws without it)
+  Object.assign(globalThis, { FM_KIND: { pdf: 'pdf' }, extOf: (p) => p.split('.').pop(), KIND: [], fxBadge: () => '', tilde: (p) => p, ic: () => '',
+    fmRaw: (p) => '/api/fs/raw?path=' + encodeURIComponent(p), $: (sel, c) => c.sz,
+    document: { createElement: () => ({ set innerHTML(h) { this.content = { html: h }; } }) } }); // a template; no createRange
+  require('./web/parts/comp-file.js');
+  const file = new Map(globalThis.window.CPC_PARTS).get('file');
+  const asked = [];
+  globalThis.fetch = (u) => { asked.push(u); return Promise.resolve({ ok: false, status: 404 }); };
+  const mount = (ctx) => {
+    let html = '', cards = [];
+    const el = {
+      querySelector: () => ({ replaceWith: (frag) => { html = frag.html; } }),
+      querySelectorAll: () => (cards = [...html.matchAll(/data-path="([^"]*)"/g)].map((m) => {
+        const c = { dataset: { path: m[1] }, sz: { textContent: '' }, gone: false };
+        c.classList = { add: (k) => { c[k] = true; } };
+        return c;
+      })),
+    };
+    file.mount(el, { path: 'docs/plan.pdf' }, ctx);
+    return cards;
+  };
+  try {
+    const [inRepo] = mount({ chat: 'claude', cwd: '/srv/repo' });
+    assert.strictEqual(inRepo.dataset.path, '/srv/repo/docs/plan.pdf');
+    assert.deepStrictEqual(asked, ['/api/fs/raw?path=%2Fsrv%2Frepo%2Fdocs%2Fplan.pdf']);
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(inRepo.sz.textContent, 'not found');
+    const [none] = mount({ chat: 'jarvis', cwd: '' });
+    assert.strictEqual(none.dataset.path, 'docs/plan.pdf');
+    assert.strictEqual(none.gone, true);
+    assert.strictEqual(none.sz.textContent, 'not an absolute path');
+    assert.strictEqual(asked.length, 1, 'no request for a path the panel would refuse');
+  } finally {
+    globalThis.fetch = saved.fetch;
+    for (const k of ['window', 'FM_KIND', 'extOf', 'KIND', 'fxBadge', 'tilde', 'ic', 'fmRaw', '$', 'document']) delete globalThis[k];
+  }
+});
+
 // ---- the gate: every spec in web/components/ ----
 
 const KEYWORDS = new Set(['type', 'enum', 'const', 'required', 'properties', 'additionalProperties', 'items', 'minItems', 'maxItems',
