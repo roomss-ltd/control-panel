@@ -1,0 +1,182 @@
+{
+  "name": "ratemodel",
+  "aliases": [
+    "ratemodel"
+  ],
+  "title": "Rate model",
+  "body": "json",
+  "schema": {
+    "type": "object",
+    "required": [
+      "points"
+    ],
+    "$defs": {
+      "mark": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "object",
+            "required": [
+              "x"
+            ],
+            "properties": {
+              "x": {
+                "type": "number"
+              },
+              "label": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      }
+    },
+    "properties": {
+      "title": {
+        "type": "string"
+      },
+      "subtitle": {
+        "type": "string"
+      },
+      "label": {
+        "type": "string",
+        "description": "the headline value's label"
+      },
+      "value": {
+        "type": [
+          "string",
+          "number"
+        ],
+        "description": "the headline value"
+      },
+      "pct": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 100,
+        "description": "draws a small ring before the value"
+      },
+      "params": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "label",
+            "value"
+          ],
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "value": {
+              "type": [
+                "string",
+                "number"
+              ]
+            }
+          }
+        }
+      },
+      "points": {
+        "type": "array",
+        "minItems": 2,
+        "maxItems": 500,
+        "description": "the curve as [x, y] pairs",
+        "items": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number"
+          }
+        }
+      },
+      "marker": {
+        "$ref": "#/$defs/mark",
+        "description": "a dashed line at x (a number, or {x, label})"
+      },
+      "current": {
+        "$ref": "#/$defs/mark",
+        "description": "where we are now: x (a number, or {x, label})"
+      }
+    }
+  },
+  "summary": "A curve of y against x with a marked current point.",
+  "when": [
+    "showing where a value sits on a model or threshold curve",
+    "a cost or latency curve with its optimal point and where we are now"
+  ],
+  "avoid": [
+    "anything that chart or table already shows plainly"
+  ],
+  "live": false,
+  "wide": false,
+  "chats": [
+    "claude",
+    "jarvis"
+  ],
+  "maxBytes": 32768,
+  "examples": [
+    {
+      "title": "Worker pool sizing",
+      "subtitle": "p95 wait against pool utilisation",
+      "label": "Utilisation",
+      "value": "64%",
+      "pct": 64,
+      "params": [
+        {
+          "label": "Workers",
+          "value": 12
+        },
+        {
+          "label": "Target p95 wait",
+          "value": "2 s"
+        },
+        {
+          "label": "Current p95 wait",
+          "value": "0.8 s"
+        }
+      ],
+      "points": [
+        [
+          0,
+          0.1
+        ],
+        [
+          20,
+          0.2
+        ],
+        [
+          40,
+          0.4
+        ],
+        [
+          60,
+          0.7
+        ],
+        [
+          75,
+          1.2
+        ],
+        [
+          80,
+          2
+        ],
+        [
+          90,
+          6
+        ],
+        [
+          100,
+          14
+        ]
+      ],
+      "marker": {
+        "x": 80,
+        "label": "Knee"
+      },
+      "current": 64
+    }
+  ]
+}

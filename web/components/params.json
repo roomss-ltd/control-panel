@@ -1,0 +1,218 @@
+{
+  "name": "params",
+  "aliases": [
+    "params"
+  ],
+  "title": "Parameters",
+  "body": "json",
+  "schema": {
+    "type": "object",
+    "anyOf": [
+      {
+        "required": [
+          "gauges"
+        ]
+      },
+      {
+        "required": [
+          "left"
+        ]
+      },
+      {
+        "required": [
+          "right"
+        ]
+      },
+      {
+        "required": [
+          "rows"
+        ]
+      }
+    ],
+    "$defs": {
+      "kv": {
+        "type": "object",
+        "required": [
+          "label",
+          "value"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "value": {
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "secondary": {
+            "type": "string",
+            "description": "a muted second value after the first"
+          },
+          "dotted": {
+            "type": "boolean",
+            "description": "underline the value with dots"
+          }
+        }
+      }
+    },
+    "properties": {
+      "title": {
+        "type": "string"
+      },
+      "subtitle": {
+        "type": "string"
+      },
+      "gauges": {
+        "type": "array",
+        "maxItems": 4,
+        "description": "donut gauges along the top",
+        "items": {
+          "type": "object",
+          "required": [
+            "label",
+            "pct"
+          ],
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "pct": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "value": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "of": {
+              "type": [
+                "string",
+                "number"
+              ]
+            },
+            "sub": {
+              "type": "string"
+            },
+            "color": {
+              "type": "string",
+              "description": "a hex colour"
+            }
+          }
+        }
+      },
+      "left": {
+        "type": "array",
+        "description": "the left column of rows",
+        "items": {
+          "$ref": "#/$defs/kv"
+        }
+      },
+      "right": {
+        "type": "array",
+        "description": "the right column of rows",
+        "items": {
+          "$ref": "#/$defs/kv"
+        }
+      },
+      "rows": {
+        "type": "array",
+        "description": "rows split over both columns (instead of left and right)",
+        "items": {
+          "$ref": "#/$defs/kv"
+        }
+      }
+    }
+  },
+  "summary": "Key figures as gauges and two columns of label/value rows.",
+  "when": [
+    "a status sheet of one thing: a service, a provider, a machine",
+    "a few headline percentages (as gauges) with the settings behind them"
+  ],
+  "avoid": [
+    "anything that chart or table already shows plainly"
+  ],
+  "live": false,
+  "wide": false,
+  "chats": [
+    "claude",
+    "jarvis"
+  ],
+  "maxBytes": 32768,
+  "examples": [
+    {
+      "title": "Build machine",
+      "subtitle": "example-box, last 24 hours",
+      "gauges": [
+        {
+          "label": "Disk used",
+          "pct": 72,
+          "value": "362 GB",
+          "of": "500 GB",
+          "sub": "+4 GB today"
+        },
+        {
+          "label": "Memory used",
+          "pct": 54,
+          "value": "17.3 GB",
+          "of": "32 GB"
+        }
+      ],
+      "left": [
+        {
+          "label": "CPU cores",
+          "value": 16
+        },
+        {
+          "label": "Load (15 min)",
+          "value": "3.42",
+          "secondary": "of 16"
+        },
+        {
+          "label": "Uptime",
+          "value": "41 days",
+          "dotted": true
+        }
+      ],
+      "right": [
+        {
+          "label": "Containers",
+          "value": 23
+        },
+        {
+          "label": "Agents running",
+          "value": 4
+        },
+        {
+          "label": "Kernel",
+          "value": "6.8.0"
+        }
+      ]
+    },
+    {
+      "title": "Queue settings",
+      "rows": [
+        {
+          "label": "Workers",
+          "value": 8
+        },
+        {
+          "label": "Retry limit",
+          "value": 5
+        },
+        {
+          "label": "Visibility timeout",
+          "value": "30 s"
+        },
+        {
+          "label": "Dead-letter after",
+          "value": "3 failures"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,148 @@
+{
+  "name": "buttons",
+  "aliases": [
+    "buttons"
+  ],
+  "title": "Buttons",
+  "body": "json",
+  "schema": {
+    "$defs": {
+      "button": {
+        "type": "object",
+        "required": [
+          "label"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60,
+            "description": "the text on the button"
+          },
+          "send": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "sent to this chat as the owner's reply when pressed"
+          },
+          "open": {
+            "type": "string",
+            "pattern": "^(pane:|file:|page:|control:|url:(https?://|/hermes/(?!.*(\\.\\.|%2[eE])))|(res|ci|term|files|browser|ai)$)",
+            "description": "pane:<session>:<pane>, file:<path>[#L<from>-<to>], page:<res|ci|term|files|browser|ai>"
+          },
+          "url": {
+            "type": "string",
+            "pattern": "^(https?://|/hermes/(?!.*(\\.\\.|%2[eE])))",
+            "description": "a link, opened in a new tab"
+          },
+          "style": {
+            "enum": [
+              "primary",
+              "danger"
+            ]
+          },
+          "icon": {
+            "type": "string",
+            "maxLength": 40,
+            "description": "an icon name from the panel's set; usually left out"
+          }
+        }
+      }
+    },
+    "oneOf": [
+      {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 8,
+        "items": {
+          "$ref": "#/$defs/button"
+        }
+      },
+      {
+        "type": "object",
+        "required": [
+          "buttons"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 120,
+            "description": "a line above the buttons"
+          },
+          "buttons": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 8,
+            "items": {
+              "$ref": "#/$defs/button"
+            }
+          }
+        }
+      }
+    ]
+  },
+  "summary": "Buttons under your message that answer for the owner, open a chat, file or page, or follow a link.",
+  "when": [
+    "you need the owner to pick one of 2-6 concrete options",
+    "you offer next actions after a result: open the chat, file or page it concerns, or a link"
+  ],
+  "avoid": [
+    "an open question: just ask it",
+    "more than 8 buttons"
+  ],
+  "live": false,
+  "wide": false,
+  "chats": [
+    "claude",
+    "jarvis"
+  ],
+  "maxBytes": 16384,
+  "examples": [
+    [
+      {
+        "label": "Merge it",
+        "send": "Merge it",
+        "style": "primary"
+      },
+      {
+        "label": "Hold off",
+        "send": "Hold off for now"
+      },
+      {
+        "label": "Other"
+      }
+    ],
+    {
+      "title": "Where next?",
+      "buttons": [
+        {
+          "label": "Open the build chat",
+          "open": "pane:example-session:2"
+        },
+        {
+          "label": "CI page",
+          "open": "page:ci"
+        },
+        {
+          "label": "Release notes",
+          "url": "https://example.com/releases/1.4"
+        }
+      ]
+    },
+    {
+      "title": "The draft has 3 failing checks",
+      "buttons": [
+        {
+          "label": "Show the failing test",
+          "open": "file:~/projects/example-repo/store_test.go#L40-72"
+        },
+        {
+          "label": "Discard the draft",
+          "send": "Discard the draft",
+          "style": "danger"
+        }
+      ]
+    }
+  ]
+}

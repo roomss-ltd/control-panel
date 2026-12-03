@@ -1,0 +1,466 @@
+{
+  "name": "card",
+  "aliases": [
+    "card"
+  ],
+  "title": "Card",
+  "body": "json",
+  "schema": {
+    "$defs": {
+      "status": {
+        "enum": [
+          "ok",
+          "warn",
+          "bad",
+          "busy",
+          "idle"
+        ]
+      }
+    },
+    "oneOf": [
+      {
+        "type": "object",
+        "required": [
+          "card",
+          "props"
+        ],
+        "properties": {
+          "card": {
+            "const": "metric-card"
+          },
+          "props": {
+            "type": "object",
+            "required": [
+              "title",
+              "value",
+              "series"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              },
+              "delta": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              },
+              "caption": {
+                "type": "string"
+              },
+              "series": {
+                "type": "array",
+                "minItems": 2,
+                "items": {
+                  "type": "number"
+                }
+              },
+              "labels": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "color": {
+                "type": "string"
+              },
+              "goodWhenDown": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "object",
+        "required": [
+          "card",
+          "props"
+        ],
+        "properties": {
+          "card": {
+            "const": "breakdown-card"
+          },
+          "props": {
+            "type": "object",
+            "required": [
+              "title",
+              "segments"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "center": {
+                "type": [
+                  "string",
+                  "number"
+                ]
+              },
+              "centerSub": {
+                "type": "string"
+              },
+              "unit": {
+                "type": "string"
+              },
+              "segments": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "label",
+                    "value"
+                  ],
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": "number"
+                    },
+                    "color": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "object",
+        "required": [
+          "card",
+          "props"
+        ],
+        "properties": {
+          "card": {
+            "const": "list-card"
+          },
+          "props": {
+            "type": "object",
+            "required": [
+              "title",
+              "items"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "items": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "title"
+                  ],
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    },
+                    "detail": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "type": [
+                        "string",
+                        "number"
+                      ]
+                    },
+                    "status": {
+                      "$ref": "#/$defs/status"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "object",
+        "required": [
+          "card",
+          "props"
+        ],
+        "properties": {
+          "card": {
+            "const": "rings-card"
+          },
+          "props": {
+            "type": "object",
+            "required": [
+              "title",
+              "rings"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "rings": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "label",
+                    "current",
+                    "goal"
+                  ],
+                  "properties": {
+                    "label": {
+                      "type": "string"
+                    },
+                    "current": {
+                      "type": "number"
+                    },
+                    "goal": {
+                      "type": "number"
+                    },
+                    "unit": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      {
+        "type": "object",
+        "required": [
+          "card",
+          "props"
+        ],
+        "properties": {
+          "card": {
+            "const": "tasks-card"
+          },
+          "props": {
+            "type": "object",
+            "required": [
+              "title",
+              "tasks"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "subtitle": {
+                "type": "string"
+              },
+              "tasks": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "title",
+                    "status"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "number"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "in_progress",
+                        "blocked",
+                        "done"
+                      ]
+                    },
+                    "progress": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 100
+                    },
+                    "note": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  "summary": "A designed summary card: metric (value, delta, sparkline), breakdown (donut), list (rows with status), rings (exactly 3 goals) or tasks (progress).",
+  "when": [
+    "a headline number with its trend",
+    "a short status list",
+    "progress against goals"
+  ],
+  "avoid": [
+    "more than about 12 rows: use table"
+  ],
+  "live": false,
+  "wide": false,
+  "chats": [
+    "claude",
+    "jarvis"
+  ],
+  "maxBytes": 32768,
+  "examples": [
+    {
+      "card": "metric-card",
+      "props": {
+        "title": "Build success rate",
+        "value": "93%",
+        "delta": "+4%",
+        "caption": "last 7 days vs the week before",
+        "series": [
+          86,
+          88,
+          91,
+          87,
+          94,
+          92,
+          93
+        ],
+        "labels": [
+          "Wed",
+          "Thu",
+          "Fri",
+          "Sat",
+          "Sun",
+          "Mon",
+          "Tue"
+        ]
+      }
+    },
+    {
+      "card": "breakdown-card",
+      "props": {
+        "title": "Disk by folder",
+        "subtitle": "362 of 500 GB in use",
+        "center": "362",
+        "centerSub": "GB used",
+        "unit": " GB",
+        "segments": [
+          {
+            "label": "docker",
+            "value": 188
+          },
+          {
+            "label": "caches",
+            "value": 74
+          },
+          {
+            "label": "projects",
+            "value": 61
+          },
+          {
+            "label": "logs",
+            "value": 39
+          }
+        ]
+      }
+    },
+    {
+      "card": "list-card",
+      "props": {
+        "title": "Agents",
+        "subtitle": "1 waiting · 2 working",
+        "items": [
+          {
+            "title": "search-cache",
+            "detail": "example-session:1 · warming the cache",
+            "status": "busy",
+            "value": "14m"
+          },
+          {
+            "title": "login-redirect",
+            "detail": "example-session:2 · tests pass, waiting for you",
+            "status": "warn",
+            "value": "waiting"
+          },
+          {
+            "title": "export-csv",
+            "detail": "example-session:3 · done",
+            "status": "ok",
+            "value": "done"
+          }
+        ]
+      }
+    },
+    {
+      "card": "rings-card",
+      "props": {
+        "title": "Today",
+        "subtitle": "Tuesday",
+        "rings": [
+          {
+            "label": "Checks passed",
+            "current": 41,
+            "goal": 45
+          },
+          {
+            "label": "Reviews done",
+            "current": 5,
+            "goal": 8
+          },
+          {
+            "label": "Inbox handled",
+            "current": 12,
+            "goal": 20
+          }
+        ]
+      }
+    },
+    {
+      "card": "tasks-card",
+      "props": {
+        "title": "Tasks",
+        "subtitle": "1 in progress · 1 blocked",
+        "tasks": [
+          {
+            "id": 7,
+            "title": "Cache warm-up on deploy",
+            "status": "in_progress",
+            "progress": 70,
+            "note": "measuring the cold start"
+          },
+          {
+            "id": 8,
+            "title": "Export to CSV",
+            "status": "done",
+            "progress": 100
+          },
+          {
+            "id": 9,
+            "title": "Rotate the signing key",
+            "status": "blocked",
+            "progress": 20,
+            "note": "needs your yes on the window"
+          }
+        ]
+      }
+    }
+  ]
+}

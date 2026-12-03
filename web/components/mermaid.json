@@ -1,0 +1,46 @@
+{
+  "name": "mermaid",
+  "aliases": [
+    "mermaid"
+  ],
+  "title": "Diagram",
+  "body": "text",
+  "attrs": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "title": {
+        "type": "string",
+        "maxLength": 120
+      }
+    }
+  },
+  "summary": "A diagram in Mermaid: flowchart, sequence, state, class, ER, gantt or timeline.",
+  "when": [
+    "a flow with branches",
+    "who calls whom",
+    "a lifecycle",
+    "a plan over time"
+  ],
+  "avoid": [
+    "a straight list of 3 steps: use a list"
+  ],
+  "live": false,
+  "wide": false,
+  "chats": [
+    "claude",
+    "jarvis"
+  ],
+  "maxBytes": 65536,
+  "examples": [
+    {
+      "attrs": {
+        "title": "How a release moves"
+      },
+      "body": "flowchart LR\n  A[Feature branch] -->|squash| B(stage)\n  B --> C{Checks green?}\n  C -->|yes| D[main]\n  C -->|no| E[Fix on the branch]\n  E --> A"
+    },
+    {
+      "body": "sequenceDiagram\n  participant P as Panel\n  participant S as Server\n  participant R as Renderer\n  P->>S: POST /api/ai/card\n  S->>R: render the card\n  R-->>S: HTML\n  S-->>P: {html}"
+    }
+  ]
+}
