@@ -1,0 +1,60 @@
+{
+  "name": "pipeline",
+  "title": "Pipeline",
+  "body": "json",
+  "summary": "A live view of a ship from feature branch through stage to main: each stage, each GitHub workflow in it, each job and step, with start times and durations. You keep a small spec file up to date; the panel reads GitHub.",
+  "when": [
+    "you run a deploy or release (for example a /deploy skill): at the start write ~/.cache/control-panel/pipelines/<id>.json with every planned stage in state wait, then send {\"src\": \"<that path>\"} once",
+    "as the ship goes on, rewrite that file (a temp file, then rename): add each stage's repo plus sha (the merge commit; branch keeps only that branch's runs), run (a dispatched run id) or workflow plus after (and branch: a tag's workflow runs are on the tag)",
+    "on the stages you do yourself (preflight, proving it live) set state, startedAt and endedAt",
+    "you report how a past deploy went"
+  ],
+  "avoid": [
+    "a single CI run (link it)",
+    "sending the block again to update it: rewrite the file instead"
+  ],
+  "live": true,
+  "wide": true,
+  "maxBytes": 65536,
+  "schema": {
+    "type": "object",
+    "anyOf": [{"required": ["src"]}, {"required": ["stages"]}],
+    "properties": {
+      "src": {"type": "string", "pattern": "\\.json$", "description": "the spec file you keep updating (same shape as this object, without src)"},
+      "title": {"type": "string", "maxLength": 160},
+      "stages": {"type": "array", "minItems": 1, "maxItems": 30, "items": {"$ref": "#/$defs/stage"}}
+    },
+    "$defs": {
+      "stage": {
+        "type": "object",
+        "required": ["label"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,40}$"},
+          "label": {"type": "string", "maxLength": 80},
+          "repo": {"type": "string", "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"},
+          "sha": {"type": "string", "pattern": "^[0-9a-f]{7,40}$", "description": "every workflow run for this commit in repo"},
+          "run": {"type": "integer", "minimum": 1, "description": "one workflow run id in repo"},
+          "workflow": {"type": "string", "maxLength": 120, "description": "workflow file name or name: its newest run created after `after` (and on `branch`)"},
+          "branch": {"type": "string", "maxLength": 200, "description": "with sha or workflow: only runs on this branch or tag"},
+          "after": {"type": "string", "maxLength": 40, "description": "ISO 8601 time; with sha or workflow: only runs created at or after it"},
+          "state": {"enum": ["wait", "run", "done", "fail", "skip"], "description": "for stages you do yourself"},
+          "startedAt": {"type": "string", "maxLength": 40},
+          "endedAt": {"type": "string", "maxLength": 40},
+          "note": {"type": "string", "maxLength": 300},
+          "url": {"type": "string", "pattern": "^https://"}
+        }
+      }
+    }
+  },
+  "examples": [
+    {"src": "~/.cache/control-panel/pipelines/example-ship.json"},
+    {"title": "Ship v1.4.0: invoice rounding", "stages": [
+      {"id": "preflight", "label": "Preflight", "state": "done", "startedAt": "2026-01-10T09:50:00Z", "endedAt": "2026-01-10T09:58:30Z"},
+      {"id": "stage-merge", "label": "Stage PR checks and merge", "state": "done", "startedAt": "2026-01-10T09:59:00Z", "endedAt": "2026-01-10T10:07:10Z", "note": "squash merged, CI and image green"},
+      {"id": "release-stage", "label": "Release to stage", "state": "done", "startedAt": "2026-01-10T10:08:00Z", "endedAt": "2026-01-10T10:13:40Z"},
+      {"id": "release-production", "label": "Release to production", "state": "done", "startedAt": "2026-01-10T10:14:10Z", "endedAt": "2026-01-10T10:21:05Z"},
+      {"id": "prove", "label": "Prove it live", "state": "done", "startedAt": "2026-01-10T10:21:10Z", "endedAt": "2026-01-10T10:23:00Z", "note": "the new route answers in production"}
+    ]}
+  ]
+}

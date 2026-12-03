@@ -1,0 +1,65 @@
+/* cp:pipeline (comp-pipeline.js): a ship's stages on one time axis, each opening into its workflow runs, their jobs
+   and the jobs' steps. Every rule is scoped to the component's figure. */
+.cpc-pipeline .pl { margin: 0.75rem 0 0.875rem; padding: 0.875rem 0.75rem 0.625rem; border-radius: 0.875rem; font-size: 0.8125rem;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .01)); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06); }
+.cpc-pipeline .pl-h { display: flex; align-items: center; gap: 0.625rem; margin: 0 0.375rem 0.625rem; }
+.cpc-pipeline .pl-orb { display: flex; flex: 0 0 auto; }
+.cpc-pipeline .pl-ht { min-width: 0; }
+.cpc-pipeline .pl-title { font-weight: 640; font-size: 0.9375rem; letter-spacing: -.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpc-pipeline .pl-meta { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; }
+.cpc-pipeline .pl-warn { margin: 0 0.375rem 0.5rem; padding: 0.375rem 0.625rem; border-radius: 0.5rem; font-size: 0.75rem;
+  color: var(--warn); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+
+/* every row shares the columns, so the bars line up on one axis whatever the depth */
+.cpc-pipeline .pl-row { --c: var(--faint); display: grid; grid-template-columns: minmax(0, 1fr) 4.25rem 4.5rem minmax(7rem, 34%);
+  align-items: center; gap: 0.625rem; min-height: 1.875rem; padding: 0 0.375rem; border-radius: 0.5rem; }
+.cpc-pipeline .pl-d0:not(.pl-axis) { border-top: 1px solid rgba(255, 255, 255, .045); border-radius: 0; }
+.cpc-pipeline .pl-axis + .pl-d0 { border-top: 0; }
+.cpc-pipeline .pl-kids { cursor: pointer; }
+.cpc-pipeline .pl-kids:hover { background: rgba(255, 255, 255, .035); }
+.cpc-pipeline .pl-kids:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.cpc-pipeline .pl-done { --c: var(--ok); } .cpc-pipeline .pl-fail { --c: var(--bad); } .cpc-pipeline .pl-run { --c: var(--busy); }
+.cpc-pipeline .pl-wait { --c: var(--faint); } .cpc-pipeline .pl-skip { --c: #5c5c5c; }
+
+.cpc-pipeline .pl-lab { display: flex; align-items: center; gap: 0.4375rem; min-width: 0; }
+.cpc-pipeline .pl-d1 .pl-lab { padding-left: 1.125rem; } .cpc-pipeline .pl-d2 .pl-lab { padding-left: 2.25rem; }
+.cpc-pipeline .pl-d3 .pl-lab { padding-left: 3.875rem; }
+.cpc-pipeline .pl-d3 { min-height: 1.5rem; font-size: 0.75rem; color: var(--muted); }
+.cpc-pipeline .pl-car { display: inline-flex; width: 0.875rem; flex: 0 0 auto; color: var(--faint); }
+.cpc-pipeline .pl-car .i { width: 0.875rem; height: 0.875rem; transition: transform .15s; }
+.cpc-pipeline .pl-open .pl-car .i { transform: rotate(90deg); }
+.cpc-pipeline .pl-st { display: inline-flex; flex: 0 0 auto; color: var(--c); }
+.cpc-pipeline .pl-st .i { width: 0.9375rem; height: 0.9375rem; }
+.cpc-pipeline .pl-d3 .pl-st .i { width: 0.8125rem; height: 0.8125rem; }
+.cpc-pipeline .pl-spin { width: 0.8125rem; height: 0.8125rem; margin: 0.0625rem; border-radius: 50%; border: 2px solid var(--c);
+  border-right-color: transparent; animation: cpc-pl-spin .9s linear infinite; }
+.cpc-pipeline .pl-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1 auto; min-width: 2rem; }
+.cpc-pipeline .pl-d0 .pl-name { font-weight: 560; }
+.cpc-pipeline .pl-name a { color: inherit; text-decoration: none; }
+.cpc-pipeline .pl-name a:hover { text-decoration: underline; text-decoration-color: var(--faint); }
+.cpc-pipeline .pl-sub { color: var(--faint); font-size: 0.75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 0 1000 auto; min-width: 0; }
+.cpc-pipeline .pl-t, .cpc-pipeline .pl-du { color: var(--muted); font-size: 0.75rem; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.cpc-pipeline .pl-du { color: var(--text); }
+.cpc-pipeline .pl-d3 .pl-du { color: var(--muted); }
+
+/* the mini Gantt: a track per row, the bar placed on the card's shared axis */
+.cpc-pipeline .pl-bar { position: relative; height: 0.4375rem; border-radius: 6rem; background: rgba(255, 255, 255, .04); }
+.cpc-pipeline .pl-d3 .pl-bar { background: none; }
+.cpc-pipeline .pl-bar i { position: absolute; top: 0; bottom: 0; min-width: 3px; border-radius: 6rem; background: var(--c); }
+.cpc-pipeline .pl-d1 .pl-bar i, .cpc-pipeline .pl-d2 .pl-bar i { opacity: .75; }
+.cpc-pipeline .pl-run .pl-bar i { background: repeating-linear-gradient(-45deg, var(--c) 0 6px, color-mix(in srgb, var(--c) 55%, transparent) 6px 12px);
+  background-size: 17px 100%; animation: cpc-pl-stripe 1s linear infinite; }
+.cpc-pipeline .pl-axis { min-height: 1.5rem; color: var(--faint); font-size: 0.6875rem; letter-spacing: .04em; text-transform: uppercase; }
+.cpc-pipeline .pl-axis .pl-t, .cpc-pipeline .pl-axis .pl-du { color: var(--faint); font-size: 0.6875rem; }
+.cpc-pipeline .pl-axis .pl-bar { display: flex; justify-content: space-between; height: auto; background: none; font-variant-numeric: tabular-nums;
+  text-transform: none; letter-spacing: 0; }
+.cpc-pipeline .pl-axis .pl-bar b { font-weight: 400; }
+.cpc-pipeline .pl-err { padding: 0 0.375rem 0.375rem 2.75rem; color: #ffb3ae; font-size: 0.75rem; }
+
+@keyframes cpc-pl-spin { to { transform: rotate(360deg); } }
+@keyframes cpc-pl-stripe { to { background-position: 17px 0; } }
+@media (prefers-reduced-motion: reduce) { .cpc-pipeline .pl-spin, .cpc-pipeline .pl-run .pl-bar i { animation: none; } }
+@media (max-width: 640px) {
+  .cpc-pipeline .pl-row { grid-template-columns: minmax(0, 1fr) 4rem 4.25rem; }
+  .cpc-pipeline .pl-bar { display: none; }
+}
