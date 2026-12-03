@@ -169,17 +169,17 @@ func TestPipelineManualStages(t *testing.T) {
 	calls := pipelineFake(t)
 	now := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
 	card := pipelineTestResolver(&now).resolve(pipelineSpecOf(t, `{"title":"Ship","stages":[
-		{"id":"preflight","label":"Preflight","state":"done","startedAt":"2026-01-10T09:50:00Z","endedAt":"2026-01-10T09:58:00Z","note":"all green"},
+		{"id":"preflight","label":"Preflight","state":"done","startedAt":"2026-01-10T09:50:00Z","endedAt":"2026-01-10T09:58:00Z","note":"all green","lane":"feature"},
 		{"label":"Merge","repo":"example-org/example-repo"},
 		{"label":"Prove live","state":"run","startedAt":"2026-01-10T11:59:00","url":"https://panel.example.com/x"}]}`))
 	if len(*calls) != 0 {
 		t.Fatalf("manual stages call nothing: %q", *calls)
 	}
 	pre, merge, prove := card.Stages[0], card.Stages[1], card.Stages[2]
-	if pre.ID != "preflight" || pre.State != "done" || pre.StartedAt != "2026-01-10T09:50:00Z" || pre.EndedAt != "2026-01-10T09:58:00Z" || pre.Note != "all green" {
+	if pre.ID != "preflight" || pre.State != "done" || pre.StartedAt != "2026-01-10T09:50:00Z" || pre.EndedAt != "2026-01-10T09:58:00Z" || pre.Note != "all green" || pre.Lane != "feature" {
 		t.Errorf("preflight = %+v", pre)
 	}
-	if merge.ID != "_2" || merge.State != "wait" || merge.Runs == nil {
+	if merge.ID != "_2" || merge.State != "wait" || merge.Runs == nil || merge.Lane != "" {
 		t.Errorf("a repo without a sha, run or workflow waits: %+v", merge)
 	}
 	if prove.State != "run" || prove.URL != "https://panel.example.com/x" || !card.Live || prove.StartedAt != "2026-01-10T11:59:00Z" {
@@ -193,6 +193,7 @@ func TestPipelineManualStages(t *testing.T) {
 		`{"stages":[{"label":"x","repo":"example-org/example-repo; rm","run":5}]}`,
 		`{"stages":[{"label":"x","startedAt":"yesterday"}]}`,
 		`{"stages":[{"label":"x","colour":"red"}]}`,
+		`{"stages":[{"label":"x","lane":"production"}]}`,                       // feature, stage or main
 		`{"stages":[{"label":"x","repo":"example-org/example-repo","run":0}]}`, // the schema's minimum is 1
 		`{"stages":[{"label":"x","repo":"../..","run":5}]}`,                    // matches the pattern, but leaves the repo
 		`{"stages":[{"label":"x","repo":"example-org/..","run":5}]}`,

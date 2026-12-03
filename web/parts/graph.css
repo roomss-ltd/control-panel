@@ -1,0 +1,28 @@
+/* graph.css: the branch graph of cp:pipeline and cp:replay (comp-graph.js). One SVG behind a card's node column:
+   2 px lines with round caps, each a gradient between the colours of the two nodes it joins; nodes filled (done,
+   running, failed), hollow (waiting) or dashed (skipped). A part sets the lane geometry (--cg-x0, --cg-p) and may
+   override the colours (--cg-<state>). */
+.cg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none;
+  --cg-done: var(--ok); --cg-run: var(--busy); --cg-fail: var(--bad); --cg-wait: #6b6b6b; --cg-skip: #5e5e5e;
+  --cg-part: var(--warn); --cg-open: var(--busy); --cg-base: rgba(255, 255, 255, .13); }
+/* a state word for screen readers where the node's colour says it on screen */
+.cg-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.cg path { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.cg-n { fill: var(--c); stroke: none; }
+.cg-n.s-done { --c: var(--cg-done); } .cg-n.s-run { --c: var(--cg-run); } .cg-n.s-fail { --c: var(--cg-fail); }
+.cg-n.s-part { --c: var(--cg-part); }
+.cg-n.s-wait, .cg-n.s-skip, .cg-n.s-open { fill: none; stroke-width: 1.5; }
+.cg-n.s-wait { stroke: var(--cg-wait); } .cg-n.s-open { stroke: var(--cg-open); }
+.cg-n.s-skip { stroke: var(--cg-skip); stroke-dasharray: 1.6 2; }
+.cg path.cg-gl { stroke: rgba(0, 0, 0, .78); stroke-width: 1.6; }
+/* a running node breathes: a soft halo grows from it and fades; the line into it carries light down to it */
+.cg-ring { fill: var(--cg-run); transform-box: fill-box; transform-origin: center; animation: cg-pulse 2s ease-out infinite;
+  animation-delay: var(--cg-t, 0ms); }
+.cg path.cg-flow { stroke: #fff; stroke-opacity: .5; stroke-width: 1.5; stroke-dasharray: 0.01 8; animation: cg-flow 1s linear infinite;
+  animation-delay: var(--cg-t, 0ms); }
+@keyframes cg-pulse { 0% { transform: scale(1); opacity: .5; } 70%, 100% { transform: scale(2.6); opacity: 0; } }
+@keyframes cg-flow { to { stroke-dashoffset: -8.01; } }
+@media (prefers-reduced-motion: reduce) {
+  .cg-ring { animation: none; transform: scale(1.8); opacity: .2; }
+  .cg path.cg-flow { display: none; }
+}

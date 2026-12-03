@@ -68,6 +68,7 @@ var (
 	pipelineRepoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	pipelineShaRe  = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
 	pipelineStates = []string{"wait", "run", "done", "fail", "skip"}
+	pipelineLanes  = []string{"feature", "stage", "main"}
 )
 
 // pipelineSpec is what the agent writes: the cp:pipeline block's body, or the file its src names.
@@ -93,6 +94,7 @@ type pipelineStage struct {
 	EndedAt   string `json:"endedAt"`
 	Note      string `json:"note"`
 	URL       string `json:"url"`
+	Lane      string `json:"lane"` // the branch the card's graph draws the stage on; the page infers it when empty
 }
 
 // UnmarshalJSON decodes a stage strictly: the schema closes a stage's fields (a misspelt "sha" would otherwise
@@ -123,6 +125,7 @@ type pipelineStageOut struct {
 	EndedAt   string           `json:"endedAt"`
 	Note      string           `json:"note"`
 	URL       string           `json:"url"`
+	Lane      string           `json:"lane,omitempty"`
 	Error     string           `json:"error,omitempty"`
 	Runs      []pipelineRunOut `json:"runs"`
 }
@@ -389,6 +392,8 @@ func pipelineCheck(sp *pipelineSpec) error {
 			return bad("state", "must be one of wait, run, done, fail, skip")
 		case st.URL != "" && !strings.HasPrefix(st.URL, "https://"):
 			return bad("url", "must start with https://")
+		case st.Lane != "" && !slices.Contains(pipelineLanes, st.Lane):
+			return bad("lane", "must be one of feature, stage, main")
 		}
 		ids[st.ID] = true
 	}
@@ -435,7 +440,7 @@ func (r *pipelineResolver) stage(st pipelineStage) (pipelineStageOut, error) {
 	started, _ := pipelineParseTime(st.StartedAt) // checked by pipelineCheck; answered in UTC like GitHub's times
 	ended, _ := pipelineParseTime(st.EndedAt)
 	out := pipelineStageOut{ID: st.ID, Label: st.Label, State: cmp.Or(st.State, "wait"), StartedAt: pipelineTime(started),
-		EndedAt: pipelineTime(ended), Note: st.Note, URL: st.URL, Runs: []pipelineRunOut{}}
+		EndedAt: pipelineTime(ended), Note: st.Note, URL: st.URL, Lane: st.Lane, Runs: []pipelineRunOut{}}
 	if st.Repo == "" || (st.Sha == "" && st.Run == nil && st.Workflow == "") {
 		return out, nil
 	}
