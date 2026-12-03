@@ -113,8 +113,9 @@ anything else (`components_test.js` fails on any other keyword):
 
 ### Where the chats call it
 
-- Claude chat (`app.js`): `mdc` calls `CPC.md(t, {chat:'claude'}, {files:false})` (memoised by text: the ctx is
-  constant); `renderBody` and `renderSub` call `CPC.enhance(body, CPC.claudeCtx())` right after `paintChat`. Its
+- Claude chat (`app.js`): `mdc` calls `CPC.md(t, {chat:'claude', cwd, reply}, {files:false})` (memoised by
+  repository and text, and by `reply` for a text holding a `cp:buttons` block: what the owner said after that turn, or
+  the message still on its way, which spends the group as in J.A.R.V.I.S); `renderBody` and `renderSub` call `CPC.enhance(body, CPC.claudeCtx())` right after `paintChat`. Its
   `[text](path)` links open the file (`md(…, {files:true})`, `data-openfile`), and `CPC.paths(text, cwd)` names the
   files a message's components show, which the turn's automatic file cards leave out.
 - J.A.R.V.I.S (`ai-rich.js`): `richMd(text, reply, opts)` is `CPC.md(text, CPC.jarvisCtx(reply), {...opts,
@@ -145,7 +146,7 @@ only called with valid data. Actions use attributes that one global click handle
 | `chat` | `'claude'` | `'jarvis'` |
 | `key`, `session`, `pane` | the open pane | — |
 | `cwd` | the pane's git root, else its folder (`agent.cwd`, `~` expanded) | `''` |
-| `reply` | — | what the owner said next |
+| `reply` | what the owner said after the turn (md stage only, for buttons) | what the owner said next |
 | `send(text)` | queued to the pane like a typed message | `aiSend(text)` |
 | `open(target)` | the targets below | the same; `control:` goes to `aiGo` |
 | `focus()` | the chat's composer | J.A.R.V.I.S's composer |

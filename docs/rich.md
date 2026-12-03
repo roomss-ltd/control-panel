@@ -37,8 +37,9 @@ The parts only use the registry's action attributes; no element carries a `data-
 - The parts check these in code even though the specs carry the same rules as `pattern`s: a renderer stays safe
   when it is handed data that was never validated.
 - "Other", or a button with nothing to send, becomes `data-cpc-focus`: it focuses the composer.
-- In J.A.R.V.I.S, once the owner has replied (`ctx.reply`), a buttons group is spent and the matching button is
-  marked chosen. The Claude chat has no `reply`, so its buttons stay live.
+- Once the owner has replied (`ctx.reply`), a buttons group is spent and the matching button is marked chosen. In
+  J.A.R.V.I.S the reply is the owner's next message; in the Claude chat it is the first message after the turn, or
+  one still on its way (queued or being sent), so a second press never sends the answer twice.
 - Table `pane` cells open that chat with `data-cpc-open="pane:…"`.
 
 ## Where the specs differ from DESIGN.md §2.10

@@ -1396,14 +1396,16 @@ function editEv(it, r, running, fr) {
 // markdown is parsed once, not every second while an agent works
 const mdChat = new Map();
 let mdChatChars = 0; // what it holds, text and HTML: a phone keeps a few MB at most
-const mdc = (t) => {
+const mdc = (t, reply = '') => {
   // a component resolves its relative paths against the chat's repository while it draws (a file card's path, a code
-  // block's file), so the cache is per repository as well as per text
-  const cwd = D.root || '', k = cwd + '\0' + t;
+  // block's file), so the cache is per repository as well as per text. reply: what the owner said next, which spends
+  // a cp:buttons group (the one part that reads it, so other texts keep one entry)
+  if (!t.includes('cp:buttons')) reply = '';
+  const cwd = D.root || '', k = cwd + '\0' + reply + '\0' + t;
   let h = mdChat.get(k);
   if (h === undefined) {
     if (mdChatChars > 4e6) { mdChat.clear(); mdChatChars = 0; }
-    mdChat.set(k, (h = CPC.md(t, { chat: 'claude', cwd }, { files: false }))); // components.js: cp: fences drawn, the rest md()
+    mdChat.set(k, (h = CPC.md(t, { chat: 'claude', cwd, reply }, { files: false }))); // components.js: cp: fences drawn, the rest md()
     mdChatChars += t.length + h.length;
   }
   return h;
@@ -1495,7 +1497,7 @@ function userMsg(it, fr, queued = '', extra = '') {
     (queued ? `<span class="q-l">${ic(ULBL[queued][0])}${ULBL[queued][1].replace(/Claude/g, agentWord())}${extra}</span>` : '') + '</div>';
 }
 
-const textMsg = (it, i, fr) => `<div class="msg-a${fr}"><div class="md">${mdc(it.text)}</div><div class="msg-act">` +
+const textMsg = (it, i, fr, reply) => `<div class="msg-a${fr}"><div class="md">${mdc(it.text, reply)}</div><div class="msg-act">` +
   `<button type="button" class="abtn" data-copyi="${i}" title="Copy" aria-label="Copy">${ic('copy')}</button>` +
   `<button type="button" class="abtn" data-quotei="${i}" title="Quote in your reply" aria-label="Quote in your reply">${ic('quote-up')}</button></div></div>`;
 
@@ -1590,6 +1592,13 @@ function chatHTML(p, c = D) {
     return ev.join(sep);
   };
   const turns = splitTurns(items);
+  // what the owner said after each turn (the next message, or one still on its way): as in J.A.R.V.I.S, that turn's
+  // buttons are then spent and the one that said it is marked chosen, so a second press can't send it twice
+  const said = [];
+  for (let n = turns.length - 1, next = (working && pendingQueue(items)[0]) || (c === D && stillPending(PENDING.get(c.key) || [], items)[0]?.text) || ''; n >= 0; n--) {
+    said[n] = next;
+    if (turns[n].user >= 0) next = items[turns[n].user].text || '';
+  }
   // while it works, every turn since the last "Worked for" stays open: a message you send mid-turn starts a turn of its
   // own, and the work before it is still the turn under way (folded, you'd lose sight of it)
   const openFrom = working ? turns.findLastIndex((t) => t.worked >= 0) + 1 : turns.length - 1;
@@ -1605,7 +1614,7 @@ function chatHTML(p, c = D) {
       // a finished turn's messages that draw a component stay out of the fold, after it: what it drew is meant to be
       // seen (and when they were all its work, there is no fold at all). The registry's own reading (mdc, memoised),
       // so a cp: fence quoted inside a longer fence stays narration, in the fold
-      const shown = live ? [] : t.work.filter((i) => items[i].k === 'text' && mdc(items[i].text || '').includes('<figure class="cpc'));
+      const shown = live ? [] : t.work.filter((i) => items[i].k === 'text' && mdc(items[i].text || '', said[n]).includes('<figure class="cpc'));
       const work = shown.length ? t.work.filter((i) => !shown.includes(i)) : t.work;
       const body = workHTML(work, changed, live ? CHUNK : '');
       if (live) h += CHUNK + body;
@@ -1617,10 +1626,10 @@ function chatHTML(p, c = D) {
         const label = [nt && plural(nt, 'tool call'), nm && plural(nm, 'message')].filter(Boolean).join(', ');
         if (work.length) h += `<details class="fold"${opened(id)} data-id="${esc(id)}"><summary>${ic('angle-right')}<span>${esc(label || took || 'Thought')}</span>` +
           `${label && took ? `<span class="faint">· ${esc(took)}</span>` : ''}</summary><div class="fold-b">${body}</div></details>`;
-        for (const i of shown) h += textMsg(items[i], i, fresh(i));
+        for (const i of shown) h += textMsg(items[i], i, fresh(i), said[n]);
       }
     }
-    if (t.final >= 0) h += textMsg(items[t.final], t.final, fresh(t.final));
+    if (t.final >= 0) h += textMsg(items[t.final], t.final, fresh(t.final), said[n]);
     const made = new Set(); // what this turn hands over, in order
     for (const i of [...t.work, t.final]) {
       const it = items[i];
