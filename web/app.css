@@ -2224,7 +2224,7 @@ button.cmp:hover { color: var(--text); border-color: color-mix(in srgb, var(--au
 @container (min-width: 384px) { .ux-pp-r { flex-direction: row; align-items: center; justify-content: space-between; padding-top: 0; padding-bottom: 0; } .ux-pp-v { text-align: right; } }
 @container (min-width: 576px) {
   .ux-pp-g { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .ux-pp-gi + .ux-pp-gi { border-left: 1px solid #1c1c1c; padding-left: 32px; }
+  .ux-pp-gi:nth-child(2n) { border-left: 1px solid #1c1c1c; padding-left: 32px; } /* the right-hand gauge of each row: 3 or 4 wrap to a second row */
   .ux-pp-w.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ux-pp-w.two > :first-child { border-right: 1px solid #1c1c1c; padding-right: 40px; }
 }

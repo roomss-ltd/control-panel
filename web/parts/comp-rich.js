@@ -255,6 +255,11 @@
   function chartConfig(spec) {
     const type = spec.type || 'line', round = ROUND.includes(type);
     if (!spec.datasets) throw new Error(`a ${type} chart needs "datasets"`);
+    // one value per label: Chart.js would leave a slot empty or drop a value without a word (scatter and bubble
+    // plot points, not labels; points as objects carry their own x)
+    if (Array.isArray(spec.labels) && type !== 'scatter' && type !== 'bubble') spec.datasets.forEach(({ data }, i) => {
+      if (data.every((v) => v === null || typeof v === 'number') && data.length !== spec.labels.length) throw new Error(`datasets[${i}].data has ${data.length} values but labels has ${spec.labels.length}`);
+    });
     const datasets = spec.datasets.map(({ color, ...d }, i) => {
       const c = RICH_COLORS[i % RICH_COLORS.length];
       const pointed = type === 'line' || type === 'radar' || type === 'scatter';

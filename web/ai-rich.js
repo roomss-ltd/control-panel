@@ -7,7 +7,7 @@
 // pills, markdown-table styling and sorting, and the lazy library loader.
 
 const RICH = { libs: {} };
-const RICH_COLORS = ['#7aa2ff', '#2dd4bf', '#bc8cff', '#34d399', '#f472b6', '#fbbf24', '#60a5fa', '#fb7185'];
+const RICH_COLORS = ['#7aa2ff', '#2dd4bf', '#bc8cff', '#fb923c', '#f472b6', '#fbbf24', '#a3e635', '#fb7185']; // no two alike on the dark theme (a green beside the teal and a second blue read as one)
 
 // richMd(text, reply, opts): md() with J.A.R.V.I.S's components drawn and the VM's files as cards and images. reply:
 // what the owner said next, if anything (buttons that sent it show as chosen); opts.partial: the text is still

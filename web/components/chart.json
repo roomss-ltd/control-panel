@@ -72,7 +72,15 @@
             "data": {
               "type": "array",
               "maxItems": 5000,
-              "description": "numbers, or {x, y} / {x, y, r} points for scatter and bubble"
+              "description": "numbers, one per label (null for a gap); or {x, y} / {x, y, r} points for scatter and bubble",
+              "items": {
+                "type": [
+                  "number",
+                  "object",
+                  "array",
+                  "null"
+                ]
+              }
             },
             "color": {
               "type": "string",
@@ -104,7 +112,7 @@
       },
       "areas": {
         "type": "array",
-        "description": "venn: counts per region, e.g. {\"sets\": [\"A\", \"B\"], \"value\": 3}",
+        "description": "venn, instead of sets: one entry per region, with how many are in exactly these sets and in no other (the region's own count, not the set's total: subtract the overlaps from a set's total first). A has 10, B has 8, 3 are in both: {\"sets\": [\"A\"], \"value\": 7}, {\"sets\": [\"B\"], \"value\": 5}, {\"sets\": [\"A\", \"B\"], \"value\": 3}",
         "items": {
           "type": "object",
           "required": [
@@ -139,7 +147,7 @@
     "a trend over time",
     "comparing groups",
     "parts of a whole",
-    "overlaps between sets (venn)"
+    "overlaps between sets (venn): the members of each set, or each region's own count"
   ],
   "avoid": [
     "fewer than 4 numbers: write them out",
@@ -272,6 +280,59 @@
             "agent-5",
             "agent-6"
           ]
+        }
+      ]
+    },
+    {
+      "type": "venn",
+      "title": "Which features accounts use (each region counts only its own accounts)",
+      "areas": [
+        {
+          "sets": [
+            "Exports"
+          ],
+          "value": 14
+        },
+        {
+          "sets": [
+            "Alerts"
+          ],
+          "value": 3
+        },
+        {
+          "sets": [
+            "API"
+          ],
+          "value": 3
+        },
+        {
+          "sets": [
+            "Exports",
+            "Alerts"
+          ],
+          "value": 6
+        },
+        {
+          "sets": [
+            "Exports",
+            "API"
+          ],
+          "value": 3
+        },
+        {
+          "sets": [
+            "Alerts",
+            "API"
+          ],
+          "value": 1
+        },
+        {
+          "sets": [
+            "Exports",
+            "Alerts",
+            "API"
+          ],
+          "value": 2
         }
       ]
     }

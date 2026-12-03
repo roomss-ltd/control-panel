@@ -13,7 +13,7 @@ globalThis.mdInline = require('./web/lib.js').mdInline;
 globalThis.ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
 globalThis.ago = () => '5m ago';
 globalThis.richPill = (v) => (/^(ok|failed)$/.test(v) ? `<span class="pill">${v}</span>` : null);
-globalThis.RICH_COLORS = ['#7aa2ff', '#2dd4bf', '#bc8cff', '#34d399', '#f472b6', '#fbbf24', '#60a5fa', '#fb7185'];
+globalThis.RICH_COLORS = ['#7aa2ff', '#2dd4bf', '#bc8cff', '#fb923c', '#f472b6', '#fbbf24', '#a3e635', '#fb7185'];
 const { deepMerge, alpha, chartConfig, mermaidErr } = require('./web/parts/comp-rich.js');
 const PARTS = new Map(globalThis.CPC_PARTS);
 
@@ -88,6 +88,21 @@ test('a chart without datasets (venn fields on a line) throws for the error card
   assert.throws(() => chartConfig({ type: 'line', sets: [] }), /needs "datasets"/);
 });
 
+test('chart: a dataset needs one value per label (the error card, not a silent gap); a word for a number fails the spec', () => {
+  assert.throws(() => chartConfig({ type: 'bar', labels: ['North', 'South', 'West'], datasets: [{ data: [120, 95] }] }), /^Error: datasets\[0\]\.data has 2 values but labels has 3$/);
+  assert.throws(() => chartConfig({ type: 'pie', labels: ['a', 'b'], datasets: [{ data: [1, 2] }, { data: [1, 2, 3] }] }), /datasets\[1\]\.data has 3 values but labels has 2/);
+  assert.throws(() => chartConfig({ type: 'line', labels: ['a', 'b'], datasets: [{ data: [] }] }), /has 0 values/);
+  chartConfig({ labels: ['a', 'b', 'c'], datasets: [{ data: [1, null, 3] }] }); // null is a gap, and still a slot
+  chartConfig({ type: 'scatter', labels: ['a'], datasets: [{ data: [{ x: 1, y: 2 }, { x: 2, y: 3 }] }] }); // points, not labels
+  chartConfig({ type: 'bubble', labels: ['a'], datasets: [{ data: [] }] });
+  chartConfig({ labels: ['a', 'b', 'c'], datasets: [{ data: [{ x: 'a', y: 1 }] }] }); // objects carry their own x
+  chartConfig({ datasets: [{ data: [1, 2] }] }); // no labels: nothing to count against
+  const { validate } = require('./web/components.js');
+  const s = spec('chart').schema;
+  assert.deepStrictEqual(validate(s, { labels: ['a', 'b'], datasets: [{ data: [1, null] }, { data: [{ x: 1, y: 2 }, [3, 4]] }] }), []);
+  assert.deepStrictEqual(validate(s, { labels: ['a', 'b'], datasets: [{ data: [1, 'one hundred'] }] }).map((e) => e.path), ['datasets[0].data[1]']);
+});
+
 test('each of the nine specs parses and has the DESIGN 2.3 fields', () => {
   for (const n of NAMES) {
     const s = spec(n);
@@ -102,7 +117,7 @@ test('each of the nine specs parses and has the DESIGN 2.3 fields', () => {
     assert.strictEqual(typeof s.wide, 'boolean');
     assert.deepStrictEqual(s.chats, ['claude', 'jarvis']);
     assert.ok(Number.isInteger(s.maxBytes) && s.maxBytes > 0, `${n}.maxBytes`);
-    assert.ok(s.examples.length >= 1 && s.examples.length <= (n === 'card' ? 5 : 3), `${n}.examples`);
+    assert.ok(s.examples.length >= 1 && s.examples.length <= ({ card: 5, chart: 4 }[n] ?? 3), `${n}.examples`);
     for (const ex of s.examples) assert.ok(Buffer.byteLength(s.body === 'json' ? JSON.stringify(ex) : ex.body) <= s.maxBytes, `${n}: an example over maxBytes`);
     assert.ok(PARTS.has(n), `${n}: no part registered`);
   }

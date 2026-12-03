@@ -45,7 +45,7 @@
       },
       "ranges": {
         "type": "array",
-        "description": "range tabs, e.g. 1D, 1W, 1M",
+        "description": "range tabs, e.g. 1D, 1W, 1M: labels only, they do not switch the data",
         "items": {
           "type": "string"
         }
@@ -85,10 +85,11 @@
   "summary": "Headline figures over a small multi-series line chart with range tabs.",
   "when": [
     "two to four headline figures with how they moved over a period",
-    "two to six related series on one scale, such as error and retry rates"
+    "the shape of two to six related series on one scale, such as error and retry rates (no axes, no point values)"
   ],
   "avoid": [
-    "anything that chart or table already shows plainly"
+    "anything that chart or table already shows plainly",
+    "values the owner must read point by point (one per month, say): use chart, which has axes and tooltips"
   ],
   "live": false,
   "wide": false,
