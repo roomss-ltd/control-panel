@@ -2,7 +2,7 @@
 
 // ---------- Browser: a Chromium on the VM, in the page (browser.go) ----------
 // Your windows: the panel's own Chromium (logins kept), streamed as JPEG frames over one websocket, with this page's
-// mouse, wheel, touch and keys sent back. Agents: the agents' cube-browser sessions, watched live with their command
+// mouse, wheel, touch and keys sent back. Agents: the agents' vm_browser sessions, watched live with their command
 // timeline; Take over lets you drive one. Around the page: a start page with what runs on localhost and the projects
 // you can run, viewports, a Problems drawer (console, exceptions, failed requests) and Annotate: draw, box and pin
 // comments on a still of the page, then send it, with the elements under the pins, to an agent.
@@ -507,7 +507,7 @@ function brRender() {
   else if (BR.offline) note = `<span class="br-spin"></span><span>Reconnecting to the browser…</span>`;
   else if (!agents && BR.starting && !BR.tabs.length) note = `<span class="br-spin"></span><span>Starting Chromium…</span>`;
   else if (t?.crashed) note = `<b>This tab crashed</b><span>${esc(brHost(t.url))} ran out of memory or hit a bug.</span><button type="button" class="btn sm" data-act="reload">${ic('refresh')}Reload</button>`;
-  else if (agents && !BR.agents.length) note = `<span class="br-ag-empty">${icAu('sparkle')}</span><b>No agent has opened a browser yet</b><span>When an agent tests a page with <code>cube-browser</code>, its browser shows up here live, with every command it runs.</span>`;
+  else if (agents && !BR.agents.length) note = `<span class="br-ag-empty">${icAu('sparkle')}</span><b>No agent has opened a browser yet</b><span>When an agent tests a page with <code>vm_browser</code>, its browser shows up here live, with every command it runs.</span>`;
   else if (agents && !t) note = `<b>This session has finished</b><span>Its timeline is on the right.</span>`;
   const nb = $('.br-note', el);
   setHidden(nb, !note);
@@ -2139,7 +2139,7 @@ async function brRpCall(li) {
     ${r.request?.body ? `<div class="br-callh">Sent</div><pre>${esc(body(r.request))}</pre>` : ''}
     <div class="br-callh">Received <span class="faint">${r.error ? esc(r.error) : `${r.response?.status} · ${esc(r.mime || '')}`}</span></div>${r.response?.body ? `<pre>${esc(body(r.response))}</pre>` : '<p class="faint">No body.</p>'}
     <details><summary>Headers</summary><pre>${esc(`Request\n${heads(r.request?.headers)}\n\nResponse\n${heads(r.response?.headers)}`)}</pre></details>
-    <div class="br-calla"><button type="button" class="btn sm" data-copycall>${ic('copy')}Copy the response</button><span class="faint">Agents: <code>cube-browser api-calls ${esc(brBare(r.page).split('/')[0])}</code></span></div>`;
+    <div class="br-calla"><button type="button" class="btn sm" data-copycall>${ic('copy')}Copy the response</button><span class="faint">Agents: <code>vm_browser api-calls ${esc(brBare(r.page).split('/')[0])}</code></span></div>`;
 }
 // the player's buttons, and the side's events
 document.addEventListener('click', async (e) => {
@@ -2214,7 +2214,7 @@ function brHint() {
   box.classList.add('nudge');
 }
 
-// the timeline: every command the agent's cube-browser ran, with a picture of the page after it
+// the timeline: every command the agent's vm_browser ran, with a picture of the page after it
 function brSteps(m) {
   if (m.agent !== BR.agent) return;
   if (m.reset || BR.stepsFor !== m.agent) { BR.steps = []; BR.stepsFor = m.agent; }

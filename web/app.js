@@ -1156,7 +1156,6 @@ async function askDelete(it) {
   let msg = `${tilde(path)}\n${fmtB(c.bytes)} · ${it.dir ? 'the folder and everything in it' : it.link ? 'the link only (not what it points to)' : 'file'}.\n\nDeleted for good: there is no trash.`;
   if (agents.length) msg += `\n\nTerminals working in it: ${agents.slice(0, 4).join(', ')}${agents.length > 4 ? '…' : ''}.`;
   if (c.nUsers) msg += `\n\nIn use by ${c.users.join(', ')}${c.nUsers > c.users.length ? ` and ${c.nUsers - c.users.length} more` : ''}: open files only free their space once those exit.`;
-  if (/\/ci-cd-jobs\//.test(path)) msg += '\n\nA CI job running in it will fail.';
   modalIcon('trash2');
   $('#modal-title').textContent = `Delete ${it.name}?`;
   $('#modal-msg').textContent = msg;
@@ -3424,7 +3423,6 @@ $('#drawer').addEventListener('click', async (e) => {
   if (mo) return setModel(mo.dataset.setmodel);
   if (e.target.closest('#dr-filesbtn')) return F.open ? closeFilesPanel() : openFilesPanel();
   if (e.target.closest('[data-files]')) return openFilesPanel();
-  if (e.target.closest('[data-pclose]')) return closePreview();
   const of = e.target.closest('[data-openfile]');
   if (of) { if (of.closest('summary')) e.preventDefault(); return openFile(of.dataset.openfile); } // in a diff card's row: open it, don't fold it
   if (e.target.closest('[data-fclose]')) return closeFilesPanel();
