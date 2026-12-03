@@ -191,9 +191,23 @@ async function asReply(id, text) {
 // ---- side threads (btw.js), in a Claude pane's chat ----
 // the thread's path: ~/ spelt out, so a page opened either way finds its threads (BTW.list matches the path exactly)
 const asFull = (p) => (window.cpHome && /^~(\/|$)/.test(p) ? window.cpHome + p.slice(1) : p);
-// a thread's first words: the comment, then what the mark is on and where to find it (the thread's anchor names the
-// page and any quote; a drawing's shape and place are only in the marks file)
-const asBtwText = (m) => `${m.text || '(no words: see the mark)'}${m.ask ? ' (a question: answer it, the page needs no change for it)' : ''}\n\n${asWhat(m)} on the page: ${m.target || 'the page'}\n(The mark, with its position: id ${m.id} in ${asFull(AS.path)}.comments.json)`;
+// asBtwFirst(m, html, path) is mark m's thread's first message, in two parts. text: the owner's own words, all the
+// thread ever shows of it. context: what the fork needs to answer without the main chat, which only the model reads
+// (btw.go puts it before the words): the page, what the mark is on and that element's HTML (html, from review.js),
+// the marked text, the mark's id in the marks file (a drawing's shape and place are only there), and to answer in
+// the thread, changing the page only when asked. label: the mark in the popover's header, its element and words. Pure.
+function asBtwFirst(m, html, path) {
+  const el = String(m.target || 'the page'), q = String(m.quote || '').replace(/\s+/g, ' ').trim();
+  const context = [
+    `The owner is reviewing the page ${path} in the artefact panel beside the chat, and left this comment on it.`,
+    `${asWhat(m)} on: ${el}`,
+    q ? `The text they marked: "${q}"` : '',
+    html ? `That element's HTML:\n\`\`\`html\n${html}\n\`\`\`` : '',
+    `The mark, with its position and shape: id ${m.id} in ${path}.comments.json`,
+    m.ask ? 'It is a question: answer it here; the page needs no change for it.' : 'Answer here, in this thread. Change the page only if the comment asks for a change.',
+  ].filter(Boolean).join('\n');
+  return { text: m.text || '(no words: see the mark)', context, label: (q ? `${el.split(' ')[0]} “${q}”` : el).slice(0, 90) };
+}
 // the popover's chat: this pane's, its "Send to main chat" sending the mark as Send does, the thread's answer after it
 // (a promise of whether it went, which the popover shows)
 const asBtwCtx = (id) => ({ key: AS.ctx?.key, session: AS.ctx?.session, pane: AS.ctx?.pane, send: (t) => asSend([id], t) });
@@ -201,14 +215,15 @@ const asBtwCtx = (id) => ({ key: AS.ctx?.key, session: AS.ctx?.session, pane: AS
 // someone is writing in a box: the page's own pop (AS.busy), the chat, another thread's popover. A new thread's popover
 // would close the first and take the focus from the others, so then it waits for a click on its pin.
 const asTyping = () => AS.busy || typingIn(document.activeElement);
-// fresh: new marks (already in AS.starting, so no Send takes them meanwhile). Each starts its side thread, then the
-// thread's popover opens at its pin (the answer comes in there). A mark whose thread can't start (say the pane's
-// Claude has no session yet) goes to the chat instead, as before.
-async function asThreads(fresh) {
+// fresh: new marks (already in AS.starting, so no Send takes them meanwhile); html: their elements' HTML by mark id,
+// from the page. Each starts its side thread, then the thread's popover opens at its pin (the answer comes in there).
+// A mark whose thread can't start (say the pane's Claude has no session yet) goes to the chat instead, as before.
+async function asThreads(fresh, html) {
   const path = AS.path;
   for (const m of fresh) {
-    const anchor = { path: asFull(path), kind: 'mark', markId: m.id, ...(m.quote ? { quote: m.quote } : {}) };
-    const t = await BTW.start(anchor, asBtwText(m), asBtwCtx(m.id)).catch((e) => { toast(`No side thread (${e.message}): sending it to the chat`); return null; });
+    const h = html?.[m.id], first = asBtwFirst(m, typeof h === 'string' ? h.slice(0, 4000) : '', asFull(path));
+    const anchor = { path: asFull(path), kind: 'mark', markId: m.id, ...(m.quote ? { quote: m.quote } : {}), label: first.label };
+    const t = await BTW.start(anchor, first.text, asBtwCtx(m.id), first.context).catch((e) => { toast(`No side thread (${e.message}): sending it to the chat`); return null; });
     AS.starting.delete(m.id);
     if (path !== AS.path) return;
     if (!t) { await asSend([m.id]); asHead(); continue; } // not sent either: the header's Send has it
@@ -231,10 +246,17 @@ function asOpenThread(id, r) {
   BTW.open({ id: m.thread, thread: AS.threads[m.thread], ctx: asBtwCtx(m.id), onChange: asThreadSeen,
     at: new DOMRect(o.left + n(r?.x), o.top + n(r?.y), n(r?.width), n(r?.height)) });
 }
-// the popover learnt a thread's state: its pin follows at once
+// the popover learnt a thread's state: its pin follows at once. A deleted thread takes its mark with it.
 function asThreadSeen(t) {
   if (!AS.path || t?.anchor?.path !== asFull(AS.path)) return;
-  AS.threads[t.id] = t;
+  if (t.state !== 'deleted') AS.threads[t.id] = t;
+  else {
+    delete AS.threads[t.id];
+    AS.marks = AS.marks.filter((m) => m.thread !== t.id);
+    asSave();
+    asShow();
+    asHead();
+  }
   asPins();
 }
 // the threads on this page: with the page's watch, every 6 s, and every 1.5 s while one of them runs
@@ -248,8 +270,9 @@ async function asThreadPoll() {
   for (const t of list) AS.threads[t.id] = t;
   asPins();
 }
-// the pins show their threads' states; a thread resolved since we last looked resolves its mark, one reopened by a
-// reply reopens it. force: the page reloaded and needs the states again.
+// the pins show their threads' states, how many entries each has, and which have replies not read yet; a thread
+// resolved since we last looked resolves its mark, one reopened by a reply reopens it. force: the page reloaded and
+// needs the states again.
 function asPins(force) {
   const { states, done } = asThreadMarks(AS.marks, AS.threads, AS.tstate);
   AS.tstate = states;
@@ -259,8 +282,13 @@ function asPins(force) {
     asShow();
     asHead();
   }
-  const sig = JSON.stringify(states);
-  if (force || sig !== AS.tsig) { AS.tsig = sig; asPost({ op: 'threads', states }); }
+  const counts = {}, unread = {};
+  for (const m of AS.marks) {
+    const t = window.BTW?.count && m.thread && AS.threads[m.thread];
+    if (t) { counts[m.id] = BTW.count(t); if (BTW.unread(t)) unread[m.id] = true; }
+  }
+  const sig = JSON.stringify([states, counts, unread]);
+  if (force || sig !== AS.tsig) { AS.tsig = sig; asPost({ op: 'threads', states, counts, unread }); }
 }
 
 // ---- the marks file: loads and saves one at a time (AS.q), each a three-way merge against AS.base ----
@@ -421,7 +449,7 @@ function asThreadMarks(marks, threads, seen) {
   return { states, done };
 }
 
-if (typeof module === 'object') module.exports = { mergeMarks, asThreadMarks };
+if (typeof module === 'object') module.exports = { mergeMarks, asThreadMarks, asBtwFirst };
 else {
   addEventListener('message', async (e) => {
     const f = asFrame(), m = e.data;
@@ -437,7 +465,7 @@ else {
       if (!$('#art-side .as-list').hidden) asList();
       await asSave();
       if (reply) return asReply(m.reply, String(m.text || '').trim()); // a reply on a pin: just that
-      return btw ? asThreads(fresh) : asSend();
+      return btw ? asThreads(fresh, m.html) : asSend();
     }
     if (m.op === 'open') return asOpenThread(m.id, m.rect);
     if (m.op === 'busy') { AS.busy = !!m.busy; if (!AS.busy && AS.pending) asReload(); return; }

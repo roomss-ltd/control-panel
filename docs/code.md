@@ -77,8 +77,9 @@ Selecting text shows a small toolbar at the selection, naming the lines (`L41–
   at})`). It shows only when the btw part is on the page.
 
 Ask and Edit show only when the editor has a chat to send to (`ctx.send`). Every action goes through one function,
-`CODE.ask(kind, anchor, text, ctx, at)`, with `kind` `ask`, `edit` or `comment`, `anchor` `{path, from, to, quote}`
-(whole lines) and `at` the selection's `DOMRect`. `at` is an addition to DESIGN.md §2.11's four arguments: it is
+`CODE.ask(kind, anchor, text, ctx, at)`, with `kind` `ask`, `edit` or `comment`, `anchor` `{path, from, to, quote,
+around}` (whole lines; `around` is `{from, text}`, the selection with up to 20 lines on each side, which a side
+thread gets as context: docs/btw.md) and `at` the selection's `DOMRect`. `at` is an addition to DESIGN.md §2.11's four arguments: it is
 where `BTW.open` puts the comment's popover, so a replacement should keep passing it on. The btw-wire task replaces
 only this function to turn Ask and Edit into btw threads; the editor still arms the merge view for an Edit,
 whoever carries it out.

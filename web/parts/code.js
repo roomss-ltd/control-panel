@@ -11,6 +11,7 @@
     md: 'markdown', yml: 'yaml', h: 'c', hpp: 'cpp', cc: 'cpp', mjs: 'js', cjs: 'js' };
   const NAME_LANG = { makefile: 'makefile', dockerfile: 'dockerfile', '.bashrc': 'bash', '.zshrc': 'bash', '.profile': 'bash' };
   const SPAN_DEFAULT = 60, SPAN_MAX = 400; // cp:code with no lines shows the first 60; any span stops at 400 lines
+  const AROUND = 20; // lines on each side of a selection that a side thread is shown
 
   // codeLang: the markdown fence language for a file name ("x.py" → "python", "Makefile" → "makefile"), "text" when
   // nothing names one: never "", so the path is always the fence's second word.
@@ -92,16 +93,34 @@
     return out;
   };
 
-  // codeBtw is a selection action as the start of a side thread: its anchor, and its first message (empty for Comment,
-  // whose words are written in the popover). Ask's message quotes the lines as selected, since the thread reads the
-  // file on disk and the editor may hold unsaved changes. The anchor has no quote: btw.go refuses one over 4,000 bytes
-  // (about 60 lines), and a thread on lines is told the lines, not the quote. Lines too long to quote within btw.go's
-  // 64 KB message are named instead.
+  // codeNumbered: lines numbered from n, the ones from..to marked with ">" (the model reads where the selection is
+  // without counting), in a fence labelled with the file and the span shown
+  const codeNumbered = (text, n, from, to, path, rel) => {
+    const ls = String(text).split('\n'), w = String(n + ls.length - 1).length;
+    const body = ls.map((l, i) => `${n + i >= from && n + i <= to ? '>' : ' '} ${String(n + i).padStart(w)}  ${l}`).join('\n');
+    const f = codeFence(body);
+    return `${f}${codeLang(path)} ${rel}:L${n}-${n + ls.length - 1}\n${body}\n${f}`;
+  };
+
+  // codeBtw is a selection action as the start of a side thread, in three parts. anchor: the lines (no quote: btw.go
+  // refuses one over 4,000 bytes, about 60 lines). text: the owner's own words, all the thread shows (the question,
+  // the change asked for; empty for Comment, whose words are written in the popover). context: what only the fork
+  // reads, so it can answer without the main chat: the file and the selected lines with up to AROUND lines on each
+  // side (anchor.around, from the editor), numbered and the selection marked, as the editor shows them (it may hold
+  // unsaved changes), and for an Edit, to change only those lines. Lines too long for btw.go's 64 KB are named.
+  // The anchor's label is the popover's header: the file and lines, and the first selected line.
   const BTW_QUOTE = 16000; // characters: at most 48 KB of UTF-8
   const codeBtw = (kind, anchor, text, cwd, home) => {
-    const a = String(anchor.quote || '').length > BTW_QUOTE ? { ...anchor, quote: '' } : anchor;
-    return { anchor: { path: anchor.path, kind: 'lines', from: anchor.from, to: anchor.to },
-      text: kind === 'comment' ? '' : (kind === 'edit' ? codeEditPrompt : codeAskPrompt)(a, text, cwd, home) };
+    const { path, from, to } = anchor, rel = codeRel(path, cwd, home), span = lineSpan(anchor);
+    const around = anchor.around?.text && anchor.around.text.length <= BTW_QUOTE ? anchor.around : anchor.quote && anchor.quote.length <= BTW_QUOTE ? { from, text: anchor.quote } : null;
+    const context = [
+      `The owner is reviewing ${rel} (${path}) in the code editor beside the chat, and selected ${span}.`,
+      around ? `The lines${around.text === anchor.quote ? '' : ` with ${AROUND} around them`}, as the editor shows them (it may hold unsaved changes); ">" marks the selected ones:\n${codeNumbered(around.text, around.from, from, to, path, rel)}` : '',
+      kind === 'edit' ? `Edit only ${span} of ${rel}, as the owner asks below. Change nothing else.` : kind === 'ask' ? 'Answer the owner\'s question about these lines.' : '',
+    ].filter(Boolean).join('\n\n');
+    const first = String(anchor.quote || '').split('\n').find((l) => l.trim())?.trim() || ''; // the header's quote
+    const label = `${rel}:L${from}${to > from ? '-' + to : ''}${first ? ` “${first.slice(0, 60)}”` : ''}`.slice(0, 90);
+    return { anchor: { path, kind: 'lines', from, to, label }, text: String(text).trim(), context };
   };
 
   const pure = { codeLang, codeLines, codeAbs, codeRel, codeFence, codeAskPrompt, codeEditPrompt, codeSpan, codeThreads, codeBtw };
@@ -299,7 +318,8 @@
         let to = doc.lineAt(s.to).number;
         if (to > from && s.to === doc.line(to).from) to--; // whole lines selected: the line after isn't part of it
         const quote = to - from < SPAN_MAX ? doc.sliceString(doc.line(from).from, doc.line(to).to) : '';
-        return { path: full(abs), from, to, quote };
+        const a0 = Math.max(1, from - AROUND), b0 = Math.min(doc.lines, to + AROUND); // a side thread's context (codeBtw)
+        return { path: full(abs), from, to, quote, around: quote ? { from: a0, text: doc.sliceString(doc.line(a0).from, doc.line(b0).to) } : null };
       }
       function selRect(v) {
         const s = v.state.selection.main, a = v.coordsAtPos(s.from), b = v.coordsAtPos(s.to) || a;
@@ -428,12 +448,12 @@
       if (!btwOK(ctx)) return msg && ctx?.send?.(msg);
       const b = codeBtw(kind, anchor, text, ctx.cwd, home());
       const moved = () => { for (const e of LIVE) if (e.path === b.anchor.path) e.load(); }; // the gutters on this file
-      if (kind === 'comment') return BTW.open({ anchor: b.anchor, ctx, at, below: bar, onChange: moved });
+      if (kind === 'comment') return BTW.open({ anchor: b.anchor, context: b.context, ctx, at, below: bar, onChange: moved });
       // An Edit's popover goes above the lines and under the bar: its change grows down from the lines' top (the
       // merge view's old lines), so one under them would cover the diff. A rect from their top to the foot of the view
       // leaves BTW's placing only that room (or, with none, the foot of the view).
       const near = kind === 'edit' && at ? new DOMRect(at.left, at.top, at.width, innerHeight) : at;
-      return BTW.start(b.anchor, b.text, ctx).then(
+      return BTW.start(b.anchor, b.text, ctx, b.context).then(
         (t) => { moved(); BTW.open({ thread: t, ctx, at: near, below: bar, onChange: moved }); },
         (e) => { toast(`No side thread (${e.message}): sent to the chat`); ctx.send?.(msg); });
     }

@@ -14,16 +14,29 @@ or fill its history.
 - **Same command, flags and model as the pane.** The panel adds nothing that changes the system prompt or the tool
   list, because that would break the prompt cache. `--model` is passed only once the pane has replied at least once
   (before that the panel does not know its model).
-- **The first message** says what the thread is about and sets its rules:
-  `[Side thread on <path> L<from>-<to> | "quote"] Answer or change only this. You may edit files. Don't commit or
-  push. End with one line: what you decided or changed.`, then the owner's comment. The popover shows the comment
-  without this preamble.
+- **The first message** says what the thread is about and sets its rules, then gives the context the page sent
+  (`context`: for the model only), then the owner's words after a line naming the thread:
+
+  ```
+  [Side thread on <path> L<from>-<to> | "quote"] Answer or change only this. You may edit files. Don't commit or
+  push. End with one line: what you decided or changed.
+
+  <context: the element and its HTML, or the lines around a selection>
+
+  The owner's comment (side thread <thread id>):
+  <the owner's words>
+  ```
+
+  The thread shows only the owner's words: `GET /api/btw` cuts the first message at that last line. It names the
+  thread's random id, so no context (a page's HTML, a file's lines) can hold it and cut in the wrong place. A
+  thread started before the context was split off is cut after the rules, as it was. With the fork's copy of the
+  main conversation, the context is enough to answer without the main chat.
 - **One turn at a time per thread.** Replies sent while a turn runs wait, and go together as the next turn. At most
   two turns run at once across all threads; a third waits for a free slot. A turn stops after 15 minutes. Resolving
   a thread while its turn runs lets the turn finish; a reply sent after that waits for it too, and reopens the
   thread.
-- **The main session learns what its threads did** without seeing their messages. After every turn the panel
-  rewrites the thread's section of a digest, `<state>/btw/<main session id>.md`: the comment, the last reply (up to
+- **The main session learns what its threads did** without seeing their messages. After every turn, and on
+  Resolve, the panel rewrites the thread's section of a digest, `<state>/btw/<main session id>.md`: the comment, the last reply (up to
   600 characters), and the files the thread edited. On the main session's next prompt, Claude Code runs the
   `btw-hook` (below), which hands the digest to the model as hidden context and marks it delivered
   (`<main session id>.delivered.md`). The main chat does not show it.
@@ -37,17 +50,24 @@ or fill its history.
 Threads start from the two review surfaces beside a **Claude pane's** chat: only a Claude session can fork.
 
 - **The artefact panel** (`web/artside.js`, `web/review.js`). Every new mark (pin, highlight, drawing, arrow, box or
-  text) and the selection's **Ask** starts a thread anchored `{path, kind:"mark", markId, quote}`. Its first message
-  is the comment, what the mark is on (in words found in the page's source), and the mark's id in
-  `<page>.comments.json`, where its position and shape are. The thread's popover opens at the pin
+  text) and the selection's **Ask** starts a thread anchored `{path, kind:"mark", markId, quote, label}` (`label`:
+  the element and its words, for the popover's header). The thread shows the owner's comment; its context
+  (`asBtwFirst`) is the page's path, what the mark is on (in words found in the page's source) and that element's
+  HTML, the marked text, the mark's id in `<page>.comments.json` (where its position and shape are), and to answer
+  in the thread, changing the page only when the comment asks. The element's HTML comes from `review.js` with the
+  save (`html: {<mark id>: …}`, the nearest element of at least 200 characters below the body, cut at 3,000), never
+  saved with the marks. The thread's popover opens at the pin
   once the thread has started, unless the owner is typing (in the page's own pop, the chat or another popover): it
   never takes a draft away. A click on the pin opens it again: `review.js` posts
   `{type:'cp-comments', op:'open', id, rect}` from inside the page, and `artside.js` adds the frame's offset to the
   rect.
   - The mark keeps the thread's id in `thread`, saved with the other marks (the three-way merge of `mergeMarks`).
-  - The pin shows the thread's state: amber and pulsing while a turn runs, green once Claude replied, red when a turn
-    failed. Resolving the thread resolves the mark (it greys out); a reply on a resolved thread reopens it.
-  - **Send to main chat** sends the mark to the pane's chat as the panel's Send does (the change it asks for and
+  - The pin is Figma's: a white speech bubble (one sharp corner, at the point) holding a disc with the number of
+    entries in the thread (the owner's messages and Claude's replies, `said` + `turns`). The disc is filled while a
+    reply is unread in this browser (`BTW.unread`; it pulses once as each reply arrives) and dark once read; an amber
+    pulsing dot while a turn runs, a red one when a turn failed. Resolving the thread resolves the mark: the pin
+    shrinks to a green check. A reply on a resolved thread reopens it.
+  - **⋯ → Send outcome to main chat** sends the mark to the pane's chat as the panel's Send does (the change it asks for and
     where it is on the page), then the thread's comment and last reply, and marks it done. The popover says whether
     it went. The message asks the main session to answer in the chat, not in `comments.json`: a threaded pin opens
     its thread, which never shows the mark's own replies.
@@ -55,12 +75,14 @@ Threads start from the two review surfaces beside a **Claude pane's** chat: only
     not a mark whose thread is still starting. A mark whose thread can't start (409: the pane's Claude has no session
     yet) goes to the chat instead, as before.
 - **The code editor** (`web/parts/code.js`, `CODE.ask`). **Ask**, **Edit** and **Comment** on a selection start a
-  thread anchored `{path, kind:"lines", from, to}`. The anchor has no quote: the thread is told the lines, and
-  `btw.go` refuses a quote over 4,000 bytes, which a selection of about 60 lines passes.
-  - Ask sends the selected lines in a fence, then the question, as the chat's Ask does: the thread reads the file on
-    disk, and the editor may hold unsaved changes. Lines too long to quote within a 64 KB message are named instead.
-  - Edit sends "Edit only lines a-b of the file: ... Change nothing else." and arms the editor's merge view, so the
-    thread's change shows there to accept or reject. Its popover opens above the lines, clear of the diff, and
+  thread anchored `{path, kind:"lines", from, to, label}` (`label`: `app.py:L13-14 “def with_tax(amount):”`). The
+  anchor has no quote: `btw.go` refuses one over 4,000 bytes, which a selection of about 60 lines passes.
+  - The thread shows the question, the change asked for, or the comment, as typed. Its context (`codeBtw`) is the
+    file and the selected lines with up to 20 on each side, as the editor shows them (it may hold unsaved
+    changes), numbered, with `>` on the selected ones; the window comes from the editor (`anchor.around`). Lines too
+    long for a 64 KB message are named instead.
+  - Edit's context adds "Edit only lines a-b of the file, as the owner asks below. Change nothing else." and arms
+    the editor's merge view, so the thread's change shows there to accept or reject. Its popover opens above the lines, clear of the diff, and
     under the editor's bar with Accept and Reject; with no room there (a phone, lines near the top) it sits at the
     foot of the screen.
   - Comment opens the popover to write the first message in.
@@ -101,31 +123,52 @@ The panel never edits the settings file itself.
 
 | Route | Body or query | Answer |
 |---|---|---|
-| `POST /api/btw` | `{key, session, pane, anchor:{path, kind:"mark"\|"lines"\|"quote", markId?, from?, to?, quote?}, text, clientId}` | `{thread}`; 409 when the pane has no Claude session |
+| `POST /api/btw` | `{key, session, pane, anchor:{path, kind:"mark"\|"lines"\|"quote", markId?, from?, to?, quote?, label?}, text, context?, clientId}` | `{thread}`; 409 when the pane has no Claude session. `text` is the owner's words, `context` (up to 64 KB) what only the model reads, `label` (up to 400 bytes) the header's name for the anchor |
 | `POST /api/btw/reply` | `{id, text, clientId}`, or `{id, retry:true}` after a failed turn | `{thread}`; waits in the queue while a turn runs |
 | `GET /api/btw?id=` | | `{thread, items}`: the thread's chat items from its first message on |
 | `GET /api/btw/list?path=` or `?key=` | | `{threads}`, newest first |
-| `POST /api/btw/resolve` | `{id}` | `{thread}` |
+| `POST /api/btw/resolve` | `{id}` | `{thread}`; rewrites the thread's digest section |
+| `POST /api/btw/delete` | `{id}` | `{ok}`; 409 while a turn runs. The thread is kept as `deleted` and never served again (404 on every route, left out of lists), so the token count still skips its fork's copied entries. Its fork's transcript and its digest section stay: its edits are on disk |
 
-A thread is `{id, parent, key, cwd, model, anchor, created, updated, state, turns, cost, last, error}`. The times are
-unix milliseconds, and `state` is `running`, `idle`, `failed` or `resolved`. A `clientId` (`[A-Za-z0-9_-]{1,64}`)
-makes a retried POST happen once.
+A thread is `{id, parent, key, cwd, model, anchor, created, updated, state, turns, said, cost, last, error}`. The
+times are unix milliseconds, `state` is `running`, `idle`, `failed` or `resolved`, and `said` counts the owner's
+messages (Retry is not one). A `clientId` (`[A-Za-z0-9_-]{1,64}`) makes a retried POST happen once.
 
 ## The popover (`web/parts/btw.js`)
 
-`BTW.open({id | thread, anchor, ctx, at, below, onChange})` opens the popover at a `DOMRect`, kept inside the
-viewport: under it, else above it but never over `below` (an element to leave clear, such as the code editor's bar),
-else at the foot of the view. It shows the
-anchor, the conversation, the status ("working… 0:12", or the error with **Retry**), a reply box (Enter sends,
-Shift+Enter adds a new line), **Resolve**, **Send to main chat** (the comment and the last reply, sent through
-`ctx.send`) and a close button. Without an id it is a new comment on `anchor`, and Enter starts the thread. It polls
-the thread every 1.5 s while a turn runs and every 10 s otherwise, only while it is open.
+`BTW.open({id | thread, anchor, context, ctx, at, below, onChange})` opens the popover at a `DOMRect`, kept inside
+the viewport: under it, else above it but never over `below` (an element to leave clear, such as the code editor's
+bar), else at the foot of the view. On a phone (640 px wide or less) it is a bottom sheet. It reads as a Figma
+comment thread:
+
+- **Header:** the anchor in one muted line (its `label`, else `path:L3-8` or the quote), then **Resolve** (a check
+  circle; filled green once resolved), **⋯** and close. The ⋯ menu holds **Send outcome to main chat** (the comment
+  and the last reply, sent through `ctx.send`), **Copy link** and **Delete thread** (a second click confirms).
+- **Entries,** no bubbles: a round avatar (the owner's initials from the sign-in address, `Y` without one; Claude's
+  mark on its orange), the name ("You", "Claude"), the time ("now", "4m", "3h", "2d"), then the words: the owner's
+  as typed, Claude's as markdown. Everything Claude wrote between two owner messages is one reply; the files it
+  edited sit under its words ("Edited page.html +1 −1", or "Edit refused"); its other tool calls (reads, searches,
+  commands) are left out.
+- **While a turn runs:** "Claude is replying…" with the running dots under the last entry; the reply comes in as the
+  thread's transcript grows (polled every 1.5 s). The Reply box stays typable, but nothing sends until the reply is
+  in. A failed turn shows its error with **Retry** under the entries.
+- **Composer:** the owner's avatar and a one-line box that grows with the text ("Add a comment" for a new thread,
+  "Reply" after), with a send arrow. Enter sends, Shift+Enter adds a line, Escape closes (the menu first).
+
+Without an id it is a new comment on `anchor`, and Enter starts the thread with `context`. It polls the thread every
+1.5 s while a turn runs and every 10 s otherwise, only while it is open. The threads this browser has shown, with
+how many replies each had, are kept in `localStorage` (`btwSeen`, the last 300): what `BTW.unread(thread)` and the
+pins read. `BTW.count(thread)` is its number of entries.
+**Copy link** copies the panel's address with `#btw=<id>`. Opened (on load, or pasted into an open panel), the link
+opens the thread's chat and its popover, centred, and clears the hash.
 Without a `ctx`, it uses the open drawer's chat (built on `CPC.claudeCtx()` when the registry is on the page), fixed
 when the popover opens. The popover closes when that drawer closes or switches to another pane, and when the PIN
-screen comes up. **Send to main chat** only posts to the thread's own pane.
+screen comes up. **Send outcome to main chat** only posts to the thread's own pane.
 `onChange(thread)` runs each time the popover learns a new state of its thread (started, replied, resolved), so the
 pin or gutter marker it was opened from follows at once.
-`BTW.start(anchor, text, ctx)` and `BTW.list(path)` are the same calls without the popover.
+`BTW.start(anchor, text, ctx, context)` and `BTW.list(path)` are the same calls without the popover. A Delete runs
+`onChange` with the thread's `state` set to `deleted`: the artefact panel removes the mark, the code editor's gutter
+drops the marker.
 
 ## Limits
 
@@ -150,8 +193,10 @@ pin or gutter marker it was opened from follows at once.
   the whole diff.
 - **A gutter marker stays on the line its thread started on.** Lines added or removed above it move the code, not
   the marker.
-- **A threaded mark is resolved, not deleted.** Its pin opens the thread's popover, which has no Delete; Resolve
-  greys it out. A mark deleted another way (by hand in `comments.json`) leaves its thread in `btw.json` and the digest.
+- **A threaded mark goes with its thread.** ⋯ → Delete thread removes both; not while a turn runs (409: wait for the
+  reply). A mark deleted another way (by hand in `comments.json`) leaves its thread in `btw.json` and the digest.
+- **A link to a thread opens it over its chat, not at its pin.** The artefact panel is not reopened for it.
+- **Unread is per browser.** Another browser or a cleared `localStorage` shows every reply as new once.
 - **The page can start threads.** The artefact's own scripts run in the same frame as `review.js`, so they can post
   the same `save` message with marks of their own, and in a Claude pane each one starts a thread (which may edit
   files with the pane's flags). Before side threads, such marks went to the main chat. Open only pages from agents

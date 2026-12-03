@@ -77,7 +77,7 @@ pane}` or `{kind:'main'}` (the old `thread` kind is gone with the threads). Leav
  replies?: [{by: 'owner'|'agent', text, at}]}
 ```
 
-`thread` is unused in this version (comment threads use it later).
+`thread` is the id of the mark's side thread in a Claude pane's chat (docs/btw.md).
 
 - **Replies.** A pin's pop lists the mark's replies (as text, never HTML) and has a reply box. An owner reply is
   appended to the mark, saved, and sent to the chat as `[Reply on the artefact "…"]`, quoting the mark. Pins carry a
