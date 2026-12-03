@@ -140,14 +140,20 @@
   }
 
   // ---- totals ----
+  // c.totalsFrom: while the panel is still fetching the week's finished runs (after a start), the time from which it
+  // has them all. A window it does not cover yet is named "since <then>" instead of by its length.
+  const since = (t) => 'since ' + new Date(t * 1000).toLocaleString([], now() - t < 86400 ? { hour: '2-digit', minute: '2-digit' } : { weekday: 'short', hour: '2-digit', minute: '2-digit' });
   function totals(c) {
     const t = (x) => x || { jobs: 0, failed: 0, minutes: 0, success: 0 };
-    const day = t(c.day), week = t(c.week), all = t(c.all);
+    const day = t(c.day), week = t(c.week), all = t(c.all), from = c.totalsFrom || 0;
+    const early = from > now() - 86400; // not even the day is in: the week's figures would only repeat the day's
+    const d = early ? since(from) : '24 h', w = from ? `${since(from)} (filling in)` : 'in 7 d';
+    const sub = (s) => (early ? 'filling in 24 h and 7 d' : s);
     return '<div class="grid">' +
-      tile('Jobs · 24 h', day.jobs, `${week.jobs} in 7 d · ${all.jobs} seen`, '', '', 'layers') +
-      tile('Runner time · 24 h', fmtDur(day.minutes * 60), `${fmtDur(week.minutes * 60)} in 7 d`, '', '', 'stopwatch') +
-      tile('Success · 24 h', day.jobs ? fmtPct(day.success) : '–', `${week.jobs ? fmtPct(week.success) : '–'} over 7 d`, '', day.success < 90 && day.jobs ? 'warn' : 'ok', 'check-circle') +
-      tile('Failed · 24 h', day.failed, `${week.failed} in 7 d`, '', day.failed ? 'bad' : '', 'x-circle') + '</div>';
+      tile(`Jobs · ${d}`, day.jobs, sub(`${week.jobs} ${w} · ${all.jobs} kept`), '', '', 'layers') +
+      tile(`Runner time · ${d}`, fmtDur(day.minutes * 60), sub(`${fmtDur(week.minutes * 60)} ${w}`), '', '', 'stopwatch') +
+      tile(`Success · ${d}`, day.jobs ? fmtPct(day.success) : '–', sub(`${week.jobs ? fmtPct(week.success) : '–'} ${from ? w : 'over 7 d'}`), '', day.success < 90 && day.jobs ? 'warn' : 'ok', 'check-circle') +
+      tile(`Failed · ${d}`, day.failed, sub(`${week.failed} ${w}`), '', day.failed ? 'bad' : '', 'x-circle') + '</div>';
   }
 
   function byWorkflow(c) {
@@ -168,8 +174,8 @@
       `<div>${sec('Runner fleets', `${busy} busy · ${count('idle')} idle${off ? ` · <span class="bad">${off} offline</span>` : ''}${stale ? ` · <span class="ci-stale">${stale} stale</span>` : ''}`, '', 'layers-alt')}${fleets(c)}</div>` +
       `<div>${sec('Queue', (c.queue || []).length ? `${(c.queue || []).length} waiting for a runner` : 'nothing waiting', '', 'clock-circle')}${queue(c)}</div>` +
       `<div>${sec('Recent', `the last 30 finished jobs${pick ? ' of ' + repoShort(pick) : ''}`, '', 'history')}${picks(c)}<div class="card flush scroll" data-keep-scroll="ci-recent">${recent(c)}</div></div>` +
-      `<div>${sec('Totals', 'jobs seen finishing', '', 'activity')}${totals(c)}</div>` +
-      `<div>${sec('By workflow', 'jobs seen finishing', '', 'layers')}<div class="card flush scroll" data-keep-scroll="ci-types">${byWorkflow(c)}</div></div>` +
+      `<div>${sec('Totals', 'finished jobs', '', 'activity')}${totals(c)}</div>` +
+      `<div>${sec('By workflow', c.totalsFrom ? `finished jobs ${since(c.totalsFrom)} (filling in the week)` : 'finished jobs, last 7 d', '', 'layers')}<div class="card flush scroll" data-keep-scroll="ci-types">${byWorkflow(c)}</div></div>` +
       `<p class="faint ci-foot">GitHub: ${c.ghCallsHour || 0} of 1,200 calls this hour${c.ghAt ? ' · last answered ' + esc(ago(c.ghAt)) : ''} · settings <span class="mono">${esc(c.config || '')}</span></p>`;
   };
 }

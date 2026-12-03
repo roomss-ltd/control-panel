@@ -18,8 +18,9 @@ import (
 // What GitHub says about the runners of the configured repos, asked through gh in the background:
 //   - live, every minute: each repo's runners (online, busy) and the jobs of its in-progress and queued runs, which
 //     give a busy runner's job and steps and the queue's waits;
-//   - finished, every 2 minutes: the last 30 completed runs of each repo, whose jobs are fetched once per run and
-//     kept (they never change).
+//   - finished, every 2 minutes: the newest 100 completed runs of each repo, whose jobs are fetched once per run
+//     and kept (they never change); and, while a browser is connected, the week behind them, filled in a few runs a
+//     round (ghFill), the last 24 hours of every repo first, so the totals cover the window they name.
 //
 // Only while a browser is connected; with none, only if notify names someone, every 5 and 10 minutes. Lists go
 // out with the ETag of their last answer, and a 304 (which costs no quota) reuses it. Every other call counts
@@ -29,12 +30,30 @@ import (
 // ciGHBudget is the most GitHub calls that cost quota the CI page makes in any hour.
 const ciGHBudget = 1200
 
+// ciFillBudget is where the backfill stops for the hour: the rest of ciGHBudget stays for the live lists.
+const ciFillBudget = ciGHBudget * 3 / 4
+
+// ciFillRound is the most runs whose jobs one round fetches for the backfill, so a round stays short and the live
+// lists stay fresh.
+const ciFillRound = 40
+
+// ciWeek is the longest window the totals cover, and how far back the backfill goes.
+const ciWeek = 7 * 24 * time.Hour
+
+// ciPerPage is how many runs a list asks GitHub for (its most).
+const ciPerPage = 100
+
 // ciStaleAfter is how old a repo's live lists may get (three missed rounds) before its runners show as stale: a
 // failing gh or the budget would otherwise leave old busy runners on the page and in the ciBusy badge.
 const ciStaleAfter = 3 * time.Minute
 
-// ciMaxRuns bounds the finished runs whose jobs are kept.
-const ciMaxRuns = 2000
+// ciMaxRuns is where the backfill stops filling in: the finished runs a week of these repos holds, with room to
+// spare. Runs past the week go anyway (pruneRunsLocked).
+const ciMaxRuns = 20000
+
+// ciRecentRuns is how many of a repo's newest runs are kept past the week, so a quiet repo keeps its last jobs in
+// Recent.
+const ciRecentRuns = 30
 
 // errCIBudget is returned instead of a call once the budget is used up.
 var errCIBudget = errors.New("GitHub budget reached: " + strconv.Itoa(ciGHBudget) + " calls in the last hour; the page catches up as they age out")
@@ -112,8 +131,20 @@ type ciGitHub struct {
 	calls          []time.Time           // calls that cost quota, oldest first (the last hour's)
 	etags          map[string]ciETag     // by path
 	live           map[string]ciRepoLive // by repo
-	runs           map[string][]Job      // a finished run's jobs, by repo/id#attempt
-	order          []string              // runs' keys, oldest first
+	runs           map[string]ciDoneRun  // finished runs, by repo/id#attempt
+	from           map[string]time.Time  // by repo: every finished run created since is in runs (absent: none yet)
+}
+
+// ciDoneRun is a finished run's jobs, with its repo and when it was created.
+type ciDoneRun struct {
+	repo    string
+	created time.Time
+	jobs    []Job
+}
+
+// ciRunsPage is a page of GitHub's list of a repo's runs, newest created first.
+type ciRunsPage struct {
+	Runs []ciGitHubRun `json:"workflow_runs"`
 }
 
 // ciETag is the last answer to a list: its ETag, its body, and when it was last used.
@@ -165,12 +196,13 @@ func (c *ciTracker) kickGitHubLocked(now time.Time, connected bool) func() {
 		c.gh.doneAt = now
 	}
 	repos := c.set.Repos
-	return func() { c.fetchGitHub(repos, live, done) }
+	return func() { c.fetchGitHub(repos, live, done, connected, now) }
 }
 
 // fetchGitHub asks GitHub for the live lists of every repo first (the page fills fast), then for the finished
-// runs. A repo that fails keeps what it had and says why; the budget stops the whole round.
-func (c *ciTracker) fetchGitHub(repos []string, live, done bool) {
+// runs, then (fill: someone is looking) fills in the last 24 hours of every repo and after them the week. A repo
+// that fails keeps what it had and says why; the budget stops the whole round.
+func (c *ciTracker) fetchGitHub(repos []string, live, done, fill bool, now time.Time) {
 	var errs []string
 	fail := func(repo string, err error) bool {
 		if errors.Is(err, errCIBudget) {
@@ -190,19 +222,32 @@ func (c *ciTracker) fetchGitHub(repos []string, live, done bool) {
 	}
 	for _, repo := range repos {
 		if done && !stop {
-			if err := c.ghDone(repo); err != nil {
+			if err := c.ghDone(repo, now); err != nil {
 				stop = fail(repo, err)
 			}
 		}
 	}
-	now := time.Now()
+	left := ciFillRound
+	for _, back := range []time.Duration{24 * time.Hour, ciWeek} {
+		for _, repo := range repos {
+			if done && fill && !stop {
+				if err := c.ghFill(repo, now.Add(-back), &left); err != nil {
+					stop = fail(repo, err)
+				}
+			}
+		}
+	}
+	at := time.Now()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.gh.busy, c.gh.at, c.gh.err = false, now, strings.Join(errs, "; ")
+	c.gh.busy, c.gh.at, c.gh.err = false, at, strings.Join(errs, "; ")
 	for k, e := range c.gh.etags { // lists of runs that are over
-		if now.Sub(e.used) > 15*time.Minute {
+		if at.Sub(e.used) > 15*time.Minute {
 			delete(c.gh.etags, k)
 		}
+	}
+	if done {
+		c.gh.pruneRunsLocked(now)
 	}
 }
 
@@ -304,49 +349,152 @@ func (c *ciTracker) ghLive(repo string) error {
 	return nil
 }
 
-// ghDone reads a repo's last 30 completed runs and fetches the jobs of each run it has not seen yet, once.
-func (c *ciTracker) ghDone(repo string) error {
-	var p struct {
-		Runs []ciGitHubRun `json:"workflow_runs"`
-	}
-	if err := c.ghJSON("repos/"+repo+"/actions/runs?status=completed&per_page=30", true, &p); err != nil {
+// ghDone reads a repo's newest 100 finished runs and fetches the jobs of each one it has not seen, once: run every
+// round, it keeps up with what finishes. Past the week it fetches only the newest ciRecentRuns (Recent's). It also
+// says where the runs it knows end (gh.from), for ghFill: a page that reaches past the week holds the whole week;
+// a full page whose oldest run is new means more finished since the last look than a page holds (or this is the
+// first look), so what was known no longer meets the newest runs and ghFill starts again under this page.
+func (c *ciTracker) ghDone(repo string, now time.Time) error {
+	var p ciRunsPage
+	if err := c.ghJSON("repos/"+repo+"/actions/runs?status=completed&per_page="+strconv.Itoa(ciPerPage), true, &p); err != nil {
 		return fmt.Errorf("completed runs: %w", err)
 	}
-	for _, run := range p.Runs {
-		key := repo + "/" + strconv.FormatInt(run.ID, 10) + "#" + strconv.Itoa(run.Attempt)
-		c.mu.Lock()
-		_, have := c.gh.runs[key]
-		c.mu.Unlock()
-		if have {
-			continue
+	n := len(p.Runs)
+	whole := n < ciPerPage || now.Sub(p.Runs[n-1].Created) > ciWeek
+	c.mu.Lock()
+	if !whole && !c.gh.hasRun(repo, p.Runs[n-1]) {
+		delete(c.gh.from, repo)
+	}
+	c.mu.Unlock()
+	for i, run := range p.Runs {
+		if i >= ciRecentRuns && now.Sub(run.Created) > ciWeek {
+			break // newest first: the rest are older still
 		}
-		var jp struct {
-			Jobs []ciGitHubJob `json:"jobs"`
+		if err := c.ghRun(repo, run); err != nil {
+			return err
 		}
-		if err := c.ghJSON("repos/"+repo+"/actions/runs/"+strconv.FormatInt(run.ID, 10)+"/jobs?per_page=100", false, &jp); err != nil {
-			return fmt.Errorf("run %d: %w", run.ID, err)
-		}
-		jobs := ciFinished(repo, run, jp.Jobs)
-		c.mu.Lock()
-		c.gh.keepRun(key, jobs)
-		c.mu.Unlock()
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gh.from == nil {
+		c.gh.from = map[string]time.Time{}
+	}
+	if _, known := c.gh.from[repo]; whole {
+		c.gh.from[repo] = now.Add(-ciWeek)
+	} else if !known {
+		c.gh.from[repo] = p.Runs[n-1].Created
 	}
 	return nil
 }
 
-// keepRun stores a finished run's jobs, forgetting the oldest run past ciMaxRuns.
-func (g *ciGitHub) keepRun(key string, jobs []Job) {
-	if g.runs == nil {
-		g.runs = map[string][]Job{}
+// ghFill fills in a repo's finished runs from where the known ones end (gh.from) down to floor, a page at a time,
+// newest first. It fetches the jobs of at most *left runs, and stops for the round once the hour's calls reach
+// ciFillBudget or ciMaxRuns runs are kept.
+func (c *ciTracker) ghFill(repo string, floor time.Time, left *int) error {
+	full := func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.gh.calls = ciLastHour(c.gh.calls, time.Now())
+		return *left <= 0 || len(c.gh.calls) >= ciFillBudget || len(c.gh.runs) >= ciMaxRuns
 	}
+	for !full() {
+		c.mu.Lock()
+		from, ok := c.gh.from[repo]
+		c.mu.Unlock()
+		if !ok || !from.After(floor) {
+			return nil
+		}
+		var p ciRunsPage
+		span := floor.UTC().Format(time.RFC3339) + ".." + from.UTC().Format(time.RFC3339)
+		if err := c.ghJSON("repos/"+repo+"/actions/runs?status=completed&per_page="+strconv.Itoa(ciPerPage)+"&created="+span, false, &p); err != nil {
+			return fmt.Errorf("completed runs %s: %w", span, err)
+		}
+		for _, run := range p.Runs {
+			c.mu.Lock()
+			have := c.gh.hasRun(repo, run)
+			c.mu.Unlock()
+			if !have {
+				if full() {
+					return nil
+				}
+				*left--
+				if err := c.ghRun(repo, run); err != nil {
+					return err
+				}
+			}
+			c.lowerFrom(repo, run.Created)
+		}
+		if len(p.Runs) < ciPerPage { // nothing older in the span
+			c.lowerFrom(repo, floor)
+		} else if c.lowerFrom(repo, from) == from {
+			c.lowerFrom(repo, from.Add(-time.Second)) // ponytail: a page of runs all created in one second skips the rest of that second
+		}
+	}
+	return nil
+}
+
+// lowerFrom moves where a repo's known runs end back to t, never forward, and returns where it is.
+func (c *ciTracker) lowerFrom(repo string, t time.Time) time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if from, ok := c.gh.from[repo]; ok && t.Before(from) {
+		c.gh.from[repo] = t
+	}
+	return c.gh.from[repo]
+}
+
+// ghRun fetches a finished run's jobs, once.
+func (c *ciTracker) ghRun(repo string, run ciGitHubRun) error {
+	c.mu.Lock()
+	have := c.gh.hasRun(repo, run)
+	c.mu.Unlock()
+	if have {
+		return nil
+	}
+	var jp struct {
+		Jobs []ciGitHubJob `json:"jobs"`
+	}
+	if err := c.ghJSON("repos/"+repo+"/actions/runs/"+strconv.FormatInt(run.ID, 10)+"/jobs?per_page=100", false, &jp); err != nil {
+		return fmt.Errorf("run %d: %w", run.ID, err)
+	}
+	jobs := ciFinished(repo, run, jp.Jobs)
 	if jobs == nil {
 		jobs = []Job{} // seen, with nothing to show: not asked again
 	}
-	g.runs[key] = jobs
-	g.order = append(g.order, key)
-	for len(g.order) > ciMaxRuns {
-		delete(g.runs, g.order[0])
-		g.order = g.order[1:]
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gh.runs == nil {
+		c.gh.runs = map[string]ciDoneRun{}
+	}
+	c.gh.runs[ciRunKey(repo, run)] = ciDoneRun{repo: repo, created: run.Created, jobs: jobs}
+	return nil
+}
+
+// ciRunKey names a run attempt: a re-run is a new attempt, whose jobs are fetched again.
+func ciRunKey(repo string, run ciGitHubRun) string {
+	return repo + "/" + strconv.FormatInt(run.ID, 10) + "#" + strconv.Itoa(run.Attempt)
+}
+
+// hasRun says whether the panel has a run attempt's jobs.
+func (g *ciGitHub) hasRun(repo string, run ciGitHubRun) bool {
+	_, ok := g.runs[ciRunKey(repo, run)]
+	return ok
+}
+
+// pruneRunsLocked forgets the runs created before the week, except each repo's newest ciRecentRuns (Recent's,
+// which ghDone would otherwise fetch again).
+func (g *ciGitHub) pruneRunsLocked(now time.Time) {
+	byRepo := map[string][]string{}
+	for k, r := range g.runs {
+		byRepo[r.repo] = append(byRepo[r.repo], k)
+	}
+	for _, keys := range byRepo {
+		sort.Slice(keys, func(i, j int) bool { return g.runs[keys[i]].created.After(g.runs[keys[j]].created) })
+		for i, k := range keys {
+			if i >= ciRecentRuns && now.Sub(g.runs[k].created) > ciWeek {
+				delete(g.runs, k)
+			}
+		}
 	}
 }
 
@@ -414,11 +562,9 @@ func (c *ciTracker) viewGitHubLocked(now time.Time, out *CI) {
 			}
 		}
 	}
-	for _, jobs := range c.gh.runs { // a repo taken out of the settings drops out of the page
-		for _, j := range jobs {
-			if slices.Contains(set.Repos, j.Meta.Repo) {
-				all = append(all, j)
-			}
+	for _, r := range c.gh.runs { // a repo taken out of the settings drops out of the page
+		if slices.Contains(set.Repos, r.repo) {
+			all = append(all, r.jobs...)
 		}
 	}
 	order := map[string]int{}
@@ -452,6 +598,15 @@ func (c *ciTracker) viewGitHubLocked(now time.Time, out *CI) {
 	for _, j := range all {
 		if len(out.Notify) < 200 && j.End >= since && j.Meta != nil && (who[strings.ToLower(j.Meta.Actor)] || who[strings.ToLower(j.Meta.Trigger)]) {
 			out.Notify = append(out.Notify, j)
+		}
+	}
+	for _, repo := range set.Repos { // the totals are whole from when every repo's runs are known (0: the week)
+		from, ok := c.gh.from[repo]
+		if !ok {
+			from = now
+		}
+		if now.Sub(from) < ciWeek {
+			out.TotalsFrom = max(out.TotalsFrom, from.Unix())
 		}
 	}
 	c.gh.calls = ciLastHour(c.gh.calls, now)

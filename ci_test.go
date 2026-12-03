@@ -135,11 +135,14 @@ func TestCIConfigIgnoredWhenInsecure(t *testing.T) {
 	def := ciDefaultConfig(home)
 	os.MkdirAll(filepath.Dir(def), 0o700)
 	os.WriteFile(def, []byte(`{}`), 0o600)
-	if c := newCITracker(config{home: home, ciCfg: def, insecure: true}); c.path != "" || c.poll(time.Now(), false).Configured {
+	if c := newCITracker(config{home: home, insecure: true}); c.path != "" || c.poll(time.Now(), false).Configured {
 		t.Fatal("a test panel read the owner's default CI settings")
 	}
-	if c := newCITracker(config{home: home, ciCfg: def}); !c.poll(time.Now(), false).Configured {
+	if c := newCITracker(config{home: home}); !c.poll(time.Now(), false).Configured {
 		t.Fatal("the panel itself must read its default settings")
+	}
+	if c := newCITracker(config{home: home, ciCfg: def, insecure: true}); !c.poll(time.Now(), false).Configured {
+		t.Fatal("-ci-config naming the default path is read even by a test panel")
 	}
 	other := filepath.Join(t.TempDir(), "ci.json")
 	os.WriteFile(other, []byte(`{}`), 0o600)
@@ -246,7 +249,7 @@ func TestCIPollsOnlyWithClients(t *testing.T) {
 // ciDonePages is one repo's finished runs: the owner's failed PR run, a teammate's failed run, and a teammate's
 // run that the owner re-ran.
 var ciDonePages = map[string]string{
-	"repos/example-org/app/actions/runs?status=completed&per_page=30": `{"workflow_runs":[
+	"repos/example-org/app/actions/runs?status=completed&per_page=100": `{"workflow_runs":[
 		{"id":1,"run_attempt":1,"name":"CI","display_title":"Mine","event":"pull_request","head_branch":"feat/a","actor":{"login":"Owner"},"triggering_actor":{"login":"Owner"},"pull_requests":[{"number":5,"base":{"ref":"stage"}}]},
 		{"id":2,"run_attempt":1,"name":"CI","display_title":"Theirs","event":"push","head_branch":"feat/b","actor":{"login":"teammate"},"triggering_actor":{"login":"teammate"},"pull_requests":[]},
 		{"id":3,"run_attempt":2,"name":"Deploy","display_title":"Re-run","event":"push","head_branch":"main","actor":{"login":"teammate"},"triggering_actor":{"login":"owner"},"pull_requests":[]}]}`,
@@ -296,7 +299,7 @@ func TestCINotifyOnlyOwnRuns(t *testing.T) {
 	if len(n.Notes) != 0 {
 		t.Fatalf("GitHub's first answer is history, not news: %+v", n.Notes)
 	}
-	list := "repos/example-org/app/actions/runs?status=completed&per_page=30"
+	list := "repos/example-org/app/actions/runs?status=completed&per_page=100"
 	gh.mu.Lock()
 	gh.pages[list] = strings.Replace(ciDonePages[list], "[", `[
 		{"id":4,"run_attempt":1,"name":"CI","display_title":"Later","event":"push","head_branch":"feat/c","actor":{"login":"owner"},"triggering_actor":{"login":"owner"},"pull_requests":[]},

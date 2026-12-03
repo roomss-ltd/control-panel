@@ -19,7 +19,9 @@ From top to bottom:
   or pull request, runner, who started the run, how long it took and when it ended. Above the list, a chip per
   repository says when its last job ended and narrows the list to that repository's last 30 jobs, so a quiet
   repository's jobs stay one click away next to a busy one.
-- **Totals** for the last 24 hours and 7 days, and **By workflow**, over every finished job the panel has seen.
+- **Totals** for the last 24 hours and 7 days, and **By workflow** over the 7 days. After a start the panel
+  fills in the week a few runs at a time (below); until it has, the tiles say from when they are complete
+  ("since 14:05") instead of "24 h", and add "(filling in)" to the week.
 - In small print, how many GitHub calls the page used in the last hour.
 
 ## Settings
@@ -49,15 +51,21 @@ It is re-read within seconds when it changes. Without it the page says how to wr
 | `aws` | AWS accounts: the `aws` CLI `profile` and `region` to use, and the EC2 `filters` (as `aws ec2 describe-instances --filters` takes them in JSON) that pick the runner hosts. Without filters, every instance in the region is listed. |
 | `notify.actors` | GitHub logins whose failed runs raise a "CI failed" note (the run's actor, or whoever re-ran it), for jobs that end while the panel runs: a restart never announces old failures again. Leave it out and no CI failure raises a note, so a teammate's failure never pings you. |
 
-A test panel (one started with `-insecure-no-access`) does not read the default path, so it never asks GitHub or
-AWS on its own; give it `-ci-config <file>` to show a page.
+A test panel (one started with `-insecure-no-access`) does not read the settings unless `-ci-config` names a file
+(the default path too), so it never asks GitHub or AWS on its own.
 
 ## How often it asks, and what it costs
 
 - **GitHub**, only while a browser has the panel open: each repository's runners and its in-progress and queued
-  runs' jobs every minute, and its last 30 completed runs every 2 minutes. A finished run's jobs are fetched once
-  and kept (up to 2,000 runs). With no browser open, it asks only if `notify` names someone, every 5 and
-  10 minutes, so the notes keep working.
+  runs' jobs every minute, and its newest 100 completed runs every 2 minutes. A finished run's jobs are fetched
+  once and kept for the week (and a repository's last 30 runs past it, for Recent). With no browser open, it asks
+  only if `notify` names someone, every 5 and 10 minutes, so the notes keep working.
+- **Filling in the week.** The newest 100 runs cover a few hours of a busy repository, so while a browser is open
+  each 2-minute round also lists older finished runs (by creation time, 100 to a call) and fetches the jobs of at
+  most 40 of them: the last 24 hours of every repository first, then the rest of the week. It stops for the hour
+  once the page's calls reach 900, leaving the rest of the budget to the live lists. A week of a few thousand runs
+  takes some hours; a day, well under one. If more than 100 runs finish between two looks (nobody had the page
+  open), it fills in again from under the newest page.
 - Lists go out with the `ETag` of their last answer; GitHub's "not modified" answer costs no quota and reuses it.
   Every other call counts against a cap of **1,200 calls per rolling hour**; past it the page says "GitHub budget
   reached" and catches up as the calls age out. The token's 5,000 calls an hour are shared with the rest of the
