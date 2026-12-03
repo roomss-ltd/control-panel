@@ -1,0 +1,13 @@
+{
+  "name": "note",
+  "title": "Note",
+  "body": "html",
+  "wide": true,
+  "summary": "A made-up HTML note, wide, for the registry's own tests.",
+  "when": ["testing html bodies and attributes"],
+  "avoid": ["anything real"],
+  "attrs": {"type": "object", "additionalProperties": false, "properties": {
+    "title": {"type": "string", "maxLength": 120},
+    "height": {"type": "integer", "minimum": 120, "maximum": 2000, "description": "fixed height in px"}}},
+  "examples": [{"body": "<h1>Hello</h1>\n```\nnot a fence end\n```", "attrs": {"title": "Hello world", "height": 300}}]
+}

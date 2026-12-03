@@ -1,0 +1,26 @@
+{
+  "name": "demo",
+  "title": "Demo",
+  "body": "json",
+  "summary": "A made-up list of named values, for the registry's own tests.",
+  "when": ["testing the registry", "trying the protocol"],
+  "avoid": ["anything real"],
+  "maxBytes": 4096,
+  "schema": {
+    "type": "object",
+    "required": ["title", "items"],
+    "additionalProperties": false,
+    "$defs": {"item": {"type": "object", "required": ["label"], "additionalProperties": false, "properties": {
+      "label": {"type": "string", "minLength": 1, "maxLength": 40, "description": "what the row is called"},
+      "value": {"type": ["number", "string"]},
+      "state": {"enum": ["ok", "warn", "bad"]}}}},
+    "properties": {
+      "title": {"type": "string", "maxLength": 80, "description": "shown above the list"},
+      "items": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"$ref": "#/$defs/item"}},
+      "options": {"type": "object", "properties": {"compact": {"type": "boolean"}}}
+    }
+  },
+  "examples": [
+    {"title": "Queue", "items": [{"label": "waiting", "value": 3, "state": "warn"}, {"label": "done", "value": 12, "state": "ok"}]}
+  ]
+}

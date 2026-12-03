@@ -1,0 +1,1 @@
+{"name": "other", "title": "Misnamed", "body": "json", "schema": {"type": "object"}, "summary": "x", "when": ["x"], "avoid": ["x"], "examples": [{}]}

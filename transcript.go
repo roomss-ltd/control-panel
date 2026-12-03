@@ -556,7 +556,7 @@ func parseChatOpen(lines [][]byte, open bool) (items []ChatItem, title string) {
 					items = append(items, it)
 				case "text":
 					if s := strings.TrimSpace(b.Text); s != "" {
-						items = append(items, ChatItem{K: "text", Text: trunc(s, 16000), T: t, Files: mentionedFiles(s, e.Cwd, homeDir, t)})
+						items = append(items, ChatItem{K: "text", Text: trunc(s, cpcTextCap(s)), T: t, Files: mentionedFiles(s, e.Cwd, homeDir, t)})
 					}
 				case "tool_use":
 					it := ChatItem{K: "tool", Name: trunc(b.Name, 60), ID: b.ID, Text: toolSummary(b.Name, b.Input), T: t}
