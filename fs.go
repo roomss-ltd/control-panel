@@ -87,7 +87,7 @@ func (s *server) fsTarget(p string) (string, error) {
 }
 
 // fsMovable is fsTarget for what takes a path away (delete, move, rename): never what the panel, its tunnel, SSH,
-// Claude or a CI runner needs (the disk explorer's guard). Reading and editing those stays open.
+// Claude needs (the disk explorer's guard). Reading and editing those stays open.
 func (s *server) fsMovable(p string) (string, error) {
 	real, err := s.fsTarget(p)
 	if err == nil {

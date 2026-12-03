@@ -691,8 +691,8 @@ func cmpOr(a, b string) string {
 
 const brShimMark = "control-panel: vm_browser, watched"
 
-// installAgentWatch puts the wrapper first on PATH and builds the browsers' mirror, when the box has the Cube
-// machine's vm_browser. It never replaces a vm_browser in ~/.local/bin that isn't its own.
+// installAgentWatch puts the wrapper first on PATH and builds the browsers' mirror, when the box has vm_browser
+// (/opt/vm_browser). It never replaces a vm_browser in ~/.local/bin that isn't its own.
 func (b *browser) installAgentWatch() error {
 	const real = "/opt/vm_browser/vm_browser.mjs"
 	const bins = "/opt/vm_browser/browser-binaries"

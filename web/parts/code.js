@@ -1,4 +1,4 @@
-// The code editor beside a chat (DESIGN.md 7.8). CODE.open(host, path, {line, ctx, readOnly, onClose, focus}) puts an
+// The code editor beside a chat (docs/code.md). CODE.open(host, path, {line, ctx, readOnly, onClose, focus}) puts an
 // editable CodeMirror editor for one file in host: Save (⌘S) with a conflict bar when the file changed on disk, live
 // reload while it is on screen, a merge view to accept or reject an agent's edit, and a toolbar on a selection that
 // asks the chat about those lines, asks it to edit them, or comments on them (CODE.ask, the one routing function).

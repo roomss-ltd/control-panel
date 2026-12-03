@@ -2,7 +2,7 @@
 
 // ---------- Browser: a Chromium on the VM, in the page (browser.go) ----------
 // Your windows: the panel's own Chromium (logins kept), streamed as JPEG frames over one websocket, with this page's
-// mouse, wheel, touch and keys sent back. Agents: the agents' cube-browser sessions, watched live with their command
+// mouse, wheel, touch and keys sent back. Agents: the agents' vm_browser sessions, watched live with their command
 // timeline; Take over lets you drive one. Around the page: a start page with what runs on localhost and the projects
 // you can run, viewports, a Problems drawer (console, exceptions, failed requests) and Annotate: draw, box and pin
 // comments on a still of the page, then send it, with the elements under the pins, to an agent.
@@ -2214,7 +2214,7 @@ function brHint() {
   box.classList.add('nudge');
 }
 
-// the timeline: every command the agent's cube-browser ran, with a picture of the page after it
+// the timeline: every command the agent's vm_browser ran, with a picture of the page after it
 function brSteps(m) {
   if (m.agent !== BR.agent) return;
   if (m.reset || BR.stepsFor !== m.agent) { BR.steps = []; BR.stepsFor = m.agent; }

@@ -1,4 +1,4 @@
-// cp:pipeline (DESIGN.md 2.10, docs/pipeline.md): a live view of a ship from feature branch through stage to main.
+// cp:pipeline (docs/pipeline.md): a live view of a ship from feature branch through stage to main.
 // The block names a spec file that the agent keeps rewriting (src), or carries its stages inline; the panel
 // resolves the GitHub stages (GET or POST /api/pipeline) and this part draws them: a row per stage on one shared
 // time axis, opening into each workflow run, its jobs and their steps. It polls every 5 s while the ship is live,
