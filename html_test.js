@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
-const { mergeMarks } = require('./web/artside.js');
+const { mergeMarks, asText, AS } = require('./web/artside.js');
 
 global.window = {}; // comp-snap.js registers its part on window.CPC_PARTS
 const { snapDoc } = require('./web/parts/comp-snap.js');
@@ -90,4 +90,12 @@ test('the snap height reporter goes after a leading doctype, else first', () => 
   assert.match(snapDoc('  <!doctype html><p>x'), /^ {2}<!doctype html><script>/);
   assert.match(snapDoc('<p>fragment</p>'), /^<script>.*<\/script><p>fragment<\/p>$/);
   assert.strictEqual(window.CPC_PARTS[0][0], 'snap');
+});
+
+test('marks sent to the chat are numbered from 1 in the message, whatever their place on the page', () => {
+  Object.assign(AS, { path: '/home/owner/page.html', title: 'Pricing', marks: [mark('a', { done: true }), mark('b'), mark('c', { kind: 'hl', quote: '15 percent' })] });
+  const text = asText([AS.marks[1], AS.marks[2]]);
+  assert.match(text, /\n1\. note b\n   Comment \(mark b\): <p>\n2\. note c\n   Highlighted text \(mark c\): <p>\n   the text: "15 percent"/);
+  assert.doesNotMatch(text, /^3\./m);
+  assert.match(asText([AS.marks[2]]), /\n1\. note c\n/);
 });

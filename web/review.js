@@ -3,8 +3,11 @@
 // panel's header (artside.js): a pin (comment anywhere), a highlight (select text, say what to change), and pen,
 // arrow, box and text drawn over the page. Each mark carries what it points at in words an agent can find in the
 // source. The panel keeps them in "<page>.comments.json" ({type:'cp-comments', op:'load'|'save'}) and sends them.
-// A mark: {id, kind, at, x, y, pts?, target, quote?, text, label?, done?, ask?, thread?, replies?: [{by: 'owner' |
-// 'agent', text, at}]}. The agent answers on the page by appending to a mark's replies; they come in live
+// A mark: {id, kind, at, x, y, el?, pts?, target, quote?, text, label?, done?, ask?, thread?, replies?: [{by: 'owner' |
+// 'agent', text, at}]}. x, y is the point it is about (x a fraction of the page's width, y in px); el {p, fx, fy}
+// names the element under that point (a CSS path) and where in its box the point is, so the mark follows that
+// element when the page reflows (another width, a phone); a box also keeps its size against it (el.fw, el.fh), and a
+// highlight follows its quote. Without either, x, y stand. The agent answers on the page by appending to a mark's replies; they come in live
 // (op 'loaded') and show in the pin's pop, where you can reply in turn ({op:'save', reply: <mark id>, text}).
 // A mark with a thread is a side thread with the chat's Claude (artside.js, btw.js): its pin is a Figma-style one
 // showing the thread (op 'threads': {states: {<mark id>: 'running' | 'replied' | 'failed' | 'resolved'}, counts:
@@ -69,6 +72,58 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
   const docH = () => Math.max(document.documentElement.scrollHeight, 1);
   const X = (fx) => fx * docW(); // x is kept as a fraction of the page's width (it reflows), y in px
 
+  // pathOf: a CSS path to el from the body (or from the nearest unique id), by tag and place among its siblings
+  function pathOf(el) {
+    const parts = [];
+    for (; el?.parentElement && el !== document.body && el !== document.documentElement; el = el.parentElement) {
+      if (el.id && document.querySelectorAll('#' + CSS.escape(el.id)).length === 1) return ['#' + CSS.escape(el.id), ...parts].join('>');
+      parts.unshift(`${el.localName}:nth-child(${[...el.parentElement.children].indexOf(el) + 1})`);
+    }
+    return parts.length && el === document.body ? 'body>' + parts.join('>') : '';
+  }
+  // pinTo sets the point mark m is about (page px, px, py) and the element it is on there
+  function pinTo(m, el, px, py) {
+    m.x = px / docW(); m.y = py;
+    const p = el ? pathOf(el) : '', r = el?.getBoundingClientRect();
+    if (p && r?.width && r.height) m.el = { p, fx: +((px - scrollX - r.left) / r.width).toFixed(4), fy: +((py - scrollY - r.top) / r.height).toFixed(4) };
+  }
+  // where: the page point mark m is about now and the size of what it is on, [x, y, w, h] (w, h 0 for a quote), from
+  // its quote or its element; null when neither is on the page
+  function where(m) {
+    const at = (r, fx = 0, fy = 0) => (r && (r.width || r.height) ? [r.left + scrollX + fx * r.width, r.top + scrollY + fy * r.height, r.width, r.height] : null);
+    if (m.kind === 'hl' && m.quote) { const p = at(findText(m.quote)?.getBoundingClientRect()); if (p) return [p[0], p[1], 0, 0]; }
+    if (typeof m.el?.p !== 'string') return null;
+    let e = null;
+    try { e = document.querySelector(m.el.p); } catch {} // a path the page's markup no longer parses
+    return e ? at(e.getBoundingClientRect(), +m.el.fx || 0, +m.el.fy || 0) : null;
+  }
+  // offs: by mark id, [dx, dy, w, h]: how far each mark has moved with what it is on since it was made, and the size
+  // of what it is on now (0: unknown), worked out on each draw
+  let offs = new Map();
+  const off = (m) => offs.get(m.id) || [0, 0, 0, 0];
+  // boxEl: the element a box is about: from the one at its middle up, the one whose box matches it best (overlap
+  // over union), so a box drawn around a card is about the card, not the text at its centre
+  function boxEl(el, x0, y0, x1, y1) {
+    let best = el, score = -1;
+    for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+      const r = e.getBoundingClientRect(), L = r.left + scrollX, T = r.top + scrollY;
+      const iw = Math.max(0, Math.min(x1, L + r.width) - Math.max(x0, L)), ih = Math.max(0, Math.min(y1, T + r.height) - Math.max(y0, T));
+      const sc = (iw * ih) / ((x1 - x0) * (y1 - y0) + r.width * r.height - iw * ih || 1);
+      if (sc > score) [best, score] = [e, sc];
+    }
+    return best;
+  }
+  // boxRect: a box mark's [x, y, w, h] now: centred on its element's point, at the size it had against that element
+  // (fw, fh: a box around a card stays around it at any width), else its drawn corners moved with it
+  function boxRect(m) {
+    const [dx, dy, w, h] = off(m);
+    if (m.el?.fw > 0 && m.el.fh > 0 && w && h) { const bw = m.el.fw * w, bh = m.el.fh * h; return [X(m.x) + dx - bw / 2, m.y + dy - bh / 2, bw, bh]; }
+    const p = (m.pts || []).map(([fx, y]) => [X(fx) + dx, y + dy]);
+    if (p.length < 2) return null;
+    const [[a, b], [c, d]] = [p[0], p[p.length - 1]];
+    return [Math.min(a, c), Math.min(b, d), Math.abs(c - a), Math.abs(d - b)];
+  }
+
   // what a point is on, in words an agent can find in the page's source
   function describe(el) {
     if (!el || el === document.documentElement || el === document.body) return 'the page';
@@ -131,19 +186,26 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
   // the marks: pins as DOM, the rest as SVG paths over the whole page
   const arrowHead = (x1, y1, x2, y2) => { const a = Math.atan2(y2 - y1, x2 - x1), l = 14; return `M${x2} ${y2}L${x2 - l * Math.cos(a - 0.45)} ${y2 - l * Math.sin(a - 0.45)}M${x2} ${y2}L${x2 - l * Math.cos(a + 0.45)} ${y2 - l * Math.sin(a + 0.45)}`; };
   function shape(m) {
-    const p = (m.pts || []).map(([fx, y]) => [X(fx), y]);
+    const [dx, dy] = off(m), p = (m.pts || []).map(([fx, y]) => [X(fx) + dx, y + dy]);
     const st = `fill="none" stroke="${C}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"`;
     if (m.kind === 'pen' && p.length) return `<path ${st} d="M${p.map((q) => q.join(' ')).join('L')}"/>`;
     if (m.kind === 'arrow' && p.length > 1) { const [[a, b], [c, d]] = [p[0], p[p.length - 1]]; return `<path ${st} d="M${a} ${b}L${c} ${d}${arrowHead(a, b, c, d)}"/>`; }
-    if (m.kind === 'box' && p.length > 1) { const [[a, b], [c, d]] = [p[0], p[p.length - 1]]; return `<rect ${st} rx="4" x="${Math.min(a, c)}" y="${Math.min(b, d)}" width="${Math.abs(c - a)}" height="${Math.abs(d - b)}"/>`; }
+    if (m.kind === 'box') { const b = boxRect(m); return b ? `<rect ${st} rx="4" x="${b[0]}" y="${b[1]}" width="${b[2]}" height="${b[3]}"/>` : ''; }
     if (m.kind === 'text' && p.length) return `<text x="${p[0][0]}" y="${p[0][1]}" fill="${C}" stroke="#fff" stroke-width="4" paint-order="stroke" font-size="18" font-weight="700" font-family="ui-sans-serif,system-ui,sans-serif">${esc(m.label || '')}</text>`;
     return '';
   }
-  // where a mark's number sits: a pin's point, a shape's first point
-  const anchor = (m) => (m.kind === 'pin' || m.kind === 'hl' ? [X(m.x), m.y] : m.pts?.length ? [X(m.pts[0][0]), m.pts[0][1]] : [0, 0]);
+  // where a mark's number sits: a pin's point, a box's corner, a shape's first point, moved with what it is on
+  const anchor = (m) => {
+    if (m.kind === 'box' && boxRect(m)) return boxRect(m).slice(0, 2);
+    const [dx, dy] = off(m), [x, y] = m.kind === 'pin' || m.kind === 'hl' ? [X(m.x), m.y] : m.pts?.length ? [X(m.pts[0][0]), m.pts[0][1]] : [0, 0];
+    return [x + dx, y + dy];
+  };
+  const ink = () => { svg.innerHTML = marks.filter((m) => !m.done).map(shape).join('') + (cur ? shape(cur) : ''); };
   function draw() {
+    offs = new Map();
+    for (const m of marks) { const p = where(m); if (p) offs.set(m.id, [p[0] - X(m.x), p[1] - m.y, p[2], p[3]]); }
     svg.setAttribute('width', docW()); svg.setAttribute('height', docH());
-    svg.innerHTML = marks.filter((m) => !m.done).map(shape).join('') + (cur ? shape(cur) : '');
+    ink();
     $('.pins').innerHTML = marks.map((m, i) => {
       const [x, y] = anchor(m), n = Array.isArray(m.replies) ? m.replies.length : 0, t = m.thread ? threads[m.id] : '';
       if (t in T_SAYS) { // a side thread's pin: its entries, unread replies filled (a pulse as each arrives), resolved a check
@@ -244,6 +306,7 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     if (tool !== 'pin' && tool !== 'text') return;
     e.preventDefault(); e.stopPropagation();
     const m = newMark(tool, e), el = elAt(e.pageX, e.pageY);
+    pinTo(m, el, e.pageX, e.pageY);
     m.target = describe(el);
     outerOf.set(m.id, outer(el));
     if (tool === 'pin') return ask(m, e.pageX, e.pageY, false);
@@ -261,7 +324,8 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     if (!q || !sel.rangeCount) return;
     const r = sel.getRangeAt(0).getBoundingClientRect();
     const m = newMark('hl', e), el = sel.anchorNode?.parentElement;
-    Object.assign(m, { x: (r.left + scrollX) / docW(), y: r.top + scrollY, quote: q.slice(0, 400), target: describe(el) });
+    pinTo(m, el, r.left + scrollX, r.top + scrollY);
+    Object.assign(m, { quote: q.slice(0, 400), target: describe(el) });
     outerOf.set(m.id, outer(el));
     sel.removeAllRanges();
     if (!asking) return ask(m, r.left + scrollX, r.bottom + scrollY, false);
@@ -310,7 +374,7 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     if (!cur) return;
     const pt = [e.pageX / docW(), e.pageY];
     if (cur.kind === 'pen') cur.pts.push(pt); else cur.pts[1] = pt;
-    draw();
+    ink(); // the shape being drawn only: nothing else moved
   });
   svg.addEventListener('pointerup', (e) => {
     if (!cur) return;
@@ -320,9 +384,13 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     const xs = p.map((q) => q[0]), ys = p.map((q) => q[1]);
     if (Math.max(...xs) - Math.min(...xs) < 6 && Math.max(...ys) - Math.min(...ys) < 6) return draw(); // a click, not a drawing
     if (m.kind === 'pen' && m.pts.length > 60) m.pts = m.pts.filter((_, i) => i % Math.ceil(m.pts.length / 60) === 0 || i === m.pts.length - 1);
-    const mid = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2];
-    m.target = m.kind === 'arrow' ? `from ${at(...p[0])} to ${at(...p[p.length - 1])}` : m.kind === 'box' ? `a box around ${at(...mid)}` : `a drawing over ${at(...mid)}`;
-    outerOf.set(m.id, outer(elAt(...(m.kind === 'arrow' ? p[p.length - 1] : mid)))); // an arrow is about what it points at
+    const [x0, y0, x1, y1] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], mid = [(x0 + x1) / 2, (y0 + y1) / 2];
+    const pt = m.kind === 'arrow' ? p[p.length - 1] : mid; // an arrow is about what it points at
+    const el = m.kind === 'box' ? boxEl(elAt(...pt), x0, y0, x1, y1) : elAt(...pt);
+    m.target = m.kind === 'arrow' ? `from ${at(...p[0])} to ${describe(el)}` : m.kind === 'box' ? `a box around ${describe(el)}` : `a drawing over ${describe(el)}`;
+    pinTo(m, el, ...pt);
+    if (m.kind === 'box' && m.el) { const r = el.getBoundingClientRect(); Object.assign(m.el, { fw: +((x1 - x0) / r.width).toFixed(4), fh: +((y1 - y0) / r.height).toFixed(4) }); }
+    outerOf.set(m.id, outer(el));
     draw();
     ask(m, e.pageX, e.pageY, true);
   });

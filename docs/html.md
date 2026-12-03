@@ -73,9 +73,16 @@ pane}` or `{kind:'main'}` (the old `thread` kind is gone with the threads). Leav
 **Marks** (`<page>.comments.json`, `{page, saved_at, comments:[mark]}`):
 
 ```
-{id, kind: pin|hl|pen|arrow|box|text, at, x, y, pts?, target, quote?, text, label?, done?, ask?, thread?,
+{id, kind: pin|hl|pen|arrow|box|text, at, x, y, el?, pts?, target, quote?, text, label?, done?, ask?, thread?,
  replies?: [{by: 'owner'|'agent', text, at}]}
 ```
+
+`x`, `y` is the point the mark is about (`x` a fraction of the page's width, `y` in px; a box's or a drawing's
+middle, an arrow's tip). `el` is `{p, fx, fy}`: a CSS path to the element under that point (from the body, or from
+the nearest unique id) and where the point sits in its box, as fractions. When the page reflows (another panel
+width, a phone), each mark is drawn where its element is now, moved by the same amount, so a pin stays on what it
+marks; a box is about the element it covers best (`el.fw`, `el.fh`: its size against that element's) and stays
+around it at any width; a highlight follows its quote. A mark whose element is gone, or made before `el` existed, stays at `x`, `y`.
 
 `thread` holds the id of the mark's btw side thread, in a Claude pane ([btw.md](btw.md) § Where threads start).
 

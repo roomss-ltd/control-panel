@@ -54,6 +54,8 @@
   };
 
   const lineSpan = (a) => (a.from === a.to ? `line ${a.from}` : `lines ${a.from}-${a.to}`);
+  // what an Edit is to do: change the selected lines, or (a caret: nothing selected) add code at the caret's line
+  const editWhat = (a, rel) => (a.caret ? `Insert new code at line ${a.from} of ${rel} (the cursor's line)` : `Edit only ${lineSpan(a)} of ${rel}`);
 
   // codeAskPrompt is the chat message for Ask: the lines in a fence labelled with their place, then the question.
   // A span too long to quote (no quote) is named instead.
@@ -64,9 +66,10 @@
     return `${f}${codeLang(anchor.path)} ${rel}:L${anchor.from}-${anchor.to}\n${anchor.quote}\n${f}\n${q}`;
   };
 
-  // codeEditPrompt is the chat message for Edit: change only those lines, as the owner described.
+  // codeEditPrompt is the chat message for Edit: change only those lines (or insert at the caret's), as the owner
+  // described.
   const codeEditPrompt = (anchor, instruction, cwd, home) =>
-    `Edit only ${lineSpan(anchor)} of ${codeRel(anchor.path, cwd, home)}: ${String(instruction).trim().replace(/[.\s]+$/, '')}. Change nothing else.`;
+    `${editWhat(anchor, codeRel(anchor.path, cwd, home))}: ${String(instruction).trim().replace(/[.\s]+$/, '')}. Change nothing else.`;
 
   // codeSpan is the smallest single change that turns a into b ({from, to, insert}), or null when they are equal: a
   // reload applied this way keeps the selection and the scroll position wherever the file did not change.
@@ -114,9 +117,9 @@
     const { path, from, to } = anchor, rel = codeRel(path, cwd, home), span = lineSpan(anchor);
     const around = anchor.around?.text && anchor.around.text.length <= BTW_QUOTE ? anchor.around : anchor.quote && anchor.quote.length <= BTW_QUOTE ? { from, text: anchor.quote } : null;
     const context = [
-      `The owner is reviewing ${rel} (${path}) in the code editor beside the chat, and selected ${span}.`,
+      `The owner is reviewing ${rel} (${path}) in the code editor beside the chat, and ${anchor.caret ? 'put the cursor on' : 'selected'} ${span}.`,
       around ? `The lines${around.text === anchor.quote ? '' : ` with ${AROUND} around them`}, as the editor shows them (it may hold unsaved changes); ">" marks the selected ones:\n${codeNumbered(around.text, around.from, from, to, path, rel)}` : '',
-      kind === 'edit' ? `Edit only ${span} of ${rel}, as the owner asks below. Change nothing else.` : kind === 'ask' ? 'Answer the owner\'s question about these lines.' : '',
+      kind === 'edit' ? `${editWhat(anchor, rel)}, as the owner asks below. Change nothing else.` : kind === 'ask' ? 'Answer the owner\'s question about these lines.' : '',
     ].filter(Boolean).join('\n\n');
     const first = String(anchor.quote || '').split('\n').find((l) => l.trim())?.trim() || ''; // the header's quote
     const label = `${rel}:L${from}${to > from ? '-' + to : ''}${first ? ` “${first.slice(0, 60)}”` : ''}`.slice(0, 90);
@@ -136,6 +139,8 @@
       (typeof findPane !== 'function' || findPane(ctx.session, ctx.pane)?.p.kind === 'claude');
     const LIVE = new Set(); // the open editors' gutters ({path, load}), told when a thread on their file starts or moves
     const T_SAYS = { running: 'Claude is on it', idle: 'Claude replied', failed: 'The thread failed', resolved: 'Resolved' };
+    // the keys that open Edit and Ask at the caret or the selection, as in Cursor: ⌘K and ⌘L (Ctrl elsewhere)
+    const MAC = /Mac|iP(hone|ad|od)/.test(navigator.platform), MOD = MAC ? '⌘' : 'Ctrl+';
 
     // readFile: the text and version (X-Mtime) of a file, never from the browser's cache (a 1-second Last-Modified
     // would hand back a stale copy of a file written twice in a second). The text has \n line ends, as the editor
@@ -311,15 +316,15 @@
         if (btw && (st.threads.some(({ t }) => t.state === 'running') || ++st.lt % 4 === 0)) gutLoad(); // 1.5 s while one runs, else 6 s
       }
 
-      // ---- the selection toolbar ----
+      // ---- the selection toolbar (and ⌘K / ⌘L at the caret: an Edit there inserts code at its line) ----
       const canSend = () => typeof ctx.send === 'function';
       function anchorOf(v) {
-        const s = v.state.selection.main, doc = v.state.doc, from = doc.lineAt(s.from).number;
+        const s = v.state.selection.main, doc = v.state.doc, from = doc.lineAt(s.from).number, caret = s.empty;
         let to = doc.lineAt(s.to).number;
         if (to > from && s.to === doc.line(to).from) to--; // whole lines selected: the line after isn't part of it
         const quote = to - from < SPAN_MAX ? doc.sliceString(doc.line(from).from, doc.line(to).to) : '';
         const a0 = Math.max(1, from - AROUND), b0 = Math.min(doc.lines, to + AROUND); // a side thread's context (codeBtw)
-        return { path: full(abs), from, to, quote, around: quote ? { from: a0, text: doc.sliceString(doc.line(a0).from, doc.line(b0).to) } : null };
+        return { path: full(abs), from, to, quote, caret, around: quote || caret ? { from: a0, text: doc.sliceString(doc.line(a0).from, doc.line(b0).to) } : null };
       }
       function selRect(v) {
         const s = v.state.selection.main, a = v.coordsAtPos(s.from), b = v.coordsAtPos(s.to) || a;
@@ -334,23 +339,35 @@
         selEl.style.left = Math.max(8, Math.min(a.left - r.left, r.width - selEl.offsetWidth - 8)) + 'px';
       }
       function selHide() { selEl.hidden = true; st.sel = null; }
+      // why an Edit can't be asked for now ('' when it can). Unsaved changes are saved first (send).
+      const noEdit = () => (st.ro ? 'Read-only' : st.bar === 'edit' ? 'Accept or reject the edit first' : '');
       function selShow(v) {
         if (st.sel?.input) return; // typing a question: the toolbar stays as it is
         const s = v.state.selection.main;
         if (s.empty || !v.hasFocus || !(canSend() || btw)) return selHide();
-        const a = anchorOf(v), no = st.ro ? 'Read-only' : st.bar === 'edit' ? 'Accept or reject the edit first' : st.ed.dirty() ? 'Save first: the edit is made on disk' : '';
+        const a = anchorOf(v), no = noEdit();
         st.sel = { a };
-        selEl.innerHTML = (canSend() || btw ? `<button type="button" data-c="ask">${ic('chat-round-dots')}Ask</button>` +
-          `<button type="button" data-c="edit"${no ? ` disabled title="${no}"` : ''}>${ic('wand-sparkle')}Edit</button>` : '') +
+        selEl.innerHTML = (canSend() || btw ? `<button type="button" data-c="ask" title="Ask (${MOD}L)">${ic('chat-round-dots')}Ask</button>` +
+          `<button type="button" data-c="edit" title="${no || `Edit (${MOD}K)${st.ed.dirty() ? ': saves your changes first' : ''}`}"${no ? ' disabled' : ''}>${ic('wand-sparkle')}Edit</button>` : '') +
           (btw ? `<button type="button" data-c="comment">${ic('comment')}Comment</button>` : '') +
           `<span class="code-sl">${a.from === a.to ? 'L' + a.from : `L${a.from}–${a.to}`}</span>`;
         selEl.hidden = false;
         place();
       }
+      // selOpen: ⌘K (edit) or ⌘L (ask) typed in the editor opens that box at the selection, or with nothing selected
+      // at the caret's line
+      function selOpen(kind) {
+        if (!(canSend() || btw)) return;
+        if (kind === 'edit' && noEdit()) return toast(noEdit(), true);
+        st.sel = { a: anchorOf(st.ed.view) };
+        selEl.hidden = false;
+        selInput(kind);
+      }
       function selInput(kind) {
         const a = st.sel.a;
         st.sel = { a, input: kind, rect: selRect(st.ed.view) };
-        selEl.innerHTML = `<input type="text" spellcheck="false" placeholder="${kind === 'ask' ? 'Ask about' : 'Change'} ${a.from === a.to ? 'line ' + a.from : `lines ${a.from}–${a.to}`}…">` +
+        const what = kind === 'ask' ? 'Ask about' : a.caret ? 'Insert at' : 'Change';
+        selEl.innerHTML = `<input type="text" spellcheck="false" placeholder="${what} ${a.from === a.to ? 'line ' + a.from : `lines ${a.from}–${a.to}`}…">` +
           `<button type="button" data-c="go" title="Send (Enter)">${ic('arrow-up')}</button>`;
         place();
         const inp = selEl.querySelector('input');
@@ -361,9 +378,13 @@
         inp.addEventListener('blur', () => setTimeout(() => { if (st.sel?.input && !selEl.contains(document.activeElement)) selHide(); }, 150));
         inp.focus();
       }
-      function send() {
+      async function send() {
         const s = st.sel, text = selEl.querySelector('input')?.value.trim();
         if (!s?.input || !text) return;
+        if (s.input === 'edit' && st.ed.dirty()) { // the edit is made on disk: what is typed goes there first
+          await save(false);
+          if (st.ed.dirty()) return selHide(); // refused (the conflict bar says why): nothing is asked
+        }
         if (s.input === 'edit') { st.armed = s.a; bar('wait'); }
         window.CODE.ask(s.input, s.a, text, ctx, s.rect, barEl);
         selHide();
@@ -406,6 +427,14 @@
         if (b && !b.disabled && root.contains(b)) act[b.dataset.c]?.(b);
       });
       root.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !selEl.hidden && !st.sel?.input) selHide(); });
+      // ⌘K / ⌘L in the editor (capture: before CodeMirror's own keys, Mod-l selecting the line)
+      root.addEventListener('keydown', (e) => {
+        const kind = { k: 'edit', l: 'ask' }[e.key.toLowerCase()];
+        if (!kind || !(MAC ? e.metaKey : e.ctrlKey) || e.altKey || e.shiftKey || !st.ed?.view.hasFocus) return;
+        e.preventDefault();
+        e.stopPropagation();
+        selOpen(kind);
+      }, true);
 
       function close() {
         if (st.closed) return;

@@ -11,9 +11,14 @@ or fill its history.
   `<CP_CLAUDE_CMD> -p --resume <main> --fork-session --session-id <thread> [--model <model>] --output-format json`
   in the folder the main Claude started in, with the prompt on stdin. The thread starts with the main session's whole
   context and reuses its prompt cache. The main transcript is not touched. Later turns run `-p --resume <thread>`.
-- **Same command, flags and model as the pane.** The panel adds nothing that changes the system prompt or the tool
-  list, because that would break the prompt cache. `--model` is passed only once the pane has replied at least once
-  (before that the panel does not know its model).
+- **The pane's permissions and model.** The command is `CP_CLAUDE_CMD`, but its permission flags
+  (`--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `--permission-mode`) are replaced by the
+  ones the pane's own Claude was started with, read from its argv (`/proc/<pid>/cmdline`, kept on the thread as
+  `perms`). A thread may do what its main session may: a pane started with skip-permissions gets threads that can
+  edit whatever `CP_CLAUDE_CMD` says, and a pane started with a plain `claude` gets threads that cannot. When the argv
+  cannot be read (the process is gone, not Linux), `CP_CLAUDE_CMD` is used as it is. The panel adds nothing that
+  changes the system prompt or the tool list, because that would break the prompt cache. `--model` is passed only
+  once the pane has replied at least once (before that the panel does not know its model).
 - **The first message** says what the thread is about and sets its rules, then gives the context the page sent
   (`context`: for the model only), then the owner's words after a line naming the thread:
 
@@ -36,8 +41,21 @@ or fill its history.
   a thread while its turn runs lets the turn finish; a reply sent after that waits for it too, and reopens the
   thread.
 - **The main session learns what its threads did** without seeing their messages. After every turn, and on
-  Resolve, the panel rewrites the thread's section of a digest, `<state>/btw/<main session id>.md`: the comment, the last reply (up to
-  600 characters), and the files the thread edited. On the main session's next prompt, Claude Code runs the
+  Resolve, the panel rewrites the thread's section of a digest, `<state>/btw/<main session id>.md`: every message the owner wrote in
+  the thread (up to 1,000 characters in all; past that, the first and the latest), each earlier one followed by the
+  line its turn ended on, the last reply (up to 600 characters), and the files the thread edited. A change asked for
+  in a later reply reads as the owner's request:
+
+  ```
+  ## Thread <id> on page.html "15 percent" (idle, turns: 2)
+  Owner: Explain this passage.
+  Outcome: Explained it; changed nothing.
+  Owner (later): change 15 percent to 20 percent
+  Last reply: Changed 15 percent to 20 percent in page.html.
+  Files it edited: ~/page.html
+  ```
+
+  On the main session's next prompt, Claude Code runs the
   `btw-hook` (below), which hands the digest to the model as hidden context and marks it delivered
   (`<main session id>.delivered.md`). The main chat does not show it.
 - **State:** `<state>/btw.json` (mode 0600) keeps the threads. `<state>` is the folder of the audit log
@@ -177,8 +195,10 @@ drops the marker.
 - **The digest arrives on the main session's next prompt**, not while it is working.
 - **`/clear` gives the main session a new id.** Digests pending for the old id are not delivered to the new one.
 - **A thread and the main session can write the same file** and overwrite each other's work. Nothing locks files.
-- **With a plain `claude` as `CP_CLAUDE_CMD`** (no skip-permissions flag), `-p` turns cannot ask for permission, so a
-  thread can answer but cannot edit files.
+- **A pane started without skip-permissions gets threads that cannot edit files.** `-p` turns cannot ask for
+  permission, so such a thread can answer but its edits are refused (`--permission-mode acceptEdits` lets them
+  edit). A mode switched inside the session (shift+tab) is not in the pane's argv, so threads keep the mode it
+  started with. When the pane's argv cannot be read, `CP_CLAUDE_CMD`'s own flags decide.
 - **A restart of the panel marks a running turn failed.** The next reply resumes the thread. Retry resends the
   failed prompt; after a restart that prompt is gone, so Retry asks the thread to carry on from where it stopped
   (when its fork was never written, Retry answers 409: write a reply instead).

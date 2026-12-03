@@ -69,6 +69,18 @@ test('codeEditPrompt limits the edit to the lines and asks for nothing else', ()
     'Edit only line 12 of internal/pay.go: rename a to b. Change nothing else.');
 });
 
+test('an Edit at the caret (nothing selected) inserts code at its line, in the chat and in a side thread', () => {
+  const caret = { path: '/home/owner/repo/internal/pay.go', from: 20, to: 20, quote: '', caret: true, around: { from: 18, text: 'a\nb\n\nc\nd' } };
+  assert.strictEqual(C.codeEditPrompt(caret, 'add a Sum helper', '/home/owner/repo', '/home/owner'),
+    'Insert new code at line 20 of internal/pay.go (the cursor\'s line): add a Sum helper. Change nothing else.');
+  const b = C.codeBtw('edit', caret, 'add a Sum helper', '/home/owner/repo', '/home/owner');
+  assert.match(b.context, /and put the cursor on line 20\./);
+  assert.match(b.context, /Insert new code at line 20 of internal\/pay\.go \(the cursor's line\), as the owner asks below/);
+  assert.match(b.context, /> 20  \n/); // the caret's (empty) line is the one marked
+  assert.deepStrictEqual(b.anchor, { path: caret.path, kind: 'lines', from: 20, to: 20, label: 'internal/pay.go:L20' });
+  assert.strictEqual(C.codeAskPrompt(caret, 'what goes here?', '/home/owner/repo', '/home/owner'), 'About line 20 of internal/pay.go: what goes here?');
+});
+
 test('codeSpan is the smallest change between two texts', () => {
   assert.strictEqual(C.codeSpan('same', 'same'), null);
   assert.deepStrictEqual(C.codeSpan('a\nb\nc\n', 'a\nB\nc\n'), { from: 2, to: 3, insert: 'B' });

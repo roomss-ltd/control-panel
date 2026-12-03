@@ -56,7 +56,9 @@ down too. `focus: true` puts the cursor in the editor once the file has loaded (
 
 ## The selection toolbar and `CODE.ask`
 
-Selecting text shows a small toolbar at the selection, naming the lines (`L41–44`):
+Selecting text shows a small toolbar at the selection, naming the lines (`L41–44`). **⌘K** (Edit) and **⌘L** (Ask)
+(Ctrl+K and Ctrl+L off a Mac) open the same boxes from the keyboard, at the selection or, with nothing selected, at
+the caret's line, as in Cursor:
 
 - **Ask** opens a question box. Enter sends the chat a message with the lines in a fence labelled with their place,
   then the question:
@@ -71,15 +73,18 @@ Selecting text shows a small toolbar at the selection, naming the lines (`L41–
   The fence's first word is always a language (`makefile`, `dockerfile`, or `text` when nothing names one), so the
   path is always the second. A span of more than 400 lines is named instead of quoted.
 - **Edit** opens an instruction box. Enter sends `Edit only lines 41-44 of internal/billing/invoice.go: <the
-  instruction>. Change nothing else.` and the editor waits for the change (see Reviewing an edit). Edit is off
-  while the editor has unsaved changes, because the agent edits the file on disk.
+  instruction>. Change nothing else.` and the editor waits for the change (see Reviewing an edit). With nothing
+  selected (⌘K at the caret) it sends `Insert new code at line 41 of internal/billing/invoice.go (the cursor's
+  line): <the instruction>. Change nothing else.`, so code can be generated on an empty line. Unsaved changes are
+  saved first, because the agent edits the file on disk (a save refused by a conflict stops the Edit, with the
+  conflict bar). Edit is off while the file is read-only or an edit waits to be accepted or rejected.
 - **Comment** opens a btw thread on those lines (`BTW.open({anchor: {path, kind: 'lines', from, to, quote}, ctx,
   at})`). It shows only in a Claude pane's chat, where a thread can fork.
 
 Ask and Edit show when the editor has a chat to send to (`ctx.send`) and, in a Claude pane, even without one,
 because there they start side threads. Every action goes through one function,
 `CODE.ask(kind, anchor, text, ctx, at, bar)`, with `kind` `ask`, `edit` or `comment`, `anchor` `{path, from, to,
-quote, around}` (whole lines; `around` is `{from, text}`, the selection with up to 20 lines on each side, which a side
+quote, caret, around}` (`caret`: nothing was selected, from and to are the caret's line) (whole lines; `around` is `{from, text}`, the selection with up to 20 lines on each side, which a side
 thread gets as context: [btw.md](btw.md)), `at` the selection's `DOMRect` (where `BTW.open` puts the comment's
 popover) and `bar` the editor's bar, which the popover never covers. `at` and `bar` are additions to DESIGN.md
 §2.11's four arguments. In a Claude pane, Ask, Edit and Comment all start btw threads (see [btw.md](btw.md) § Where

@@ -41,11 +41,12 @@ var btwIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 var btwExec = func(c *exec.Cmd) ([]byte, error) { return c.Output() }
 
 const (
-	btwTimeout  = 15 * time.Minute // one turn
-	btwMaxRun   = 2                // turns running at once, across every thread
-	btwMaxText  = 64 << 10         // a comment or reply (it goes on stdin, not argv)
-	btwPreTail  = "End with one line: what you decided or changed."
-	btwDigestTo = 600 // characters of the last reply a digest carries
+	btwTimeout    = 15 * time.Minute // one turn
+	btwMaxRun     = 2                // turns running at once, across every thread
+	btwMaxText    = 64 << 10         // a comment or reply (it goes on stdin, not argv)
+	btwPreTail    = "End with one line: what you decided or changed."
+	btwDigestTo   = 600  // characters of the last reply a digest carries
+	btwDigestSaid = 1000 // characters of the owner's messages a digest carries, all of them together
 	// btwCarryOn is Retry's prompt when the failed one is gone (a restart): the fork already holds the question.
 	btwCarryOn = "Your last turn did not finish. Carry on from where you stopped."
 )
@@ -68,6 +69,7 @@ type btwThread struct {
 	Key     string    `json:"key"`    // the pane, session:pane
 	Cwd     string    `json:"cwd"`    // where the main Claude started: a resume has to run there
 	Model   string    `json:"model,omitempty"`
+	Perms   []string  `json:"perms"` // the pane's own permission flags (btwPermFlags); null: unknown, CP_CLAUDE_CMD's stand
 	Anchor  btwAnchor `json:"anchor"`
 	Created int64     `json:"created"` // unix ms
 	Updated int64     `json:"updated"` // unix ms; while running, when the turn started
@@ -242,12 +244,19 @@ func btwPrompt(id string, a btwAnchor, context, text string) string {
 // HTML, a file's lines) can hold it and cut the message in the wrong place.
 func btwOwner(id string) string { return "\n\nThe owner's comment (side thread " + id + "):\n" }
 
-// btwArgs is a turn's argv: the pane's own Claude command (so flags, permissions and model match the main session
-// and its prompt cache stays warm) plus -p. The first turn forks the main session under the thread's id; later
-// turns resume the thread. Nothing that changes the system prompt or the tool list is added (it would break the
-// cache).
+// btwArgs is a turn's argv: the panel's Claude command (CP_CLAUDE_CMD) with the pane's own permission flags in place
+// of the command's, so a thread may do what its main session may, no more, no less (a pane started with a plain
+// claude must not get threads that skip permissions, nor one that skips them threads that can't edit), plus -p and
+// the pane's model, so its prompt cache stays warm. The first turn forks the main session under the thread's id;
+// later turns resume the thread. Nothing that changes the system prompt or the tool list is added (it would break
+// the cache).
 func btwArgs(t btwThread, forked bool) []string {
-	args := append(strings.Fields(claudeCmd), "-p", "--resume")
+	args := strings.Fields(claudeCmd)
+	if t.Perms != nil {
+		args, _ = btwSplitPerms(args)
+		args = append(args, t.Perms...)
+	}
+	args = append(args, "-p", "--resume")
 	if forked {
 		args = append(args, t.ID)
 	} else {
@@ -257,6 +266,39 @@ func btwArgs(t btwThread, forked bool) []string {
 		args = append(args, "--model", t.Model)
 	}
 	return append(args, "--output-format", "json")
+}
+
+// btwSplitPerms splits Claude Code arguments into the permission flags (--dangerously-skip-permissions,
+// --allow-dangerously-skip-permissions, --permission-mode <mode>) and the rest.
+func btwSplitPerms(args []string) (rest, perms []string) {
+	rest, perms = []string{}, []string{}
+	for i := 0; i < len(args); i++ {
+		switch a := args[i]; {
+		case a == "--dangerously-skip-permissions" || a == "--allow-dangerously-skip-permissions" || strings.HasPrefix(a, "--permission-mode="):
+			perms = append(perms, a)
+		case a == "--permission-mode" && i+1 < len(args):
+			perms = append(perms, a, args[i+1])
+			i++
+		default:
+			rest = append(rest, a)
+		}
+	}
+	return rest, perms
+}
+
+// btwPermFlags are the permission flags the pane's Claude (process pid) was started with, read from its argv (a
+// wrapper such as teamclaude passes them on to claude); nil when the argv can't be read (Linux only). A mode
+// changed later inside the session (shift+tab) is not in the argv.
+func btwPermFlags(pid int) []string {
+	if pid <= 0 {
+		return nil
+	}
+	raw, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
+	_, perms := btwSplitPerms(strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00"))
+	return perms
 }
 
 // btwCmd builds one turn's command: argv, never a shell, in the main session's folder, the prompt on stdin.
@@ -399,7 +441,7 @@ func (b *btwStore) start(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UnixMilli()
 	t := &btwThread{ID: btwUUID(), Parent: p.Agent.sid, Key: req.Session + ":" + strconv.Itoa(req.Pane), Cwd: p.Agent.startCwd,
-		Model: p.Agent.Model, Anchor: a, Created: now, Updated: now, State: "running", Said: 1}
+		Model: p.Agent.Model, Perms: btwPermFlags(p.Agent.PID), Anchor: a, Created: now, Updated: now, State: "running", Said: 1}
 	b.mu.Lock()
 	b.th[t.ID] = t
 	b.busy[t.ID] = true
@@ -657,11 +699,31 @@ func btwSince(its []ChatItem, id string, created int64) []ChatItem {
 	return out
 }
 
-// digest rewrites thread t's section of its main session's pending digest from its conversation its: the comment,
-// the last reply and the files it edited. btw-hook hands the file to the main session on its next prompt. The caller
-// holds b.mu, so one turn's write never interleaves with another's.
+// btwTurn is one of the owner's messages in a thread and the reply its turn ended on ("" while none came).
+type btwTurn struct{ said, reply string }
+
+// btwTurns pairs each of the owner's messages in a thread's conversation with its turn's last reply.
+func btwTurns(its []ChatItem) []btwTurn {
+	var out []btwTurn
+	for _, it := range its {
+		switch {
+		case it.K == "user" && it.Via == "" && strings.TrimSpace(it.Text) != "":
+			out = append(out, btwTurn{said: strings.TrimSpace(it.Text)})
+		case it.K == "text" && len(out) > 0:
+			out[len(out)-1].reply = it.Text
+		}
+	}
+	return out
+}
+
+// btwOneLine flattens s to one line of at most n characters, so each entry of a digest stays one line.
+func btwOneLine(s string, n int) string { return trunc(strings.Join(strings.Fields(s), " "), n) }
+
+// digest rewrites thread t's section of its main session's pending digest from its conversation its: every message
+// the owner wrote in it (a change asked for in a later reply is what the main session most needs to hear), each
+// earlier one with the line its turn ended on, the last reply, and the files it edited. btw-hook hands the file to
+// the main session on its next prompt. The caller holds b.mu, so one turn's write never interleaves with another's.
 func (b *btwStore) digest(t btwThread, its []ChatItem) {
-	var comment string
 	var files []string
 	seen, failed := map[string]bool{}, map[string]bool{}
 	for _, it := range its {
@@ -670,17 +732,34 @@ func (b *btwStore) digest(t btwThread, its []ChatItem) {
 		}
 	}
 	for _, it := range its {
-		if it.K == "user" && comment == "" {
-			comment = it.Text
-		}
 		if it.K == "tool" && it.Diff != "" && it.Path != "" && !failed[it.ID] && !seen[it.Path] {
 			seen[it.Path] = true
 			files = append(files, tilde(it.Path))
 		}
 	}
+	// The owner's words, btwDigestSaid characters in all: every message when they fit, else the first and the latest.
+	turns, left, total := btwTurns(its), 0, 0
+	for _, tu := range turns {
+		total += len(tu.said)
+	}
+	if n := len(turns); n > 2 && total > btwDigestSaid {
+		turns, left = []btwTurn{turns[0], turns[n-1]}, n-2
+	}
 	var sec strings.Builder
 	fmt.Fprintf(&sec, "## Thread %s on %s (%s, turns: %d)\n", t.ID, btwWhere(t.Anchor), t.State, t.Turns)
-	fmt.Fprintf(&sec, "Comment: %s\n", trunc(strings.TrimSpace(comment), 1000))
+	for i, tu := range turns {
+		who := "Owner"
+		if i > 0 {
+			who = "Owner (later)"
+		}
+		if i == 1 && left > 0 {
+			fmt.Fprintf(&sec, "(left out here: %d more from the owner)\n", left)
+		}
+		fmt.Fprintf(&sec, "%s: %s\n", who, btwOneLine(tu.said, btwDigestSaid/len(turns)))
+		if lines := strings.Split(strings.TrimSpace(tu.reply), "\n"); i < len(turns)-1 && tu.reply != "" {
+			fmt.Fprintf(&sec, "Outcome: %s\n", btwOneLine(lines[len(lines)-1], 200)) // the line a turn ends on says what it did
+		}
+	}
 	if t.Error != "" {
 		fmt.Fprintf(&sec, "Its last turn failed: %s\n", t.Error)
 	}
