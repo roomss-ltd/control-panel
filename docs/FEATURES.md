@@ -14,6 +14,9 @@ page by name, `j`/`k` step through terminals, `n` opens notifications.
 
 - [Terminals and agent panes](#terminals-and-agent-panes)
 - [Claude and Codex agents](#claude-and-codex-agents)
+- [Components in the chats](#components-in-the-chats)
+- [Side threads on comments (btw)](#side-threads-on-comments-btw)
+- [The local Docker stack in a chat](#the-local-docker-stack-in-a-chat)
 - [Browser](#browser)
 - [Files](#files)
 - [Resources and the balancer](#resources-and-the-balancer)
@@ -23,6 +26,7 @@ page by name, `j`/`k` step through terminals, `n` opens notifications.
 - [Context compaction](#context-compaction)
 - [Dictation](#dictation)
 - [Login, audit and security headers](#login-audit-and-security-headers)
+- [The sidebar and the headers](#the-sidebar-and-the-headers)
 
 ## Terminals and agent panes
 
@@ -37,6 +41,7 @@ it on its row: what it is on now and what is left, in its own words.
 **Where.** `terminals.go` (the model and the states), `zellij.go` (CLI calls, prompt parsing), `panes.go` (the
 HTTP handlers: stream, input, create, close), `fit.go` (sizing a tab to the page), `vnc.go` (terminal as VNC),
 `unqueue.go`, `dirs.go`, `todos.go` (the to-do lists, `GET /api/term/todos`); UI in `web/terms.js`, `web/split.js`, `web/orbs.js` and the pane drawer in `web/app.js`.
+What the Terminals page and J.A.R.V.I.S lost with the feature page and threads: [remove-web.md](remove-web.md).
 
 **How it works.**
 
@@ -55,18 +60,22 @@ HTTP handlers: stream, input, create, close), `fit.go` (sizing a tab to the page
 - **Cancelling a queued message** (`unqueue.go`): Claude Code has no way to drop a message queued behind a
   running turn. The panel presses Up (which pulls the queue back into the input box), reads from the transcript
   exactly what came out, clears the box and types back every other message.
-- **Creating** a pane for Claude or Codex types the value of `CP_CLAUDE_CMD` (default `claude`) or `codex` into its shell
+- **Creating** a pane for Claude ("Claude Multi" in the dialog) or Codex types the value of `CP_CLAUDE_CMD` (default `claude`) or `codex` into its shell
   ([HOSTING.md](HOSTING.md#3-the-agent-launchers)). Names must match `^[A-Za-z0-9][A-Za-z0-9._-]*$` for sessions
   and be at most 64 printable characters; directories must exist.
 - Panes that run dev servers show the TCP ports they listen on and the count of error and warning lines in their
   newest output.
 - **To-do lists** (`todos.go`) are read from each agent's transcript (its newest TodoWrite; a Codex's
-  `update_plan` arrives in its mirrored transcript as one), cached per transcript until the file grows.
+  `update_plan` arrives in its mirrored transcript as one), cached per transcript until the file grows. Recent
+  Claude Code versions write `TodoWrite` only when the agent runs with `CLAUDE_CODE_ENABLE_TASKS=0` (and, for some
+  models, `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`); their Task tools are not read.
   `GET /api/term/todos` answers every live session, with only the agents that keep a list:
   `{"sessions": {"<session>": {"agents": {"<session>:<pane>": {"todos": [{"content", "status", "activeForm"}], "t": <ms>}}}}}`,
   `status` being `pending`, `in_progress` or `completed`, and `t` when the list was written.
 - The pane drawer also offers: the **skills** the agent can run (`skills.go`: project, user and plugin skills and
-  commands), the **files** the session wrote or handed over (`artifacts.go`, from its transcript), a **PR card**
+  commands), the **files** the session wrote or handed over (`artifacts.go`, from its transcript; each opens in the
+  viewer beside the chat, [files.md](files.md)), the checkout's **Docker stack**
+  ([below](#the-local-docker-stack-in-a-chat)), a **PR card**
   (`pr.go`) and where a merged change is deployed (`ship.go`, from GitHub deployments), and a diff size
   (lines added and removed by its edit tools).
 
@@ -89,6 +98,60 @@ a Codex model can be switched from the page (`POST /api/pane/codexmodel`).
 
 **Needs.** The `claude` and/or `codex` CLIs installed and used in zellij panes; the panel only observes.
 Optional: a status-line script that writes `~/.cache/claude-statusline/<session>.json` for exact cost and window.
+
+## Components in the chats
+
+**What it does.** A model's reply can carry components besides markdown, in an agent's chat and in J.A.R.V.I.S
+alike: a fenced block whose info string is `cp:<name>` (J.A.R.V.I.S also takes the legacy bare names) and whose body
+is the component's data. The panel validates it and draws it; a block that is wrong shows an error card with what
+is wrong, and in an agent's chat an **Ask Claude to fix** button. A finished turn folds its tool calls away, but a
+message that carries a component stays in view after the fold.
+
+| Component | What it draws | Page |
+|---|---|---|
+| `buttons`, `table`, `params`, `ratemodel`, `rates`, `asset`, `chart`, `mermaid`, `card` | J.A.R.V.I.S's nine: answer buttons, sortable typed tables, status cards, Chart.js charts and venn, Mermaid diagrams, message-ui cards | [rich.md](rich.md) |
+| `snap` | an HTML canvas in the chat, sandboxed, sized to its content | [html.md](html.md) |
+| `artifact` | a page handed over for review: it opens beside the chat to highlight, pin, draw and comment on, with replies on the page | [html.md](html.md) |
+| `file` | files of any type, each opening in the viewer beside the chat (PDF, Word, Excel, PowerPoint, CSV, Markdown, images, audio, video, code) | [files.md](files.md) |
+| `code` | a span of a file, read live, with **Open in editor**: an editable CodeMirror beside the chat with a minimap, merge view and Ask / Edit / Comment on a selection | [code.md](code.md) |
+| `pipeline` | a ship from feature branch through stage to main, live: each stage's GitHub workflows, jobs and steps with their times | [pipeline.md](pipeline.md) |
+| `replay` | a rewind run's live card: an eval case, a benchmark, or a long run's timeline | [replay.md](replay.md) |
+
+**Where.** `web/components.js` (the registry: fences, validation, error cards, mounting, actions), the specs in
+`web/components/*.json`, the renderers in `web/parts/comp-*.js`, `catalog.go` (`GET /cpc-specs.js` and the skill),
+`pipeline.go`; how it fits together: [registry.md](registry.md).
+
+**How it works.** Each spec is a JSON Schema with a tool-style description and examples. The page gets them all as
+`/cpc-specs.js`; at start-up the panel also writes them as a Claude Code skill, `cp-components`, in its state folder
+and links it into `~/.claude/skills`, so every Claude on the machine knows the components and their fields. Files a
+chat hands over are read through the Files roots (`~` and `/tmp`), not only the session's own files
+([files.md](files.md)).
+
+**Needs.** Nothing for most. `pipeline` needs `gh` signed in; `card` needs the vm-agent repository's card renderer.
+
+## Side threads on comments (btw)
+
+**What it does.** A comment on an artefact or a code selection in an agent's chat becomes a side thread: a fork of
+that Claude session that answers in the comment's popover, can edit files, and keeps the main chat's history clean.
+The main session learns what each thread decided through a digest on its next prompt.
+
+**Where.** `btw.go`, `web/parts/btw.js`; the artefact panel (`web/artside.js`, `web/review.js`) and the code editor
+(`web/parts/code.js`) start them. Details, the one-time hook and the limits: [btw.md](btw.md).
+
+**Needs.** `claude`, and the `btw-hook` entry in `~/.claude/settings.json` ([HOSTING.md](HOSTING.md#side-threads-btw)).
+J.A.R.V.I.S comments go to Main instead.
+
+## The local Docker stack in a chat
+
+**What it does.** An agent's chat shows whether its checkout has a local Docker Compose stack: a chip in the
+header (`stack · 2/3`, "no stack", or "docker off"), and under it a sheet with each container's state, health,
+uptime, CPU, memory, ports and restarts, and its logs (tail, follow, filter). It only reads; it never starts or
+stops anything.
+
+**Where.** `docker.go` (`GET /api/pane/docker`, `GET /api/docker/logs`), `web/parts/stack.js`. Details:
+[docker.md](docker.md).
+
+**Needs.** Read access to the Docker socket (`DOCKER_HOST`, default `/var/run/docker.sock`).
 
 ## Browser
 
@@ -202,7 +265,7 @@ memory pressure; an hour of history), disks, network, and **process groups**: pr
 runner, a zellij pane, a daemon), expandable, sortable, with the one-hour change in memory. You can kill a process
 and limit a group.
 
-**Where.** `sys.go` (the sampler: `/proc` parsers, grouping), `actions.go` (kill, restart-runner, guards),
+**Where.** `sys.go` (the sampler: `/proc` parsers, grouping), `actions.go` (kill and its guards),
 `limits.go` (the balancer), `disk.go`, `tokens.go`; UI in `web/app.js` and `web/chart.umd.js`.
 
 **How it works.** Everything is read from `/proc` and `statfs`; no root needed. Network bytes are summed over every
@@ -219,28 +282,26 @@ The sidebar's token and agent counters come from `tokens.go`.
 
 ## CI
 
-**What it does.** Self-hosted GitHub Actions runners at a glance: a table of runners (busy with the PR, branch and
-job, idle, or dead), job history grouped by workflow with success rates and average durations, recent jobs, and a
-restart button.
+**What it does.** The self-hosted GitHub Actions runners of the repositories you name, and the AWS hosts they run
+on: each AWS account's runner hosts (EC2 state, SSM ping, CPU, an expiry warning, or "SSO expired" with the command
+to log in again), the runner fleets with what each busy runner is doing down to its steps, the jobs waiting for a
+runner, the last jobs that finished, and totals by period and by workflow. There are no actions on this page.
 
-**Where.** `ci.go`, `ci_progress.go` (public job and step metadata from `gh`; never raw logs), `ci_remote.go`
-(runners on other hosts, from GitHub), `actions.go` (restart), `pr.go`.
+**Where.** `ci.go` (settings, polling, notes), `ci_remote.go` (GitHub's runners and runs, ETags, the budget),
+`ci_progress.go` (a job's steps), `ci_aws.go` (the `aws` CLI); UI in `web/parts/ci.js`. Details: [ci.md](ci.md).
 
-**How it works.** It reads each runner folder under `-ci-dir` (names `r<N>` or `fe<N>`): `runner.pid`,
-`runner.log` and the newest `_diag/Worker_*.log` for the job's GitHub context (repository, ref, workflow, PR
-number). PR titles come from `gh api` in the background, cached. A second root, `~/ci-aws/runners/` (runner names
-`aws-vm-*`, shown as the "AWS" fleet; the first root is "Original"), is scanned the same way. Runners on other hosts
-(names `aws-ec2-*`) have no files here; their state comes from `gh api repos/<repo>/actions/runners` for the
-repositories named in the `.runner` files under `~/ci-aws/runners/` or, failing that, `CP_AWS_REPOS`. If GitHub does not answer for 60 s those runners show as stale,
-never idle. Restart kills the runner's process tree and runs `ensure-runners.sh` from `-ci-dir`.
+**How it works.** Settings live in `~/.config/control-panel/ci.json` (`-ci-config`), re-read when they change.
+GitHub is asked through `gh` only while a browser has the panel open (every minute for the live lists, every 2 for
+finished runs), with ETags and at most 1,200 calls an hour; AWS at most once a minute per account. "CI failed" notes
+are raised only for runs by the logins in `notify.actors`.
 
-**Needs.** A runner layout like the one above and, for titles and cloud runners, `gh`. With no runners the page is
-empty.
+**Needs.** `gh` signed in, the `aws` CLI with a profile per account, and the settings file. Without the file the
+page says how to write it.
 
 ## Notifications
 
 **What it does.** A list (`n`) of what you would want to know: an agent finished, needs an answer or looks stuck;
-a CI job failed; disk or memory is filling. It is kept across restarts and gathered even with no page open (the
+a CI run by someone in `notify.actors` failed; disk or memory is filling. It is kept across restarts and gathered even with no page open (the
 sampler runs every 10 s then). A click takes you to the pane or page.
 
 **Where.** `notes.go`; routes `GET /api/notes`, `POST /api/notes/seen`.
@@ -252,9 +313,10 @@ level (ok, warn, bad). The list keeps the newest 200 in `notes.json`.
 
 **What it does.** A chat with the owner's Hermes agent. One conversation, Main, merges every channel (this panel,
 Telegram, messages agents send with `jarvis`), each message labelled with its channel. A turn shows its work as a
-trace (thinking, narration, each tool call and result) above the answer. Answers can carry styled tables,
-`mermaid` diagrams, `chart` charts (Chart.js, including Venn), buttons that open a terminal or page, files on the VM,
-and message **cards**. A composer with queue, stop, attachments, dictation and a model picker. Open a new
+trace (thinking, narration, each tool call and result) above the answer. Answers draw the same
+[components](#components-in-the-chats) as an agent's chat, while they stream (the bare legacy names such as
+` ```chart ` work too), and files on the VM become cards: an HTML page opens beside the chat, any other file in the
+Files viewers. A composer with queue, stop, attachments, dictation and a model picker. Open a new
 conversation ("new session") when a long history keeps the model refusing. **Connections** and a **control room**
 (overview, memory, skills, tools, MCP, jobs, logs) are Hermes' own dashboard inside the panel, plus a form for the
 Telegram bot token and your user id. An agent's HTML page opened from a chat shows beside it with annotate tools
@@ -262,7 +324,8 @@ Telegram bot token and your user id. An agent's HTML page opened from a chat sho
 
 **Where.** `assistant.go` (the conversation, streaming, Hermes proxy), `aisession.go` (sessions and models),
 `aicard.go` (cards), `telegram.go`, `chapters.go` and `digest.go` (the history rail's one-line summaries and
-readable agent messages), `agent.go`; UI in `web/assistant.js`, `web/ai-control.js`, `web/ai-rich.js`,
+readable agent messages), `agent.go`; UI in `web/assistant.js`, `web/ai-control.js`, `web/ai-rich.js` (the chat's
+wrappers over `web/components.js`),
 `web/artside.js`, `web/review.js`, `web/aurora.js`, `web/eyetracker.js`.
 
 **How it works.** See [ARCHITECTURE.md](ARCHITECTURE.md#the-assistant-and-the-hermes-proxy). Chat turns go to Hermes'
@@ -312,3 +375,12 @@ answers 503.
 sent to `client-errors.jsonl` with the user agent, so a failure that only one phone has can be read on the VM.
 
 **Where.** `auth.go`, `server.go`, `web/report.js`.
+
+## The sidebar and the headers
+
+**What it does.** J.A.R.V.I.S's row in the sidebar wears two moving eyes that say how it is (calm, thinking,
+needs you, failed). Under Terminals the sidebar lists every agent chat on the machine, in the Terminals page's
+urgency order with the same state orbs; a click opens it. Each page's title bar and each chat's header is a flat
+strip of the page rather than a floating bar.
+
+**Where.** `web/eyetracker.js`, `navQuick` in `web/app.js`, `web/parts/chrome.css`. Details: [chrome.md](chrome.md).

@@ -266,7 +266,11 @@ block whose info string is ˋcp:<name>ˋ and whose body is the component's data.
 - HTML and text bodies take optional attributes on the opening line: ˋˋˋcp:snap title="Pricing" height=480
 - One component per fence, as many as help. Put a sentence before it: what it shows and what you need.
 - Paths may be absolute, ~/..., or relative to the repository you are working in.
+- artifact, file, code and replay read a file from disk when the block arrives (a pipeline too, through its
+  src): write the file first, then send the block. The examples below are made up: never send their paths or
+  numbers as if they were real.
 - Stay under each component's size cap; put big data in a file and point at it.
+- A bare ˋˋˋjson, ˋˋˋmermaid or ˋˋˋhtml block stays code: only ˋcp:ˋ blocks draw.
 - If the owner sends you a "didn't draw" error, send the block again, corrected.
 
 ## Live components
@@ -285,8 +289,10 @@ to update it.
 | hand over files (PDF, Word, Excel, audio, images...) | file |
 | point at lines of code | code |
 | ask the owner to choose | buttons |
-| ship a branch through stage to main | pipeline |
-| run a rewind case or benchmark | replay |
+| ship a branch through stage to main, or show how a past ship went | pipeline |
+| run a rewind case or benchmark, or show a past run's card | replay |
+| a headline number with its trend, a short status or task list | card |
+| one thing's status sheet: gauges and label/value rows | params |
 `, "ˋ", "`")
 
 // cpcRenderSkill writes SKILL.md: the preamble, then one section per spec offered to the Claude chat: what it is,

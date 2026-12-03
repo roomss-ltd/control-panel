@@ -59,7 +59,8 @@
                 "minItems": 2,
                 "items": {
                   "type": "number"
-                }
+                },
+                "description": "the sparkline, oldest first"
               },
               "labels": {
                 "type": "array",
@@ -132,7 +133,8 @@
                       "type": "string"
                     }
                   }
-                }
+                },
+                "description": "each {\"label\", \"value\", \"color\"?}"
               }
             }
           }
@@ -186,7 +188,8 @@
                       "$ref": "#/$defs/status"
                     }
                   }
-                }
+                },
+                "description": "each {\"title\", \"detail\"?, \"value\"?, \"status\"?: ok|warn|bad|busy|idle}"
               }
             }
           }
@@ -240,7 +243,8 @@
                       "type": "string"
                     }
                   }
-                }
+                },
+                "description": "exactly 3, each {\"label\", \"current\", \"goal\", \"unit\"?}"
               }
             }
           }
@@ -302,7 +306,8 @@
                       "type": "string"
                     }
                   }
-                }
+                },
+                "description": "each {\"id\" (a number), \"title\", \"status\": in_progress|blocked|done, \"progress\"? 0-100, \"note\"?}"
               }
             }
           }
@@ -312,9 +317,9 @@
   },
   "summary": "A designed summary card: metric (value, delta, sparkline), breakdown (donut), list (rows with status), rings (exactly 3 goals) or tasks (progress).",
   "when": [
-    "a headline number with its trend",
-    "a short status list",
-    "progress against goals"
+    "a headline number with its trend (metric-card)",
+    "a short status list (list-card), a split of a whole (breakdown-card)",
+    "progress against exactly three goals (rings-card) or a short task list (tasks-card)"
   ],
   "avoid": [
     "more than about 12 rows: use table"

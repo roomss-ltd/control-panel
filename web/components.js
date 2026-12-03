@@ -40,14 +40,15 @@ let RICH_LOCAL;
   RICH_LOCAL = richLocalRe(home);
   Object.defineProperty(W, 'cpHome', { configurable: true, enumerable: true, get: () => home, set: (v) => { home = v; RICH_LOCAL = richLocalRe(v); } });
   const isImg = (p) => /\.(png|jpe?g|gif|webp|avif)$/i.test(p);
+  // fileCard: a link that opens the file in the panel (the file: target: an HTML page beside the chat, anything else
+  // in the Files viewers); its href is the file itself, for a new tab or a download
   function fileCard({ img, label, path }) {
     const url = '/api/ai/file?path=' + encodeURIComponent(path);
-    const name = path.split('/').pop();
-    if (img) return `<a class="ai-img" href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="${esc(label || name)}" loading="lazy"></a>`;
+    const name = path.split('/').pop(), to = `data-cpc-open="file:${esc(path)}"`;
+    if (img) return `<a class="ai-img" href="${url}" ${to} target="_blank" rel="noopener"><img src="${url}" alt="${esc(label || name)}" loading="lazy"></a>`;
     const ext = (/\.([a-z0-9]{1,6})$/i.exec(name)?.[1] || 'file').toUpperCase();
-    const open = /\.(pdf|txt)$/i.test(name) ? 'target="_blank" rel="noopener"' : `download="${esc(name)}"`;
-    const icon = typeof ic === 'function' ? ic('download2') : '';
-    return `<a class="ai-file" href="${url}" ${open}><span class="ai-file-x">${esc(ext)}</span>` +
+    const icon = typeof ic === 'function' ? ic('arrow-up-right') : '';
+    return `<a class="ai-file" href="${url}" ${to} target="_blank" rel="noopener"><span class="ai-file-x">${esc(ext)}</span>` +
       `<span class="ai-file-n"><b>${esc(label && label !== name ? label : name)}</b><small>${esc(typeof tilde === 'function' ? tilde(path) : path)}</small></span>${icon}</a>`;
   }
   // links: each VM file link in s swapped for a token (refs collects them), drawn as a card after md()
@@ -357,6 +358,21 @@ let RICH_LOCAL;
     t.innerHTML = errorCard(fig.dataset.cpc, errors, src, ctx);
     if (fig.isConnected) fig.replaceWith(t.content);
   }
+  // keep: runs redraw(), which rewrites the roots' HTML and enhances them, with their mounted figures held aside in
+  // the page meanwhile, so enhance moves each back (Element.moveBefore) instead of re-inserting it: an iframe that
+  // leaves the page reloads (a snap's state is lost, a preview flashes white). Without moveBefore a move reloads it
+  // anyway, so redraw just runs. What no enhance takes back leaves the page with the holder.
+  let HOLD = null;
+  function keep(roots, redraw) {
+    if (typeof document !== 'object' || !document.body?.moveBefore) return redraw();
+    HOLD = document.createElement('div');
+    HOLD.hidden = true;
+    document.body.append(HOLD);
+    for (const r of roots) for (const f of r?.isConnected ? r.querySelectorAll('figure.cpc[data-cpc-id][data-cpc-done]') : []) {
+      if (!f.parentElement.closest('figure.cpc')) HOLD.moveBefore(f, null); // a figure inside another goes with it
+    }
+    try { redraw(); } finally { HOLD.remove(); HOLD = null; }
+  }
   // enhance: mounts every figure under root that isn't yet: a node kept from an earlier paint takes its place,
   // else its part mounts it now
   function enhance(root, ctx) {
@@ -367,6 +383,7 @@ let RICH_LOCAL;
     figs.forEach((fig, i) => {
       if (fig.hasAttribute('data-cpc-done')) return;
       const hit = CACHE.get(ks[i]);
+      if (hit && HOLD && hit.parentNode === HOLD && fig.isConnected) { remember(ks[i], hit); fig.parentNode.moveBefore(hit, fig); fig.remove(); return; }
       if (hit && !hit.isConnected) { remember(ks[i], hit); fig.replaceWith(hit); return; }
       mount(fig, ks[i], ctx);
     });
@@ -417,6 +434,8 @@ let RICH_LOCAL;
     pane: (r) => r.includes(':') && (() => jumpGo({ key: r })),
     file: (r, ctx) => r && (() => {
       const m = /^(.*?)(?:#L(\d+)(?:-(\d+))?)?$/.exec(r), path = abs(m[1], ctx), line = m[2] ? +m[2] : 0;
+      // J.A.R.V.I.S has no pane: its pages open beside it with their marks going to Main (as a pane chat's do to it)
+      if (ctx.chat === 'jarvis' && /\.html?$/i.test(path) && typeof artSide === 'function') return artSide(path, path.split('/').pop(), ctx.side);
       if (typeof W.cpOpenFile === 'function') return W.cpOpenFile(path, { line, to: m[3] ? +m[3] : line, ctx });
       setView('files');
       setTimeout(() => fmOpen(path, { pin: true }), 300); // files.js builds the page first
@@ -462,7 +481,7 @@ let RICH_LOCAL;
   // the actions every component uses; the ctx is the one enhance left on the nearest root
   if (typeof document === 'object') document.addEventListener('click', (e) => {
     const t = e.target.closest?.('[data-cpc-send],[data-cpc-open],[data-cpc-copy],[data-cpc-focus]');
-    if (!t || t.disabled) return;
+    if (!t || t.disabled || (t.tagName === 'A' && (e.metaKey || e.ctrlKey || e.shiftKey))) return; // a link's own new tab
     let n = t;
     while (n && !n.__cpcCtx) n = n.parentElement;
     const ctx = n?.__cpcCtx, d = t.dataset;
@@ -492,7 +511,7 @@ let RICH_LOCAL;
     enhance(root, ctx);
   }
 
-  const CPC = { load, part, md: cpcMd, enhance, validate, errorCard, claudeCtx, jarvisCtx, abs, gallery };
+  const CPC = { load, part, md: cpcMd, enhance, keep, validate, errorCard, claudeCtx, jarvisCtx, abs, gallery };
   W.CPC = CPC;
   load(W.CPC_SPECS);
   // parts push [name, impl] onto window.CPC_PARTS in any order: what's queued registers now, a later push at once

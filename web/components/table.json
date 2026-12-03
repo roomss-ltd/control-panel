@@ -83,7 +83,7 @@
   },
   "summary": "A table with typed columns (number, percent, bar, status, pane, date, code, link) that the owner can sort.",
   "when": [
-    "more than 4 rows or 3 columns of comparable facts",
+    "more than 4 rows or 3 columns of comparable facts: rows are objects keyed by each column's key (or arrays in column order)",
     "statuses across many items: services, runs, branches, agents"
   ],
   "avoid": [

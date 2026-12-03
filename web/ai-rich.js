@@ -8,8 +8,6 @@
 
 const RICH = { libs: {} };
 const RICH_COLORS = ['#7aa2ff', '#2dd4bf', '#bc8cff', '#34d399', '#f472b6', '#fbbf24', '#60a5fa', '#fb7185'];
-// Kept for assistant.js, which still assigns RICH_BLOCKS.artifact at load; nothing reads it any more.
-const RICH_BLOCKS = {};
 
 // richMd(text, reply, opts): md() with J.A.R.V.I.S's components drawn and the VM's files as cards and images. reply:
 // what the owner said next, if anything (buttons that sent it show as chosen); opts.partial: the text is still

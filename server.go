@@ -327,7 +327,6 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/pane/upload", s.withSession(s.paneUpload))
 	mux.HandleFunc("GET /api/upload/{name}", s.withSession(s.uploadGet))
 	mux.HandleFunc("GET /api/pane/files", s.withSession(s.paneFiles))
-	mux.HandleFunc("GET /api/pane/file", s.withSession(s.paneFile))
 	mux.HandleFunc("GET /api/pane/file/comments", s.withSession(s.paneFileComments))
 	mux.HandleFunc("POST /api/pane/file/comments", s.withSession(s.paneFileComments))
 	mux.HandleFunc("POST /api/term/new", s.withSession(s.termNew))

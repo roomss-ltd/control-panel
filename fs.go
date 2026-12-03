@@ -258,7 +258,7 @@ func (s *server) fsList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, body)
 }
 
-// fsSandboxCSP is the sandbox that Files and paneFile's raw mode serve HTML and SVG in.
+// fsSandboxCSP is the sandbox that Files serves HTML and SVG in.
 const fsSandboxCSP = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none'; " +
 	"script-src 'unsafe-inline' https:; style-src 'unsafe-inline' https: data:; img-src https: data: blob:; font-src https: data:; " +
 	"media-src https: data:; connect-src 'none'; frame-ancestors 'self'"

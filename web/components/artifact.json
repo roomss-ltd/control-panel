@@ -11,13 +11,12 @@
     "open": {"type": "boolean", "default": true, "description": "open it beside the chat when it first arrives"}}},
   "summary": "A page or document handed over for review: it opens beside the chat, where the owner can highlight, pin, draw and comment, and you answer on the page.",
   "when": [
-    "a report, plan, mock-up or explainer that deserves a careful read",
-    "anything the owner should mark up",
+    "you wrote an HTML page the owner should read with care or mark up: a report, plan, mock-up or explainer. Write the .html file first, then send its path",
     "after you get comments: answer each one by appending {\"by\":\"agent\",\"text\":\"...\",\"at\":\"<ISO time>\"} to that mark's replies in <page>.comments.json, keeping every other field"
   ],
   "avoid": [
-    "a quick look (use snap)",
-    "a non-HTML file (use file)"
+    "a quick look that needs no comments (use snap: the HTML goes in the block)",
+    "a file that is not HTML: PDF, Word, Markdown, a spreadsheet (use file)"
   ],
   "maxBytes": 4096,
   "examples": [

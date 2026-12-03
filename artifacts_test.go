@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -91,31 +90,9 @@ func TestFileEndpointsOnlyServeSessionArtifacts(t *testing.T) {
 	if r.StatusCode != 200 || len(list.Files) != 4 || list.Root != tree {
 		t.Fatalf("files: %d %+v", r.StatusCode, list)
 	}
-	md := filepath.Join(tree, "docs", "report.md")
-	r = e.do(t, "GET", "/api/pane/file?session=dev-1&pane=3&path="+md, "", h)
-	var f struct{ Kind, Text string }
-	json.NewDecoder(r.Body).Decode(&f)
-	if r.StatusCode != 200 || f.Kind != "markdown" || !strings.Contains(f.Text, "all good") {
-		t.Fatalf("file: %d %+v", r.StatusCode, f)
-	}
-	for _, p := range []string{e.s.cfg.pinFile, "/etc/passwd", filepath.Join(tree, "docs", "..", "main.go.bak")} {
-		if r := e.do(t, "GET", "/api/pane/file?session=dev-1&pane=3&path="+p, "", h); r.StatusCode != 404 {
-			t.Errorf("%s: %d (only the session's own files)", p, r.StatusCode)
-		}
-	}
-	os.WriteFile(filepath.Join(tree, "page.html"), []byte("<script>alert(1)</script>"), 0o644)
-	f2, _ := os.OpenFile(transcript, os.O_APPEND|os.O_WRONLY, 0)
-	f2.WriteString(toolLine("2026-09-30T03:00:00Z", "Write", `{"file_path":"`+filepath.Join(tree, "page.html")+`","content":"x"}`) + "\n")
-	f2.Close()
-	r = e.do(t, "GET", "/api/pane/file?session=dev-1&pane=3&raw=1&path="+filepath.Join(tree, "page.html"), "", h)
-	b, _ := io.ReadAll(r.Body)
-	csp := r.Header.Get("Content-Security-Policy")
-	// scripts run (mockups need them) but in an opaque origin: no allow-same-origin, no calls home
-	if strings.Contains(csp, "allow-same-origin") || !strings.Contains(csp, "sandbox allow-scripts") || !strings.Contains(csp, "connect-src 'none'") {
-		t.Fatalf("raw html policy = %q", csp)
-	}
-	if r.StatusCode != 200 || !strings.Contains(csp, "sandbox") || !strings.Contains(string(b), "<script>") {
-		t.Fatalf("raw html must be sandboxed: %d %q", r.StatusCode, r.Header.Get("Content-Security-Policy"))
+	// the single-file viewer route is gone: chats read files through /api/fs/raw (the Files roots)
+	if r := e.do(t, "GET", "/api/pane/file?session=dev-1&pane=3&path="+filepath.Join(tree, "docs", "report.md"), "", h); r.StatusCode != 404 {
+		t.Fatalf("GET /api/pane/file: %d, want 404", r.StatusCode)
 	}
 }
 

@@ -13,7 +13,12 @@ assistant that watches over all of it.
   into it, answer a permission prompt with one tap, or put several agents' chats side by side.
 - **Claude and Codex agent panes** — for each agent: the chat built from its transcript, its own to-do list,
   subagents and background shells, context-window fill, cost, the files it wrote, the pull requests it opened and
-  where they are deployed, and automatic context compaction.
+  where they are deployed, and automatic context compaction. Every chat is one click away in the sidebar.
+- **Components in the chats** — both the agents' chats and J.A.R.V.I.S draw what a model sends as `cp:` blocks:
+  charts, tables, diagrams, HTML snaps, artefacts to mark up beside the chat (comments answered by side threads
+  that share the chat's context), files of any type in a viewer, code spans that open in an editor, live deploy
+  pipelines and replay cards. The panel writes a Claude Code skill, `cp-components`, that teaches the models how.
+  A chat also shows the local Docker stack of its checkout.
 - **Browser** — a Chromium that runs on the VM and streams to your page, so `localhost` is the VM's. Real
   DevTools docked beside it, annotate a page and send it to an agent, a list of the web servers running on the
   box with one-click **Run** for your projects, and (on a Cube image) agents' own browsers watched live and
@@ -22,7 +27,8 @@ assistant that watches over all of it.
   (edits patch only the changed cells), PDF, Word and PowerPoint, thumbnails, and a search over every file name
   on the machine as you type.
 - **Resources and CI** — CPU, memory, disks, network, process groups with a *balancer* (cores, priority, pause),
-  and self-hosted GitHub Actions runners at a glance.
+  and self-hosted GitHub Actions runners at a glance: what each runner is doing, the queue, recent jobs, and the
+  AWS hosts they run on.
 - **Notifications** — an agent finished or is stuck, a CI job failed, the disk is filling.
 - **J.A.R.V.I.S** — a chat view for an AI assistant (one conversation across the panel and Telegram, tables,
   diagrams, charts, cards) that can run the fleet for you. The assistant itself is the companion repository
@@ -42,7 +48,7 @@ phone / laptop ──HTTPS──▶ Cloudflare Access ──▶ cloudflared (dia
 │ 127.0.0.1:7777  web listener                                                               │
 │ 127.0.0.1:7778  agent API (bearer token)    <-- called by vm-agent on the same machine     │
 │                                                                                            │
-│ reads:  /proc, zellij CLI, ~/.claude, ~/.codex, gh, git, runner logs                       │
+│ reads:  /proc, zellij CLI, ~/.claude, ~/.codex, gh, git, aws CLI, the Docker socket        │
 │ drives: zellij panes, Chromium (its own, over a pipe), Xtigervnc (optional)                │
 │ asks:   Hermes API 127.0.0.1:8642;  proxies its dashboard 127.0.0.1:9119 at /hermes/       │
 └────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -93,8 +99,9 @@ Before you leave it running, read these four things:
 2. **Context compaction is on by default.** A Claude past 60% of its context window gets `/compact` typed into
    its pane once its turn ends. Start with `-compact-sessions '<regexp>'` to restrict it, or switch it off in
    the page.
-3. **"New session → Claude" types the value of `CP_CLAUDE_CMD`** (default `claude`) into the new shell, and
-   "Codex" types `codex`. To run agents without permission prompts (the panel already surfaces on-screen
+3. **"New session → Claude Multi" types the value of `CP_CLAUDE_CMD`** (default `claude`) into the new shell, and
+   "Codex" types `codex`. The label is for a box whose `CP_CLAUDE_CMD` starts a multi-agent launcher; with the
+   default it starts a plain Claude Code. To run agents without permission prompts (the panel already surfaces on-screen
    questions), put `export CP_CLAUDE_CMD="claude --dangerously-skip-permissions"` in `panel.env`; without it,
    Claude asks for permissions as normal. See [HOSTING.md](docs/HOSTING.md#3-the-agent-launchers).
 4. **The agent half of the Browser is Cube-specific.** Watching and recording agents' browsers needs the
@@ -122,7 +129,8 @@ misconfigured tunnel fails closed with a 403, and the PIN is a second factor beh
 
 ## Configuration
 
-`control-panel [flags]` and `control-panel set-pin [flags]`. Defaults are for a user whose home is `~`.
+`control-panel [flags]`, `control-panel set-pin [flags]` and `control-panel btw-hook [-dir <folder>]` (the side
+threads' Claude Code hook, [docs/btw.md](docs/btw.md)). Defaults are for a user whose home is `~`.
 
 | Flag | Default | Meaning |
 |---|---|---|
@@ -137,14 +145,15 @@ misconfigured tunnel fails closed with a 403, and the PIN is a second factor beh
 | `-ai-url` | `http://127.0.0.1:8642` | Hermes API server of the assistant. |
 | `-ai-key-file` | `~/.config/vm-agent/api-key` | Its API key, written by vm-agent's `setup.sh`. |
 | `-hermes-env` | `~/.hermes/.env` | Hermes' env file, where the Connections form saves Telegram settings. |
-| `-ci-dir` | `~/projects/ci-cd-jobs` | Folder of self-hosted GitHub Actions runner directories. |
+| `-ci-config` | `~/.config/control-panel/ci.json` | The CI page's settings: repositories, runner fleets, AWS accounts, who gets "CI failed" notes ([docs/ci.md](docs/ci.md)). A missing file is no error. With `-insecure-no-access`, only an explicitly named file is read. |
 | `-status-dir` | `/tmp/claude-tab-status` | Where the optional `claude-tab-status` zellij plugin writes status files. |
 | `-compact-sessions` | empty (all) | Regexp of zellij sessions whose agents the context compactor may type into. |
 
 Environment variables the panel reads: `CP_NO_BACKGROUND_MODELS=1` (no background `claude -p` runs),
-`CP_NO_AGENT_WATCH=1` (do not install the agent-browser wrapper), `CP_AWS_REPOS` (comma-separated `owner/repo`
-the CI page asks GitHub about for cloud-side runners), `CP_CLAUDE_CMD` (the command typed into a new pane to
-start Claude Code, and with `--resume <session id>` to resume it; default `claude`), and for debugging `BR_DEBUG` and
+`CP_NO_AGENT_WATCH=1` (do not install the agent-browser wrapper), `CP_CLAUDE_CMD` (the command the New session
+dialog's "Claude Multi" types into a new pane to start Claude Code, and with `--resume <session id>` to resume it;
+default `claude`), `DOCKER_HOST` (a `unix://` socket for the chats' Docker stack; default
+`/var/run/docker.sock`), and for debugging `BR_DEBUG` and
 `BR_NOCAP`. `panel.env` is sourced by the run scripts, so `export` them there. Where state lives:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#state-on-disk).
 
@@ -154,10 +163,10 @@ start Claude Code, and with `--resume <session id>` to resume it; default `claud
 go vet ./... && gofmt -l . | grep -v novnc    # nothing should print
 go test .                                      # the Go suite, a few minutes
 go test -run 'TestPIN|TestLockout' .          # a targeted run
-node --test lib_test.js sheet_test.js          # the JavaScript helpers
+node --test lib_test.js sheet_test.js components_test.js rich_test.js html_test.js code_test.js replay_test.js
 ```
 
-The Go tests inject fakes for zellij, Hermes and `gh` where they need them. Four of them drive a real shared Chromium
+The Go tests inject fakes for zellij, Hermes, `gh`, `aws`, `claude` and Docker where they need them. Four of them drive a real shared Chromium
 (`TestBrowserLive`, `TestBrowserPatches`, `TestBrowserDevTools`, `TestAgentWatch`); the browser ones skip
 themselves when no Chromium is installed, and `TestAgentWatch` also needs the Cube image's `cube-browser`.
 `scripts/go-test-safe.sh ALL` (or `'<regex>'`) runs the suite without those four, for a machine where another run
@@ -168,9 +177,10 @@ or a live browser is using that Chromium. The agent-API contract with vm-agent i
 
 | Path | What |
 |---|---|
-| `main.go`, `server.go`, `auth.go` | entry point and flags, routes and middleware, Access JWT, PIN, sessions, audit |
-| `sys.go`, `actions.go`, `limits.go`, `disk.go`, `tokens.go` | `/proc` sampling, kill and runner restart, the balancer, disk usage, token use |
-| `ci.go`, `ci_progress.go`, `ci_remote.go` | CI runners |
+| `main.go`, `server.go`, `auth.go`, `hooks.go` | entry point and flags, routes and middleware, Access JWT, PIN, sessions, audit; `routeHooks` and the `web/parts/` loader |
+| `sys.go`, `actions.go`, `limits.go`, `disk.go`, `tokens.go` | `/proc` sampling, kill, the balancer, disk usage, token use |
+| `ci.go`, `ci_progress.go`, `ci_remote.go`, `ci_aws.go` | the CI page: GitHub's runners and runs, the AWS runner hosts |
+| `catalog.go`, `btw.go`, `pipeline.go`, `docker.go` | chat components: the specs and the `cp-components` skill, side threads, deploy pipelines, the local Docker stack |
 | `zellij.go`, `terminals.go`, `panes.go`, `fit.go`, `unqueue.go`, `dirs.go`, `vnc.go` | zellij and the Terminals page |
 | `claude.go`, `codex.go`, `transcript.go`, `agents.go`, `artifacts.go`, `skills.go`, `compact.go`, `pr.go`, `ship.go` | agents, their transcripts and what they produce |
 | `browser*.go`, `cdp.go`, `ws.go` | the Browser, DevTools, agent watching, recordings, websockets |
@@ -178,11 +188,11 @@ or a live browser is using that Chromium. The agent-API contract with vm-agent i
 | `agent.go`, `assistant.go`, `aisession.go`, `aicard.go`, `chapters.go`, `digest.go`, `telegram.go`, `notes.go` | the assistant, notifications, the agent API |
 | `todos.go` | each agent's to-do list for the Terminals page |
 | `stt.go`, `stt_worker.py` | dictation |
-| `web/` | the UI, embedded with `go:embed`; `web/novnc/` is third-party |
+| `web/` | the UI, embedded with `go:embed`; `web/parts/` holds feature scripts every page loads, `web/components/` the component specs; `web/novnc/` is third-party |
 | `scripts/vendor/` | rebuilds the vendored viewer libraries in `web/`; `scripts/icons.mjs` builds `web/icons.js`; `scripts/go-test-safe.sh` runs the Go tests without the shared-browser ones |
 | `run-panel.sh`, `run-tunnel.sh`, `ensure-panel.sh`, `panel.env.example` | running and hosting |
 | `testdata/`, `*_test.go`, `*_test.js` | tests |
-| `docs/` | [ARCHITECTURE](docs/ARCHITECTURE.md), [HOSTING](docs/HOSTING.md), [FEATURES](docs/FEATURES.md) |
+| `docs/` | [ARCHITECTURE](docs/ARCHITECTURE.md), [HOSTING](docs/HOSTING.md), [FEATURES](docs/FEATURES.md), and one page per feature, linked from FEATURES |
 
 Contributing, or pointing a coding agent at the repo: start with [AGENTS.md](AGENTS.md).
 

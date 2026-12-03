@@ -516,56 +516,11 @@ a.li:hover { background: var(--surface-2); }
 .pill.bad { color: var(--bad); background: rgba(248, 113, 113, .13); }
 @keyframes pulse { 50% { opacity: .35; } }
 
-/* ---------- CI ---------- */
-.runners { display: grid; gap: var(--gap); grid-template-columns: repeat(auto-fill, minmax(10rem, 1fr)); }
-.runner { display: flex; flex-direction: column; gap: 0.5rem; }
-.runner .head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
-.runner .head b { font-size: 0.9375rem; }
-.runner .job { font-size: 0.75rem; color: var(--muted); min-height: 2.9em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.runner .rwhere { display: flex; gap: 0.375rem; align-items: center; font-size: 0.75rem; min-width: 0; overflow: hidden; white-space: nowrap; }
-.runner .rwhere .mono { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
-.runner .foot { white-space: nowrap; display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; font-size: 0.75rem; color: var(--faint); font-variant-numeric: tabular-nums; min-width: 0; }
-.runner .foot span { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
-.runner .foot .icon-btn { flex: 0 0 auto; }
-.runner.busy { border-color: rgba(91, 141, 238, .35); }
-.runner.dead { border-color: rgba(248, 113, 113, .4); }
-.rtable { display: grid; }
-.rrow { display: grid; grid-template-columns: 5rem minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.4fr) 5.25rem; gap: 0.75rem; align-items: center; padding: 0.625rem 1rem; border-bottom: 1px solid var(--border); font-size: 0.8125rem; }
-.rrow:last-child { border-bottom: 0; }
-.rrow.rhead { color: var(--faint); font-size: 0.6875rem; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; padding-top: 0.5rem; padding-bottom: 0.5rem; }
-.rrow.busy { box-shadow: inset 0.1875rem 0 0 var(--busy); }
-.rrow.dead { box-shadow: inset 0.1875rem 0 0 var(--bad); }
-.rrow > div { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rn { display: flex; align-items: center; gap: 0.5rem; }
-.rt { text-align: right; color: var(--muted); }
-.pr { color: var(--accent); font-weight: 600; text-decoration: none; margin-right: 0.375rem; }
-.pr:hover, .rjob a:hover { text-decoration: underline; }
-.rjob a { color: inherit; text-decoration: none; }
-.ptitle { color: var(--muted); }
+/* ---------- CI: the by-workflow list's header rows (the rest of the page is web/parts/ci.css) ---------- */
 .card.scroll { max-height: 32.5rem; overflow: auto; overscroll-behavior: contain; }
 .wf-h { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 0.625rem; padding: 0.5625rem 1rem; background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: 0.8125rem; }
 .okc { color: var(--ok); }
 .wf-h .warn { color: var(--warn); }
-@container main (max-width: 759px) {
-  .rrow { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "rn rt" "rpr rpr" "rbr rbr" "rjob rjob"; row-gap: 0.25rem; }
-  .rrow.rhead { display: none; }
-  .rn { grid-area: rn; } .rpr { grid-area: rpr; } .rbr { grid-area: rbr; } .rjob { grid-area: rjob; } .rt { grid-area: rt; }
-  .rrow.idle .rpr, .rrow.idle .rbr, .rrow.idle .rt, .rrow.dead .rpr, .rrow.dead .rbr, .rrow.dead .rt { display: none; }
-  .rrow.idle, .rrow.dead { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "rn rjob ract"; }
-}
-.res-dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; flex: 0 0 auto; background: var(--faint); }
-.res-dot.Succeeded { background: var(--ok); }
-.res-dot.Failed { background: var(--bad); }
-.res-dot.Running { background: var(--busy); animation: pulse 1.4s infinite; }
-.res-dot.Canceled, .res-dot.Interrupted { background: var(--warn); }
-.res-ic { display: grid; flex: 0 0 auto; color: var(--faint); }
-.res-ic .i { width: 1.0625rem; height: 1.0625rem; }
-.res-ic.Succeeded { color: var(--ok); } .res-ic.Failed { color: var(--bad); } .res-ic.Canceled, .res-ic.Interrupted { color: var(--warn); }
-.pr .i, .rbr .i { width: 0.8125rem; height: 0.8125rem; margin-right: 0.25rem; vertical-align: -0.125rem; }
-.rbr .i { color: var(--faint); }
-.runner .head b { display: inline-flex; align-items: center; gap: 0.4375rem; min-width: 0; }
-.runner .head b .i { width: 1rem; height: 1rem; color: var(--faint); }
-.runner .job .t-shimmer { white-space: normal; display: inline; }
 
 /* ---------- terminals ---------- */
 .sessions { display: grid; gap: 1rem; }
@@ -1264,9 +1219,6 @@ button.task:active { transform: scale(.995); }
 .pv-t span { font: 0.7188rem "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pv-view { flex: 1; overflow: auto; min-height: 0; }
 .pv-view.frame { overflow: hidden; display: flex; flex-direction: column; }
-.pv-md { max-width: 55rem; margin: 0 auto; padding: 2.5rem 2.5rem 5rem; font-size: 0.9688rem; line-height: 1.72; }
-.pv-md .mh1 { font-size: 1.625rem; margin-bottom: 0.75rem; } .pv-md .mh2 { font-size: 1.25rem; margin-top: 1.75rem; } .pv-md .mh3 { font-size: 1.0312rem; margin-top: 1.25rem; }
-.pv-md p { margin-bottom: 0.875rem; }
 .pv-frame { flex: 1; width: 100%; border: 0; background: #fff; }
 /* a previewed page asks to send its comments to the chat: you confirm here */
 .pv-ask { display: flex; align-items: center; gap: 0.625rem; padding: 0.625rem 0.75rem 0.625rem 0.875rem; background: rgba(109, 124, 255, .1); border-bottom: 1px solid rgba(109, 124, 255, .35); }
@@ -1274,15 +1226,10 @@ button.task:active { transform: scale(.995); }
 .pv-ask-t { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.125rem; }
 .pv-ask-t b { font-size: 0.8438rem; }
 .pv-ask-t span { font-size: 0.75rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pv-img { min-height: 100%; padding: 1.5rem; display: grid; place-items: center; }
-.pv-img img { max-width: 100%; max-height: calc(100vh - 11.25rem); border-radius: 0.625rem; box-shadow: var(--card); }
-.pv-note { text-align: center; padding: 0.75rem; }
 @media (max-width: 899px) {
   .pv-h .btn span { display: none; }
   .pv-h .btn { padding: 0.375rem 0.5rem; }
-  .pv-md { padding: 1.5rem 1.125rem 3.75rem; font-size: 0.9375rem; }
 }
-.fp-code { margin: 0; padding: 0.75rem 0; font: 0.75rem/1.55 "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; color: #d4d4d4; min-width: max-content; counter-reset: ln; }
 
 /* terminal */
 /* history on top, then the screen, from the top like a real terminal; an agent's screen is pinned to the
@@ -1703,10 +1650,6 @@ main:has(#ai) { padding-bottom: calc(var(--nav-h) + 0.75rem + env(safe-area-inse
 .rich-body svg { max-width: 100%; height: auto; }
 .rich-canvas { position: relative; height: 18.75rem; display: block; }
 .rich-round .rich-canvas { height: 17.5rem; }
-.rich-fail { padding: 0.625rem 0.75rem; }
-.rich-err { display: flex; gap: 0.5rem; align-items: flex-start; color: #ffb3ae; font-size: 0.8125rem; }
-.rich-err .i { flex: 0 0 auto; margin-top: 0.125rem; color: var(--bad); }
-.rich-src { margin: 0.5rem 0 0; font: 0.7188rem "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); white-space: pre-wrap; max-height: 12.5rem; overflow: auto; }
 .ai-file { display: inline-flex; align-items: center; gap: 0.75rem; max-width: 100%; margin: 0.375rem 0; padding: 0.625rem 0.875rem 0.625rem 0.625rem; border-radius: 0.75rem; background: var(--surface); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .07); color: var(--text); text-decoration: none; transition: background .15s, box-shadow .15s; vertical-align: middle; }
 .ai-file:hover { background: var(--surface-2); box-shadow: inset 0 0 0 1px rgba(109, 124, 255, .35); }
 .ai-file-x { display: grid; place-items: center; min-width: 2.5rem; height: 2.5rem; padding: 0 0.375rem; border-radius: 0.5625rem; font: 700 0.625rem "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .04em; color: #000000; background: linear-gradient(135deg, #6d7cff, #bc8cff); }
@@ -2206,19 +2149,6 @@ button.cmp:hover { color: var(--text); border-color: color-mix(in srgb, var(--au
 .rich-card .rich-mui { overflow-x: auto; }
 .rich-card .mui-card { max-width: none; font-family: Inter, system-ui, -apple-system, "Segoe UI", sans-serif; }
 
-/* Active CI progress includes both the original and AWS runner fleets. */
-.ci-progress { margin-top: 12px; }
-.ci-progress .head { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-.ci-timing { display: flex; flex-wrap: wrap; gap: 20px; margin: 16px 0; }
-.ci-current { margin: 12px 0; overflow-wrap: anywhere; }
-.ci-progress progress { width: 100%; height: 8px; accent-color: var(--accent, #48d5b1); }
-.ci-progress .faint { margin-top: 6px; }
-.ci-progress details { margin-top: 12px; }
-.ci-progress summary { cursor: pointer; }
-.ci-step { display: flex; align-items: baseline; gap: 10px; margin-top: 8px; overflow-wrap: anywhere; }
-.ci-step .pill { flex-shrink: 0; }
-.runner .head b { overflow-wrap: anywhere; min-width: 0; }
-
 /* the chat's rail (aiRail): its history as ticks down the right edge; hover says what it was about there */
 .ai-rail { position: fixed; z-index: 5; right: 0.75rem; top: 6rem; bottom: 9.5rem; width: 2.5rem; cursor: pointer; }
 .ai-rail[hidden] { display: none; }
@@ -2427,8 +2357,8 @@ button.cmp:hover { color: var(--text); border-color: color-mix(in srgb, var(--au
 .voicing .npb-glow i:nth-child(4) { inset: calc(-3px - var(--vlv, 0) * 5px); filter: blur(calc(8px + var(--vlv, 0) * 10px)) brightness(calc(1 + var(--vlv, 0) * 1.8)); }
 @media (prefers-reduced-motion: reduce) { .cbtn.mic .mic-lv i, .cbtn.mic, .cbtn.mic .mic-lv, .cbtn.mic .mic-t { transition: none; } .cbtn.mic.busy .i, .cbtn.mic.arm::after { animation: none; } }
 
-/* ---------- the sidebar's quick access (app.js navQuick): your latest threads under JARVIS, the terminals you last
-   opened under Terminals; and the machine at a glance under Resources (navKPI) ---------- */
+/* ---------- the sidebar's quick access (app.js navQuick): every chat under Terminals; and the machine at a glance
+   under Resources (navKPI) ---------- */
 .nav-q, .nav-kpi { display: none; }
 @media (min-width: 900px) {
   .nav-q { display: grid; gap: 0; margin: 0 0 0.125rem 1.4375rem; padding-left: 0.875rem; --tree: #333; } /* opaque: where the curve and the line run on overlap, it stays one shade */
@@ -2632,7 +2562,7 @@ button.cmp:hover { color: var(--text); border-color: color-mix(in srgb, var(--au
 .sek-hit:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px rgba(var(--ink-rgb), 0.4); }
 @media (prefers-reduced-motion: reduce) { .sek-skin, .sek-lens { transition: none; } }
 
-/* what it found, under it (pages, threads, terminals) */
+/* what it found, under it (pages, terminals) */
 .seek-res {
   position: absolute; right: 0; top: calc(100% + 0.625rem); z-index: 30; width: min(24rem, calc(100vw - 2rem)); max-height: 60vh; overflow-y: auto;
   padding: 0.375rem; border-radius: 1rem; background: var(--surface); box-shadow: 0 0 0 1px rgba(255, 255, 255, .09), 0 1.5rem 3rem -0.75rem rgba(0, 0, 0, .7);
@@ -2731,16 +2661,6 @@ body.nav-mini .nav-btn[aria-current].fanned .nav-mk { background: radial-gradien
   .nav-kpi[aria-current] { background: rgba(255, 255, 255, .07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06); }
   .nav-kpi[aria-current] small { color: var(--muted); }
 }
-/* a recent terminal's row: working = three small bars running (the code being worked on); waiting for you = a
-   still amber ring; then the lines its session added and took out, quiet, in the code's own add/del colours */
-.nq-run { flex: 0 0 auto; display: inline-flex; align-items: flex-end; gap: 0.0938rem; width: 0.5rem; height: 0.5625rem; }
-.nq-run b { flex: 1; height: 100%; border-radius: 1px; background: var(--busy); transform-origin: 50% 100%; animation: nq-run 0.9s ease-in-out infinite; }
-.nq-run b:nth-child(2) { animation-delay: -0.3s; } .nq-run b:nth-child(3) { animation-delay: -0.6s; }
-@keyframes nq-run { 0%, 100% { transform: scaleY(.35); } 50% { transform: scaleY(1); } }
-.nq-wait { flex: 0 0 auto; width: 0.5rem; height: 0.5rem; border-radius: 50%; box-shadow: inset 0 0 0 0.125rem var(--warn); }
-.nav-qi .nq-ln { display: inline-flex; gap: 0.25rem; max-width: none; font: 500 0.625rem/1 "Geist Mono", ui-monospace, monospace; font-variant-numeric: tabular-nums; opacity: 1; }
-.nq-ln b { font-weight: 500; color: #80b876; } .nq-ln s { text-decoration: none; color: #c8717a; }
-@media (prefers-reduced-motion: reduce) { .nq-run b { animation: none; transform: scaleY(.7); } }
 /* Resources: five tiles, the disk's a dial (app.js diskTile) */
 @container main (min-width: 1000px) { .grid.g5 { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @container main (min-width: 620px) and (max-width: 999px) { .grid.g5 .tile.dkt { grid-column: 1 / -1; } }
@@ -2976,19 +2896,6 @@ button.ctx-m:hover { background: rgba(255, 255, 255, .06); color: var(--text); }
 .dig-orig > summary:hover { color: var(--text); }
 .dig-orig > .md { margin-top: 0.5rem; font-size: 0.8125rem; color: var(--muted); }
 
-/* an agent's page or picture in a JARVIS chat (assistant.js artCard): a live preview, and Review full screen with comments */
-.art { margin: 0.75rem 0; border-radius: 1rem; background: var(--surface); box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
-.art-h { display: flex; align-items: center; gap: 0.625rem; padding: 0.75rem 0.75rem 0.75rem 1rem; }
-.art-h > .i { flex: none; width: 1.125rem; height: 1.125rem; color: #b8a6ff; }
-.art-t { flex: 1; min-width: 0; display: grid; }
-.art-t b { font-size: 0.875rem; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.art-t span { font-size: 0.75rem; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.art .art-n { margin: 0 1rem 0.75rem; font-size: 0.8125rem; color: var(--muted); }
-.art-v { display: block; position: relative; width: 100%; height: 22rem; padding: 0; border: 0; border-top: 1px solid var(--border); background: #fff; overflow: hidden; cursor: zoom-in; }
-.art-v .art-f { position: absolute; left: 0; top: 0; width: 200%; height: 200%; border: 0; transform: scale(.5); transform-origin: 0 0; pointer-events: none; background: #fff; }
-.art-v img.art-f { width: 100%; height: 100%; object-fit: contain; object-position: top; transform: none; background: var(--bg); }
-.art-v::after { content: ""; position: absolute; inset: 0; transition: background-color .15s; }
-.art-v:hover::after { background: rgba(154, 123, 255, .08); }
 /* an artefact beside the chat (artside.js): the chat column narrows, the page and its annotate tools on the right */
 :root { --art-w: min(52vw, 60rem); }
 body.art-open main { margin-right: var(--art-w); }

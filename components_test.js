@@ -211,7 +211,7 @@ test('RICH_LOCAL: unchanged without a home; links under window.cpHome become fil
   assert.doesNotMatch(CPC.md('[x](/srv/home/a.pdf)', CPC.jarvisCtx(), { files: true }), /ai-file/);
   globalThis.cpHome = '/srv/home';
   const h = CPC.md('[x](' + globalThis.cpHome + '/a.pdf)', CPC.jarvisCtx(), { files: true });
-  assert.match(h, /<a class="ai-file" href="\/api\/ai\/file\?path=%2Fsrv%2Fhome%2Fa\.pdf" target="_blank" rel="noopener">/);
+  assert.match(h, /<a class="ai-file" href="\/api\/ai\/file\?path=%2Fsrv%2Fhome%2Fa\.pdf" data-cpc-open="file:\/srv\/home\/a\.pdf" target="_blank" rel="noopener">/);
   assert.ok([...'see [r](~/r.txt) and\nMEDIA: /srv/home/p.png'.matchAll(local())].length === 2); // assistant.js reads it this way
   assert.match(CPC.md('![shot](~/s.png)', CPC.jarvisCtx(), { files: true }), /<a class="ai-img" href="\/api\/ai\/file\?path=%2Fsrv%2Fhome%2Fs\.png"/);
   assert.doesNotMatch(CPC.md('[x](/srv/home/a.pdf)', claude, { files: false }), /ai-file/); // the Claude chat has its own file cards
@@ -270,6 +270,7 @@ test('open: refuses every target not on its list; a url only http(s) or this pan
     jumpGo: (o) => calls.push(['jumpGo', o.key]),
     aiGo: (t) => calls.push(['aiGo', t]),
     cpOpenFile: (p, o) => calls.push(['cpOpenFile', p, o.line, o.to]),
+    artSide: (p, t, side) => calls.push(['artSide', p, t, side.kind]),
     location: { origin: 'https://panel.example.com' },
   });
   console.warn = (...a) => warns.push(a.join(' '));
@@ -291,11 +292,68 @@ test('open: refuses every target not on its list; a url only http(s) or this pan
     open('pane:work:3', claude);
     open('file:reply.md#L3-5', { cwd: '/r' });
     CPC.jarvisCtx().open('control:memory');
+    CPC.jarvisCtx().open('file:/tmp/r/plan.html'); // J.A.R.V.I.S: a page beside it, any other file in the viewers
+    CPC.jarvisCtx().open('file:/tmp/r/plan.pdf');
+    open('file:/tmp/r/plan.html', claude); // a pane chat: the viewer decides (artSide with its pane's ctx)
     assert.deepStrictEqual(calls, [
       ['window.open', 'https://example.com/', '_blank', 'noopener'],
       ['window.open', 'https://panel.example.com/hermes/x?y=1', '_blank', 'noopener'],
-      ['setView', 'ci'], ['setView', 'term'], ['jumpGo', 'work:3'], ['cpOpenFile', '/r/reply.md', 3, 5], ['aiGo', 'control:memory']]);
+      ['setView', 'ci'], ['setView', 'term'], ['jumpGo', 'work:3'], ['cpOpenFile', '/r/reply.md', 3, 5], ['aiGo', 'control:memory'],
+      ['artSide', '/tmp/r/plan.html', 'plan.html', 'main'], ['cpOpenFile', '/tmp/r/plan.pdf', 0, 0], ['cpOpenFile', '/tmp/r/plan.html', 0, 0]]);
   } finally { console.warn = warn; }
+});
+
+// ---- what the chats build on the registry ----
+
+test('the Claude chat lifts a finished turn\'s message out of its fold only when it draws a component', () => {
+  // app.js chatHTML asks mdc(text), this CPC.md, whether a message draws; the turns of the acceptance shot
+  const draws = (t) => CPC.md(t, claude, { files: false }).includes('<figure class="cpc');
+  const cp = '```cp:demo\n{"title":"Q","items":[{"label":"a"}]}\n```';
+  assert.strictEqual(draws(cp), true, 'only a component');
+  assert.strictEqual(draws('Checking the file first.\n\n' + cp + '\n\nThat is the queue.'), true, 'a component with narration');
+  assert.strictEqual(draws('Checking the file first.'), false, 'narration stays in the fold');
+  assert.strictEqual(draws('The skill takes a block like this:\n\n````md\n' + cp + '\n````'), false, 'a quoted cp: example stays in the fold');
+});
+
+test('comp-file: a relative path resolves against the chat\'s repository at mount; without one the card says so', async () => {
+  // page stand-ins for the part (files.js, app.js, lib.js) and just enough DOM for its mount
+  const saved = { fetch: globalThis.fetch };
+  globalThis.window = { CPC, CPC_PARTS: [] }; // the registry's resolver, and a queue of its own (the gate below draws without it)
+  Object.assign(globalThis, { FM_KIND: { pdf: 'pdf' }, extOf: (p) => p.split('.').pop(), KIND: [], fxBadge: () => '', tilde: (p) => p, ic: () => '',
+    fmRaw: (p) => '/api/fs/raw?path=' + encodeURIComponent(p), $: (sel, c) => c.sz,
+    document: { createElement: () => ({ set innerHTML(h) { this.content = { html: h }; } }) } }); // a template; no createRange
+  require('./web/parts/comp-file.js');
+  const file = new Map(globalThis.window.CPC_PARTS).get('file');
+  const asked = [];
+  globalThis.fetch = (u) => { asked.push(u); return Promise.resolve({ ok: false, status: 404 }); };
+  const mount = (ctx) => {
+    let html = '', cards = [];
+    const el = {
+      querySelector: () => ({ replaceWith: (frag) => { html = frag.html; } }),
+      querySelectorAll: () => (cards = [...html.matchAll(/data-path="([^"]*)"/g)].map((m) => {
+        const c = { dataset: { path: m[1] }, sz: { textContent: '' }, gone: false };
+        c.classList = { add: (k) => { c[k] = true; } };
+        return c;
+      })),
+    };
+    file.mount(el, { path: 'docs/plan.pdf' }, ctx);
+    return cards;
+  };
+  try {
+    const [inRepo] = mount({ chat: 'claude', cwd: '/srv/repo' });
+    assert.strictEqual(inRepo.dataset.path, '/srv/repo/docs/plan.pdf');
+    assert.deepStrictEqual(asked, ['/api/fs/raw?path=%2Fsrv%2Frepo%2Fdocs%2Fplan.pdf']);
+    await new Promise((r) => setImmediate(r));
+    assert.strictEqual(inRepo.sz.textContent, 'not found');
+    const [none] = mount({ chat: 'jarvis', cwd: '' });
+    assert.strictEqual(none.dataset.path, 'docs/plan.pdf');
+    assert.strictEqual(none.gone, true);
+    assert.strictEqual(none.sz.textContent, 'not an absolute path');
+    assert.strictEqual(asked.length, 1, 'no request for a path the panel would refuse');
+  } finally {
+    globalThis.fetch = saved.fetch;
+    for (const k of ['window', 'FM_KIND', 'extOf', 'KIND', 'fxBadge', 'tilde', 'ic', 'fmRaw', '$', 'document']) delete globalThis[k];
+  }
 });
 
 // ---- the gate: every spec in web/components/ ----

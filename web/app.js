@@ -1189,7 +1189,7 @@ function findPane(session, id) {
 const coarse = matchMedia('(pointer: coarse)').matches;
 const D = { key: null, session: '', pane: -1, mode: 'chat', es: null, got: false, items: [], before: 0, title: '', root: '', seen: 0, q: '', pick: null,
   view: null, cols: 0, rows: 0, state: '', fit: !coarse, openTools: new Set(), ended: false, stale: false, files: [], sending: false };
-const F = { open: false, list: null, root: '', filter: 'all', path: '', file: null, timer: 0 };
+const F = { open: false, list: null, root: '', filter: 'all', path: '', timer: 0 };
 // the Files panel lists the documents a session made (HTML, Markdown), not code or Claude's own memory files
 const isDoc = (p) => /\.(md|markdown|html?)$/i.test(p) && !p.includes('/.claude/projects/');
 const isHTML = (p) => /\.html?$/i.test(p);
@@ -1551,8 +1551,6 @@ function paintChat(body, html) {
   chat.chunks = next;
 }
 // A pane's transcript (or a subagent's, via c) as HTML: messages, and each tool call paired with its result.
-// a fenced component block opening a line: ```cp:<name>
-const CPC_FENCE = /^\s*```cp:[a-z]/m;
 function chatHTML(p, c = D) {
   const items = c.items;
   const res = new Map();
@@ -1601,22 +1599,23 @@ function chatHTML(p, c = D) {
     if (t.user >= 0) h += userMsg(items[t.user], fresh(t.user));
     if (t.work.length) {
       const live = (working && n >= openFrom) || (last && t.final < 0); // the turn in progress stays open, as a live trace
-      // a message that hands over a component (a cp: fence) is never folded away: it is what the turn produced, so it
-      // stays in the chat, inline, as J.A.R.V.I.S shows its blocks; the fold keeps the tool calls and the plain notes
-      const shown = live ? [] : t.work.filter((i) => items[i].k === 'text' && CPC_FENCE.test(items[i].text || ''));
+      // a finished turn's messages that draw a component stay out of the fold, after it: what it drew is meant to be
+      // seen (and when they were all its work, there is no fold at all). The registry's own reading (mdc, memoised),
+      // so a cp: fence quoted inside a longer fence stays narration, in the fold
+      const shown = live ? [] : t.work.filter((i) => items[i].k === 'text' && mdc(items[i].text || '').includes('<figure class="cpc'));
       const work = shown.length ? t.work.filter((i) => !shown.includes(i)) : t.work;
       const body = workHTML(work, changed, live ? CHUNK : '');
       if (live) h += CHUNK + body;
-      else if (work.length) { // a finished turn folds its work away under one line, as in Codex
+      else { // a finished turn folds its work away under one line, as in Codex
         const nt = work.filter((i) => items[i].k === 'tool').length;
         const nm = work.filter((i) => items[i].k === 'text').length;
         const id = 'turn-' + (t.work.map((i) => items[i].id).find(Boolean) || t.work[0]);
         const took = t.worked >= 0 ? items[t.worked].text : '';
         const label = [nt && plural(nt, 'tool call'), nm && plural(nm, 'message')].filter(Boolean).join(', ');
-        h += `<details class="fold"${opened(id)} data-id="${esc(id)}"><summary>${ic('angle-right')}<span>${esc(label || took || 'Thought')}</span>` +
+        if (work.length) h += `<details class="fold"${opened(id)} data-id="${esc(id)}"><summary>${ic('angle-right')}<span>${esc(label || took || 'Thought')}</span>` +
           `${label && took ? `<span class="faint">· ${esc(took)}</span>` : ''}</summary><div class="fold-b">${body}</div></details>`;
+        for (const i of shown) h += textMsg(items[i], i, fresh(i));
       }
-      for (const i of shown) h += textMsg(items[i], i, fresh(i));
     }
     if (t.final >= 0) h += textMsg(items[t.final], t.final, fresh(t.final));
     const made = new Set(); // what this turn hands over, in order
@@ -3313,7 +3312,7 @@ function closePreview() {
   // the viewer's own teardown (a PDF's document, a sheet's worker, an editor); unsaved edits it keeps, and false
   // keeps the pane open (a code editor's)
   if (!F.path || $('#dr-preview').cpClose?.() === false) return;
-  Object.assign(F, { path: '', file: null });
+  F.path = '';
   $('#dr-preview').hidden = true;
   $('#dr-preview').innerHTML = '';
   renderFilesPanel();
