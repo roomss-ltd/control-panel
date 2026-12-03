@@ -260,9 +260,9 @@ func (b *btwStore) run(id, prompt string) {
 		cancel()
 		<-b.sem
 		res, ok := btwParse(out)
+		its := b.items(t) // read before the lock; the digest is written with the new state, under it
 		b.mu.Lock()
 		th := b.th[id]
-		th.Turns++
 		th.Cost += res.Cost
 		th.Updated = time.Now().UnixMilli()
 		next := strings.Join(b.queue[id], "\n\n")
@@ -274,6 +274,7 @@ func (b *btwStore) run(id, prompt string) {
 			b.retry[id] = strings.TrimSpace(prompt + "\n\n" + next) // nothing typed is lost
 			next = ""
 		default:
+			th.Turns++ // turns that answered: a failed one has nothing to read
 			th.Last, th.Error = trunc(res.Result, 4000), ""
 			delete(b.retry, id)
 			if next != "" {
@@ -282,9 +283,9 @@ func (b *btwStore) run(id, prompt string) {
 				th.State = "idle"
 			}
 		}
+		b.digest(*th, its) // before anyone can see the turn ended: a thread that says idle has its digest out
 		b.save()
 		b.mu.Unlock()
-		b.digest(id)
 		prompt = next
 	}
 }
@@ -522,7 +523,7 @@ func (b *btwStore) items(t btwThread) []ChatItem {
 	if p == "" {
 		return []ChatItem{}
 	}
-	ls, start, _ := readTail(p, 8<<20)
+	ls, start, _ := readTail(p, 2<<20) // a side conversation is short; the fork's copied history before it is not read
 	its, _, _ := tailChat(ls, start, 2000, t.Created/1000)
 	return btwSince(its, t.Created)
 }
@@ -553,16 +554,13 @@ func btwSince(its []ChatItem, created int64) []ChatItem {
 	return out
 }
 
-// digest rewrites this thread's section of its main session's pending digest: the comment, the last reply and the
-// files it edited. btw-hook hands the file to the main session on its next prompt.
-func (b *btwStore) digest(id string) {
-	t, ok := b.snap(id)
-	if !ok {
-		return
-	}
+// digest rewrites thread t's section of its main session's pending digest from its conversation its: the comment,
+// the last reply and the files it edited. btw-hook hands the file to the main session on its next prompt. The caller
+// holds b.mu, so one turn's write never interleaves with another's.
+func (b *btwStore) digest(t btwThread, its []ChatItem) {
 	var comment string
 	var files []string
-	its, seen, failed := b.items(t), map[string]bool{}, map[string]bool{}
+	seen, failed := map[string]bool{}, map[string]bool{}
 	for _, it := range its {
 		if it.K == "result" && it.Err { // an edit that was refused or failed changed nothing
 			failed[it.ID] = true
@@ -587,12 +585,10 @@ func (b *btwStore) digest(id string) {
 	if len(files) > 0 {
 		fmt.Fprintf(&sec, "Files it edited: %s\n", strings.Join(files, ", "))
 	}
-	b.mu.Lock() // one writer at a time for the digest files too
-	defer b.mu.Unlock()
 	os.MkdirAll(b.dir, 0o700)
 	path := filepath.Join(b.dir, t.Parent+".md")
 	old, _ := os.ReadFile(path)
-	writeFileAtomic(path, []byte(btwSetSection(string(old), id, sec.String())), 0o600)
+	writeFileAtomic(path, []byte(btwSetSection(string(old), t.ID, sec.String())), 0o600)
 }
 
 // btwDigestHead opens a digest: what the main session is reading.

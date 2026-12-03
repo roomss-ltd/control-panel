@@ -162,6 +162,7 @@
     } catch (e) {
       p.err = e.message;
       p.pending = '';
+      p.el.querySelector('.btw-in').value ||= text; // not sent: the text goes back in the box
     }
     p.busy = false;
     if (P !== p) return;
