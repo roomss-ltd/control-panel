@@ -23,7 +23,10 @@ is a read-only, local view in the spirit of a Kubernetes dashboard. Code: `docke
     **Follow** is on; stderr lines are tinted red; a filter box; a copy button (copies the lines shown). Colour codes
     are stripped. Escape clears the filter, then closes the logs, then folds the sheet. The logs close by themselves
     when their container goes (the stack taken down, or the container recreated under a new id).
-  - Whether the sheet is open is remembered per folder in the browser (`localStorage`, `stack.open:<folder>`).
+  - Whether the sheet is open is remembered per folder in the browser (`localStorage`, `stack.open:<folder>`). It
+    also applies when the stack comes up while the chat is already open.
+  - On a narrow phone the table drops the State column (the service's orb carries it), Restarts while every count is
+    0, and the private port after a link, so the ports fit without scrolling sideways.
 - The panel never starts, stops, restarts or execs into a container. Use the terminal for that.
 
 ## How a pane finds its stack
@@ -43,7 +46,7 @@ Both are owner routes (a signed-in session) and GET only.
 | Route | Answer |
 |---|---|
 | `GET /api/pane/docker?session=&pane=` | `{root, project, found, running, total, cpu, mem, containers:[{id, name, service, image, state, status, health, startedAt, restarts, cpu, memUsage, memLimit, ports:[{private, public, ip, type}]}], err}`. `err` is set (and `found` false) when Docker cannot be reached. 404 when the panel has not sampled that pane. |
-| `GET /api/docker/logs?id=&tail=200&since=<unix>` | `{lines:[{t, stream: "out"\|"err", text}], until}`. `tail` is at most 2,000. `since` is a Unix time with up to nine decimals; pass the previous answer's `until` (just after its last line) to get only newer lines. A container without a compose project label is refused with 403. |
+| `GET /api/docker/logs?id=&tail=200&since=<unix>` | `{lines:[{t, stream: "out"\|"err", text}], until}`. `tail` is at most 2,000. `since` is a Unix time with up to nine decimals; pass the previous answer's `until` (just after its last line) to get only newer lines. A container without a compose project label is refused with 403; one Docker does not know answers 404. |
 
 `cpu` is a percentage where 100 is one busy core, as `docker stats` counts it; `memUsage` is the memory in use less the
 page cache the kernel can drop, also as `docker stats` shows it. The pane route's answer is cached for 3 s per folder.

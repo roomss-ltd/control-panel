@@ -8,16 +8,23 @@
 // attribute, so the chip appears the moment a chat opens and every poll stops when it closes.
 {
   const CHIP_EVERY = 15, OPEN_EVERY = 3, FOLLOW_EVERY = 2, KEEP = 2000; // seconds between reads; log lines kept
-  const ST = { key: '', session: '', pane: -1, data: null, at: 0, busy: false, seq: 0, open: false, logs: null };
+  const ST = { key: '', session: '', pane: -1, data: null, at: 0, busy: false, seq: 0, open: false, openFor: '', logs: null };
   const drawer = $('#drawer');
 
   const chip = Object.assign(document.createElement('button'), { type: 'button', id: 'dr-stack', className: 'stk-chip', hidden: true });
   const sheet = Object.assign(document.createElement('section'), { id: 'dr-stack-sheet', className: 'stk-sheet', hidden: true });
   sheet.setAttribute('aria-label', 'Local Docker stack');
-  sheet.innerHTML = '<div class="stk-in"><header class="stk-sum"></header><div class="stk-tw"></div><div class="stk-logs" hidden></div></div>';
+  sheet.innerHTML = '<div class="stk-in"><header class="stk-sum"><span class="stk-id"></span><span class="stk-fig"></span>' +
+    `<button type="button" class="icon-btn ghost stk-x" data-stk-hide aria-label="Hide the stack" title="Hide the stack">${ic('angle-up')}</button></header>` +
+    '<div class="stk-tw"><table class="stk-t"><thead><tr><th>Service</th><th>State</th><th>Uptime</th><th class="num">CPU</th><th class="num">Memory</th><th>Ports</th><th class="num">Restarts</th></tr></thead><tbody></tbody></table></div>' +
+    '<div class="stk-logs" hidden></div></div>';
   $('#dr-pill').after(chip);
   $('#dr-body').before(sheet);
-  const sum = $('.stk-sum', sheet), tw = $('.stk-tw', sheet), logsEl = $('.stk-logs', sheet);
+  const sumId = $('.stk-id', sheet), sumFig = $('.stk-fig', sheet), tw = $('.stk-tw', sheet), tb = $('tbody', tw), logsEl = $('.stk-logs', sheet);
+
+  // put sets an element's HTML only when it changed. A poll then leaves a focused row or link, a text selection and a
+  // drawing orb alone: the uptime moves at every poll, so rewriting the whole sheet would reset all three every 3 s.
+  const put = (el, html) => { if (el.dataset.sig !== html) { el.innerHTML = html; el.dataset.sig = html; } };
 
   // an orb from orbs.js (it draws every canvas.orbc it finds), labelled in our words rather than the orb state's
   const orb = (o, label) => `<canvas class="orbc o13" data-o="${o}" role="img" aria-label="${esc(label)}" title="${esc(label)}"></canvas>`;
@@ -27,21 +34,22 @@
 
   // reset: the drawer shows another pane (or none): forget the last one's stack, its sheet and its logs
   const reset = (key) => {
-    Object.assign(ST, { key, session: D.session, pane: D.pane, data: null, at: 0, busy: false, seq: ST.seq + 1, open: false });
+    Object.assign(ST, { key, session: D.session, pane: D.pane, data: null, at: 0, busy: false, seq: ST.seq + 1, open: false, openFor: '' });
     closeLogs();
     render();
   };
 
   // load reads the pane's stack; an answer for a pane the drawer has since left (or an older read) is dropped
   const load = async () => {
-    const seq = ++ST.seq, first = !ST.data;
+    const seq = ++ST.seq;
     Object.assign(ST, { busy: true, at: now() });
     const r = await api(`/api/pane/docker?session=${encodeURIComponent(ST.session)}&pane=${ST.pane}`).catch(() => null);
     if (seq !== ST.seq) return;
     ST.busy = false;
     if (!r) return; // the network: keep what is shown, try again at the next poll
     ST.data = r.status === 200 ? r : null; // 404: the panel hasn't sampled this pane yet; no chip rather than a wrong one
-    if (first && ST.data?.found) ST.open = store.get(openKey(ST.data.root)) === '1';
+    // the saved open state applies the first time this pane shows a stack for the root, also when the stack came up later
+    if (ST.data?.found && ST.openFor !== ST.data.root) Object.assign(ST, { openFor: ST.data.root, open: store.get(openKey(ST.data.root)) === '1' });
     render();
   };
 
@@ -74,7 +82,7 @@
       html = orb(all ? 'done' : d.running ? 'input' : 'stopped', word) + `<span>stack · ${d.running}/${d.total} up</span>`;
       tip = `${d.project || 'stack'} · ${word.toLowerCase()} · ${ST.open ? 'hide' : 'show'} its containers`;
     }
-    if (chip.dataset.sig !== html) { chip.innerHTML = html; chip.dataset.sig = html; } // the orb keeps drawing undisturbed
+    put(chip, html); // the orb keeps drawing undisturbed
     chip.className = 'stk-chip ' + cls;
     chip.title = tip;
     if (cls === 'up') { chip.setAttribute('aria-expanded', String(ST.open)); chip.removeAttribute('aria-disabled'); }
@@ -97,21 +105,41 @@
     ? `<a href="http://localhost:${p.public}" target="_blank" rel="noopener" data-stk-port="${p.public}" title="Open in the panel's Browser (⌘-click: a new tab)">localhost:${p.public}</a><span class="stk-faint">→${p.private}</span>`
     : `<span class="stk-faint">${p.private}/${esc(p.type)}</span>`)).join(' ') || '<span class="stk-faint">–</span>';
 
+  // a row's cells as [class, html]; renderSheet patches them one by one, so an unchanged cell (a port link, the
+  // service's orb) stays the same element
+  const cells = (c) => {
+    const run = c.state === 'running', state = c.state + (c.health ? ' · ' + c.health : '');
+    return [
+      ['', `<span class="stk-svc">${orb(rowOrb(c), state)}${esc(c.service || c.name)}</span>`],
+      ['stk-st stk-' + rowOrb(c), esc(state)],
+      ['', esc(uptime(c))],
+      ['num', run ? fmtPct(c.cpu) : '–'],
+      ['num', run ? `<span title="of ${fmtB(c.memLimit)}">${fmtB(c.memUsage)}</span>` : '–'],
+      ['', ports(c)],
+      ['num' + (c.restarts ? ' stk-warn' : ''), String(c.restarts)],
+    ];
+  };
+
   function renderSheet(d) {
-    sum.innerHTML = `<b>${esc(d.project || 'stack')}</b><span class="stk-root" title="${esc(d.root)}">${esc(tilde(d.root))}</span>` +
-      `<span>${d.running}/${d.total} running</span><span>CPU ${fmtPct(d.cpu)}</span><span>Memory ${fmtB(d.mem)}</span>` +
-      '<button type="button" class="icon-btn ghost stk-x" data-stk-hide aria-label="Hide the stack" title="Hide the stack">' + ic('angle-up') + '</button>';
-    const sel = ST.logs?.id;
-    tw.innerHTML = '<table class="stk-t"><thead><tr><th>Service</th><th>State</th><th>Uptime</th><th class="num">CPU</th><th class="num">Memory</th><th>Ports</th><th class="num">Restarts</th></tr></thead><tbody>' +
-      d.containers.map((c) => {
-        const run = c.state === 'running', state = c.state + (c.health ? ' · ' + c.health : '');
-        return `<tr data-stk-id="${esc(c.id)}" tabindex="0" aria-selected="${c.id === sel}" title="${esc(c.name)} · ${esc(c.image)} · logs">` +
-          `<td><span class="stk-svc">${orb(rowOrb(c), state)}${esc(c.service || c.name)}</span></td>` +
-          `<td class="stk-st stk-${esc(rowOrb(c))}">${esc(state)}</td><td>${esc(uptime(c))}</td>` +
-          `<td class="num">${run ? fmtPct(c.cpu) : '–'}</td><td class="num" title="${run ? 'of ' + fmtB(c.memLimit) : ''}">${run ? fmtB(c.memUsage) : '–'}</td>` +
-          `<td>${ports(c)}</td><td class="num${c.restarts ? ' stk-warn' : ''}">${c.restarts}</td></tr>`;
-      }).join('') + '</tbody></table>';
+    const s = getSelection();
+    if (!s.isCollapsed && s.containsNode(tw, true)) return; // someone is selecting a port or a name: the next poll catches up
+    put(sumId, `<b>${esc(d.project || 'stack')}</b><span class="stk-root" title="${esc(d.root)}">${esc(tilde(d.root))}</span>`);
+    put(sumFig, `<span>${d.running}/${d.total} running</span><span>CPU ${fmtPct(d.cpu)}</span><span>Memory ${fmtB(d.mem)}</span>`);
+    if ($$('tr', tb).map((r) => r.dataset.stkId).join() !== d.containers.map((c) => c.id).join()) { // a container came or went
+      tb.innerHTML = d.containers.map((c) => `<tr data-stk-id="${esc(c.id)}" tabindex="0" title="${esc(c.name)} · ${esc(c.image)} · logs">${'<td></td>'.repeat(7)}</tr>`).join('');
+      mark(ST.logs?.id);
+    }
+    tw.classList.toggle('stk-norestart', !d.containers.some((c) => c.restarts)); // a phone hides an all-zero Restarts column
+    const rows = $$('tr', tb);
+    d.containers.forEach((c, i) => cells(c).forEach(([cls, html], j) => {
+      const td = rows[i].cells[j];
+      if (td.className !== cls) td.className = cls;
+      put(td, html);
+    }));
   }
+
+  // mark flags the row whose logs are open
+  const mark = (id) => { for (const r of $$('tr', tb)) if (r.dataset.stkId === id) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current'); };
 
   // openPort: the panel's Browser runs on this machine, where localhost is the stack (a new tab would ask the laptop's
   // own localhost). Right after the panel starts, the Browser drops a new tab asked for while Chromium starts, and a
@@ -175,7 +203,7 @@
       '<div class="stk-lb" role="log" aria-live="off"></div>';
     $('.stk-q', logsEl).addEventListener('input', (e) => { ST.logs.q = e.target.value; paintLogs(); });
     logsEl.hidden = false;
-    for (const r of $$('tr[data-stk-id]', tw)) r.setAttribute('aria-selected', String(r.dataset.stkId === id));
+    mark(id);
     paintLogs();
     loadLogs();
   }
@@ -184,7 +212,7 @@
     ST.logs = null;
     logsEl.hidden = true;
     logsEl.textContent = '';
-    for (const r of $$('tr[aria-selected="true"]', tw)) r.setAttribute('aria-selected', 'false');
+    mark('');
   }
 
   function setFollow(on) {
@@ -221,7 +249,7 @@
     box.innerHTML = L.err ? `<div class="stk-lempty stk-warn">${esc(L.err)}</div>`
       : !L.got ? '<div class="stk-lempty">Reading the log…</div>'
       : !lines.length ? `<div class="stk-lempty">${L.lines.length ? 'No line matches the filter' : 'Nothing in the log yet'}</div>`
-      : lines.map((l) => `<div class="stk-ln${l.stream === 'err' ? ' err' : ''}"><time title="${esc(l.t)}">${esc(hms(l.t))}</time>${esc(l.text)}</div>`).join('');
+      : lines.map((l) => `<div class="stk-ln${l.stream === 'err' ? ' stk-err' : ''}"><time title="${esc(l.t)}">${esc(hms(l.t))}</time>${esc(l.text)}</div>`).join('');
     if (end) box.scrollTop = box.scrollHeight;
   }
 

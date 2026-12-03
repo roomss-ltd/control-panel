@@ -92,10 +92,19 @@ func dockerGet(ctx context.Context, path string, timeout time.Duration) ([]byte,
 			Message string `json:"message"`
 		}
 		json.Unmarshal(body, &e)
-		return nil, fmt.Errorf("docker: %s (%d)", cmp.Or(e.Message, http.StatusText(resp.StatusCode)), resp.StatusCode)
+		return nil, dockerAnswerError{resp.StatusCode, cmp.Or(e.Message, http.StatusText(resp.StatusCode))}
 	}
 	return body, err
 }
+
+// dockerAnswerError is Docker answering with an error status, kept apart from not reaching Docker at all so a route
+// can pass Docker's 404 (no such container) on as a 404 rather than as a gateway error.
+type dockerAnswerError struct {
+	code int
+	msg  string
+}
+
+func (e dockerAnswerError) Error() string { return fmt.Sprintf("docker: %s (%d)", e.msg, e.code) }
 
 // dockerGetJSON GETs an Engine API path and decodes its JSON answer into v.
 func dockerGetJSON(ctx context.Context, path string, timeout time.Duration, v any) error {
@@ -424,7 +433,11 @@ func (s *server) dockerLogs(w http.ResponseWriter, r *http.Request) {
 	}
 	var in dockerInspect
 	if err := dockerGetJSON(r.Context(), "/containers/"+id+"/json", dockerCallTimeout, &in); err != nil {
-		writeJSON(w, 502, map[string]any{"error": err.Error()})
+		code := 502
+		if ae, ok := errors.AsType[dockerAnswerError](err); ok && ae.code == 404 {
+			code = 404 // a container Docker does not know (gone, or a stale id from the page)
+		}
+		writeJSON(w, code, map[string]any{"error": err.Error()})
 		return
 	}
 	if in.Config.Labels[dockerLabelProject] == "" {

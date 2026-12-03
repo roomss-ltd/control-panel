@@ -417,6 +417,9 @@ func TestDockerLogsRefusesNonCompose(t *testing.T) {
 			t.Fatal("read the logs of a container no compose project owns")
 		}
 	}
+	if code := dockerAsk(t, e, hdr, "/api/docker/logs?id=deadbeefdead", nil); code != 404 { // Docker knows no such container
+		t.Errorf("unknown container: status %d", code)
+	}
 	for _, id := range []string{"", "web", "../../info", "ABCDEFABCDEF", "abc"} {
 		if code := dockerAsk(t, e, hdr, "/api/docker/logs?id="+id, nil); code != 400 {
 			t.Errorf("id %q: status %d", id, code)
