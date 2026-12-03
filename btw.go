@@ -58,6 +58,7 @@ type btwAnchor struct {
 	From   int    `json:"from,omitempty"`
 	To     int    `json:"to,omitempty"`
 	Quote  string `json:"quote,omitempty"`
+	Label  string `json:"label,omitempty"` // what the popover's header names (a mark's element and text); display only
 }
 
 // btwThread is one side thread, as btw.json keeps it and the routes send it.
@@ -70,8 +71,9 @@ type btwThread struct {
 	Anchor  btwAnchor `json:"anchor"`
 	Created int64     `json:"created"` // unix ms
 	Updated int64     `json:"updated"` // unix ms; while running, when the turn started
-	State   string    `json:"state"`   // running, idle, failed, resolved
+	State   string    `json:"state"`   // running, idle, failed, resolved (deleted: kept for tokens.go, never served)
 	Turns   int       `json:"turns"`
+	Said    int       `json:"said"` // the owner's messages: with turns, the entries the thread shows
 	Cost    float64   `json:"cost"` // USD, as claude -p reports it
 	Last    string    `json:"last,omitempty"`
 	Error   string    `json:"error,omitempty"`
@@ -103,6 +105,7 @@ func btwRegister(s *server, mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/btw", s.withSession(b.start))
 	mux.HandleFunc("POST /api/btw/reply", s.withSession(b.reply))
 	mux.HandleFunc("POST /api/btw/resolve", s.withSession(b.resolve))
+	mux.HandleFunc("POST /api/btw/delete", s.withSession(b.del))
 	mux.HandleFunc("GET /api/btw", s.withSession(b.get))
 	mux.HandleFunc("GET /api/btw/list", s.withSession(b.list))
 }
@@ -224,11 +227,20 @@ func btwWhere(a btwAnchor) string {
 	return a.Path
 }
 
-// btwPrompt is a thread's first message: what it is about and its house rules, then the owner's comment.
-func btwPrompt(a btwAnchor, text string) string {
-	return "[Side thread on " + btwWhere(a) + "] Answer or change only this. You may edit files. Don't commit or push. " +
-		btwPreTail + "\n\n" + text
+// btwPrompt is thread id's first message: what it is about and its house rules, the context the page gave (the
+// element, the lines around a selection: for the model only), then the owner's words after btwOwner(id), where
+// btwSince cuts it for the popover.
+func btwPrompt(id string, a btwAnchor, context, text string) string {
+	p := "[Side thread on " + btwWhere(a) + "] Answer or change only this. You may edit files. Don't commit or push. " + btwPreTail
+	if context = strings.TrimSpace(context); context != "" {
+		p += "\n\n" + context
+	}
+	return p + btwOwner(id) + text
 }
+
+// btwOwner opens the owner's words in a first message. It names the thread's random id, so no context (a page's
+// HTML, a file's lines) can hold it and cut the message in the wrong place.
+func btwOwner(id string) string { return "\n\nThe owner's comment (side thread " + id + "):\n" }
 
 // btwArgs is a turn's argv: the pane's own Claude command (so flags, permissions and model match the main session
 // and its prompt cache stays warm) plus -p. The first turn forks the main session under the thread's id; later
@@ -346,6 +358,7 @@ func (b *btwStore) start(w http.ResponseWriter, r *http.Request) {
 		Pane     int
 		Anchor   btwAnchor
 		Text     string
+		Context  string // for the model only: btwPrompt puts it before the owner's words, the popover never shows it
 		ClientID string `json:"clientId"`
 	}
 	if err := readJSONN(r, &req, 4*btwMaxText); err != nil {
@@ -360,8 +373,11 @@ func (b *btwStore) start(w http.ResponseWriter, r *http.Request) {
 	case a.Path == "" || len(a.Path) > 1024 || !utf8.ValidString(a.Path) || strings.ContainsAny(a.Path, "\n\r"):
 		writeJSON(w, 400, map[string]any{"error": "bad anchor path"})
 		return
-	case a.Kind != "mark" && a.Kind != "lines" && a.Kind != "quote", len(a.MarkID) > 64, len(a.Quote) > 4000, a.From < 0, a.To < 0:
+	case a.Kind != "mark" && a.Kind != "lines" && a.Kind != "quote", len(a.MarkID) > 64, len(a.Quote) > 4000, len(a.Label) > 400, a.From < 0, a.To < 0:
 		writeJSON(w, 400, map[string]any{"error": "bad anchor"})
+		return
+	case len(req.Context) > btwMaxText || !utf8.ValidString(req.Context):
+		writeJSON(w, 400, map[string]any{"error": "context too long or not UTF-8"})
 		return
 	}
 	if msg := btwCheckText(req.Text, req.ClientID); msg != "" {
@@ -383,7 +399,7 @@ func (b *btwStore) start(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UnixMilli()
 	t := &btwThread{ID: btwUUID(), Parent: p.Agent.sid, Key: req.Session + ":" + strconv.Itoa(req.Pane), Cwd: p.Agent.startCwd,
-		Model: p.Agent.Model, Anchor: a, Created: now, Updated: now, State: "running"}
+		Model: p.Agent.Model, Anchor: a, Created: now, Updated: now, State: "running", Said: 1}
 	b.mu.Lock()
 	b.th[t.ID] = t
 	b.busy[t.ID] = true
@@ -394,7 +410,7 @@ func (b *btwStore) start(w http.ResponseWriter, r *http.Request) {
 	snap := *t
 	b.mu.Unlock()
 	b.s.audit.add("btw-start", fmt.Sprintf("%s on %s: %s", t.ID, btwWhere(a), trunc(req.Text, 80)), clientIP(r))
-	go b.run(t.ID, btwPrompt(a, req.Text))
+	go b.run(t.ID, btwPrompt(t.ID, a, req.Context, req.Text))
 	writeJSON(w, 200, map[string]any{"thread": snap})
 }
 
@@ -425,7 +441,7 @@ func (b *btwStore) reply(w http.ResponseWriter, r *http.Request) {
 	forked := req.Retry && b.s.term.tr.path(req.ID) != "" // a Retry with its prompt lost can still carry on
 	b.mu.Lock()
 	t, ok := b.th[req.ID]
-	if !ok {
+	if !ok || t.State == "deleted" {
 		b.mu.Unlock()
 		writeJSON(w, 404, map[string]any{"error": "no such thread"})
 		return
@@ -441,6 +457,8 @@ func (b *btwStore) reply(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		delete(b.retry, req.ID)
+	} else {
+		t.Said++
 	}
 	if b.busy[t.ID] {
 		b.queue[t.ID] = append(b.queue[t.ID], text)
@@ -467,7 +485,8 @@ func (b *btwStore) reply(w http.ResponseWriter, r *http.Request) {
 }
 
 // resolve serves POST /api/btw/resolve: the owner is done with the thread (a reply reopens it). A turn still running
-// carries on and keeps its run: only State changes.
+// carries on and keeps its run: only State changes. Its digest section is rewritten, so the main session's next prompt
+// hears that the owner resolved it.
 func (b *btwStore) resolve(w http.ResponseWriter, r *http.Request) {
 	var req struct{ ID string }
 	if err := readJSON(r, &req); err != nil {
@@ -476,6 +495,7 @@ func (b *btwStore) resolve(w http.ResponseWriter, r *http.Request) {
 	}
 	b.mu.Lock()
 	t, ok := b.th[req.ID]
+	ok = ok && t.State != "deleted"
 	if ok {
 		t.State, t.Updated = "resolved", time.Now().UnixMilli()
 		b.save()
@@ -489,6 +509,12 @@ func (b *btwStore) resolve(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 404, map[string]any{"error": "no such thread"})
 		return
 	}
+	its := b.items(snap) // read before the lock, as run does
+	b.mu.Lock()
+	if th := b.th[snap.ID]; th.State == "resolved" {
+		b.digest(*th, its)
+	}
+	b.mu.Unlock()
 	b.s.audit.add("btw-resolve", snap.ID+" on "+btwWhere(snap.Anchor), clientIP(r))
 	writeJSON(w, 200, map[string]any{"thread": snap})
 }
@@ -496,11 +522,42 @@ func (b *btwStore) resolve(w http.ResponseWriter, r *http.Request) {
 // get serves GET /api/btw?id=: the thread and its conversation.
 func (b *btwStore) get(w http.ResponseWriter, r *http.Request) {
 	t, ok := b.snap(r.URL.Query().Get("id"))
-	if !ok {
+	if !ok || t.State == "deleted" {
 		writeJSON(w, 404, map[string]any{"error": "no such thread"})
 		return
 	}
 	writeJSON(w, 200, map[string]any{"thread": t, "items": b.items(t)})
+}
+
+// del serves POST /api/btw/delete: the owner takes the comment back. The thread is kept as "deleted" (never served
+// again) so tokens.go still skips its fork's copied entries; its fork's transcript and its digest section stay, since
+// its edits are on disk. Not while a turn runs: that turn would write to a thread that is gone.
+func (b *btwStore) del(w http.ResponseWriter, r *http.Request) {
+	var req struct{ ID string }
+	if err := readJSON(r, &req); err != nil {
+		writeJSON(w, 400, map[string]any{"error": "bad request"})
+		return
+	}
+	b.mu.Lock()
+	t, ok := b.th[req.ID]
+	code, msg := 200, ""
+	switch {
+	case !ok || t.State == "deleted":
+		code, msg = 404, "no such thread"
+	case b.busy[t.ID]:
+		code, msg = 409, "Claude is still replying: delete it once the reply is in"
+	default:
+		t.State, t.Updated = "deleted", time.Now().UnixMilli()
+		delete(b.retry, t.ID)
+		b.save()
+	}
+	b.mu.Unlock()
+	if code != 200 {
+		writeJSON(w, code, map[string]any{"error": msg})
+		return
+	}
+	b.s.audit.add("btw-delete", req.ID+" on "+btwWhere(t.Anchor), clientIP(r))
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 // list serves GET /api/btw/list?path= or ?key=: the threads on a file or a pane, newest first.
@@ -513,7 +570,7 @@ func (b *btwStore) list(w http.ResponseWriter, r *http.Request) {
 	out := []btwThread{}
 	b.mu.Lock()
 	for _, t := range b.th {
-		if (path == "" || t.Anchor.Path == path) && (key == "" || t.Key == key) {
+		if (path == "" || t.Anchor.Path == path) && (key == "" || t.Key == key) && t.State != "deleted" {
 			out = append(out, *t)
 		}
 	}
@@ -568,12 +625,13 @@ func (b *btwStore) items(t btwThread) []ChatItem {
 	}
 	ls, start, _ := readTail(p, 2<<20) // a side conversation is short; the fork's copied history before it is not read
 	its, _, _ := tailChat(ls, start, 2000, t.Created/1000)
-	return btwSince(its, t.Created)
+	return btwSince(its, t.ID, t.Created)
 }
 
-// btwSince keeps the items from the thread's own first message (its preamble marks it; failing that, its time) and
-// strips the preamble from it.
-func btwSince(its []ChatItem, created int64) []ChatItem {
+// btwSince keeps the items from thread id's own first message (its preamble marks it; failing that, its time) and
+// cuts that message down to the owner's words: what follows btwOwner(id), or (a thread started before the context
+// was split off) btwPreTail.
+func btwSince(its []ChatItem, id string, created int64) []ChatItem {
 	from := -1
 	for i, it := range its {
 		if it.K == "user" && it.T >= created/1000 && strings.HasPrefix(it.Text, "[Side thread on ") {
@@ -591,7 +649,9 @@ func btwSince(its []ChatItem, created int64) []ChatItem {
 		return out
 	}
 	out = append(out, its[from:]...)
-	if _, rest, ok := strings.Cut(out[0].Text, btwPreTail); ok {
+	if _, rest, ok := strings.Cut(out[0].Text, strings.TrimSpace(btwOwner(id))); ok {
+		out[0].Text = strings.TrimSpace(rest)
+	} else if _, rest, ok := strings.Cut(out[0].Text, btwPreTail); ok {
 		out[0].Text = strings.TrimSpace(rest)
 	}
 	return out
