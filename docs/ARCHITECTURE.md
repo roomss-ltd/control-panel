@@ -73,7 +73,12 @@ securityHeaders ─▶ http.NewCrossOriginProtection ─▶ requireAccess ─▶
    a bare 403 and an `access-reject` audit line (at most one a minute, so a local spammer cannot flood
    the log). With `-insecure-no-access` the identity is the fixed string `local`.
 4. **`withSession`** is the second factor: the request needs a valid `cp_session` cookie, which is issued
-   by `POST /api/login` after a correct PIN. Only `/`, static assets and `/api/login` skip it.
+   by `POST /api/login` after a correct PIN. Only `/`, static assets (including `/parts/*` and `/cpc-specs.js`,
+   the open-source component specs) and `/api/login` skip it.
+
+Routes that belong to one feature are not listed in `handler()`: the feature's file appends a registration
+function to `routeHooks` (`hooks.go`) from its `init()`, and `handler()` runs them after the built-in routes
+(`todos.go`, `catalog.go`, `btw.go`, `pipeline.go`, `docker.go` do this).
 
 ### Cloudflare Access JWT (auth.go, `access.verify`)
 
@@ -288,11 +293,16 @@ an `ETag`, so a launch revalidates it with a 304. Consequences:
   URL if `index.html` mentions their exact quoted name, or a script loads them through a
   `<meta name="lib-...">` tag.
 - `web/novnc/` is served by the same handler under `/novnc/`.
+- Every `.js` and `.css` file directly in `web/parts/` is loaded by the page, after the built-in scripts:
+  `loadAssets` puts their tags where `index.html` has `<!-- parts -->` (`partsTags`, `hooks.go`).
+- `GET /cpc-specs.js` (`catalog.go`) answers `window.CPC_SPECS = [...]`, every valid spec in
+  `web/components/*.json`, and loads before `components.js` and `app.js`, so the component registry has its specs
+  before any chat draws.
 - `stt_worker.py` is embedded separately (`//go:embed stt_worker.py`) and written to the state directory when
   dictation first runs.
 - The UI is plain JavaScript with no build step and no framework. `app.js` owns the sidebar, the live view,
-  the pane drawer and the Resources and CI pages; `terms.js`, `files.js`, `browser.js` and `assistant.js` are
-  the other pages. Large libraries load the first time a page needs them
+  the pane drawer and the Resources page; `terms.js`, `files.js`, `browser.js` and `assistant.js` are the other
+  pages, `web/parts/ci.js` the CI page, and `components.js` the registry both chats draw components through. Large libraries load the first time a page needs them
   (`<meta name="lib-...">` in `index.html`).
 
 ## State on disk
@@ -305,7 +315,10 @@ Everything the panel keeps is under the user's home directory. Nothing is stored
 | `~/.config/control-panel/sessions.json` | hashes of live login sessions |
 | `~/.config/control-panel/agent-token` | bearer token for the agent API (`-agent-token-file`) |
 | `~/.config/control-panel/limits.json` | the balancer's rules |
-| `~/.local/state/control-panel/` | the directory of `-audit-file`: `audit.jsonl`, `notes.json`, `tokens.json`, `du.json`, `assistant.json`, `chapters.json`, `digests.json`, `compact.json`, `client-errors.jsonl`, `files-timings.jsonl`, `uploads/` |
+| `~/.config/control-panel/ci.json` | the CI page's settings (`-ci-config`); written by you |
+| `~/.local/state/control-panel/` | the directory of `-audit-file`: `audit.jsonl`, `notes.json`, `tokens.json`, `du.json`, `assistant.json`, `chapters.json`, `digests.json`, `compact.json`, `client-errors.jsonl`, `files-timings.jsonl`, `uploads/`, `btw.json` and `btw/` (side threads and their digests), `skills/cp-components/SKILL.md` (the generated skill) |
+| `~/.claude/skills/cp-components` | a symlink to the generated skill's folder (not made by a test panel) |
+| `~/.cache/control-panel/snaps`, `~/.cache/control-panel/pipelines` | HTML snaps drawn in chats, stored by content hash; agents' deploy spec files |
 | `~/.local/state/control-panel/browser/` | the owner's Chromium profile, tabs, DevTools files, logs |
 | `~/.local/state/control-panel/agent-browsers/` | agents' browser registry, timelines and recordings (trails) |
 | `~/.local/share/control-panel/browser-bin` | the mirror of Chromium builds used by the agent-browser wrapper |
@@ -325,9 +338,14 @@ so they spend tokens on the account that CLI is logged in to:
   readably (haiku). Both run from `chaptersLoop`, a minute after start and then every 4 minutes, and each pass
   handles the stretches and messages that have no summary yet.
 
+A side thread (`btw.go`) also runs `claude -p`, but only as the owner's explicit action, one turn per comment or
+reply, so `CP_NO_BACKGROUND_MODELS` does not stop it. The CI page asks GitHub and AWS only while a browser has the
+panel open (and GitHub every 5 and 10 minutes otherwise when `notify` names someone); `cp:pipeline` asks GitHub only
+when a card polls. Both keep an hourly cap (1,200 and 600 calls).
+
 Setting `CP_NO_BACKGROUND_MODELS=1` in the panel's environment turns them off (`chaptersLoop` logs
 that and returns). Other switches: `CP_NO_AGENT_WATCH` (do not install the agent-browser wrapper),
-`CP_AWS_REPOS` (repositories the CI page asks GitHub about), `BR_DEBUG` (browser protocol logging) and
+`DOCKER_HOST` (the Docker socket a chat's stack chip reads), `BR_DEBUG` (browser protocol logging) and
 `BR_NOCAP` (a debugging switch that turns off the sharp captures `browserpatch.go` takes).
 
 The context compactor (`compact.go`) is on by default: when a Claude's context passes 60% it types `/compact`
@@ -340,9 +358,10 @@ the page can switch it off or change the limits (`POST /api/compact`).
   working.
 - Every action takes argv, never a shell string (`actions.go`): `kill` (SIGTERM, then SIGKILL after 5 s if
   it is still the same process) refuses PID 1, other users' processes, the panel, `cloudflared`, `zellij`
-  and Cube's own processes; `restart-runner` accepts only names that match `^(r|fe)[0-9]+$` and that exist.
+  and Cube's own processes.
 - Files operations are confined to `~` and `/tmp`, and refuse paths the panel itself needs (SSH keys, its own
-  folders, Claude's credentials, CI runners). Delete has no bin.
+  folders, Claude's credentials). Delete has no bin.
+- The Docker reads (`docker.go`) are GET only: the panel never starts, stops or execs a container.
 - The balancer (`limits.go`) can only do what an unprivileged user can: CPU affinity, nice, idle IO priority,
   SIGSTOP/SIGCONT. It never touches the panel, `cloudflared` or another user's processes, and it will not
   pause the processes `killGuard` protects (zellij, Cube's own).

@@ -68,7 +68,9 @@ Tools, by how much the panel needs them:
 | `claude` ([Claude Code](https://docs.claude.com/en/docs/claude-code)) | Claude panes, chat transcripts, token use | no Claude panes; background summaries are skipped |
 | `codex` | Codex panes | no Codex panes |
 | Chromium (Playwright's, or `chromium`, `chromium-browser`, `google-chrome` on `PATH`) | the Browser page | the Browser page says there is no Chromium |
-| `gh` (logged in) | PR cards, the CI page's PR titles, the Files "clone a repo" list | those parts are empty |
+| `gh` (logged in) | PR cards, the CI page, `cp:pipeline` cards, the Files "clone a repo" list | those parts are empty |
+| `aws` CLI with a profile per account | the CI page's runner hosts | that part of the CI page shows the error |
+| read access to the Docker socket | a chat's local Docker stack chip | the chip says "docker off" |
 | `rg` (ripgrep) | text search inside a folder in Files | that search is unavailable |
 | `convert` (ImageMagick) | fast photo thumbnails, HEIC | falls back to Go's image library; HEIC does not open |
 | `ffmpeg` and a faster-whisper venv | voice dictation in chat boxes | the mic answers "not set up" |
@@ -127,7 +129,8 @@ panel's own scripts work from wherever the repository is, because they `cd` into
 The panel's **New session / tab / pane** form can start an agent by typing a command into the new pane's shell.
 They must resolve in that shell (`panes.go`):
 
-- **Claude**: the value of `CP_CLAUDE_CMD`, default `claude`. It is also what the panel types to resume a
+- **Claude** ("Claude Multi" in the dialog): the value of `CP_CLAUDE_CMD`, default `claude`. Set it to a
+  multi-agent launcher if you use one, with its own flags. It is also what the panel types to resume a
   Claude conversation (`$CP_CLAUDE_CMD --resume <session id>`). To run agents without permission prompts (the
   panel already surfaces on-screen questions), add this to `panel.env`:
 
@@ -140,8 +143,13 @@ They must resolve in that shell (`panes.go`):
 - **Codex**: `codex`.
 
 If you start your agents by hand in a "Shell" pane instead, the panel still recognises them (it identifies
-agents by their process and Claude Code's own session files), but "Resume" and the supervisor's automatic
-resume type `$CP_CLAUDE_CMD`.
+agents by their process and Claude Code's own session files), but "Resume" types `$CP_CLAUDE_CMD`.
+
+The panel also gives every Claude on the machine its components skill: at start-up it writes
+`~/.local/state/control-panel/skills/cp-components/SKILL.md` from the specs and makes
+`~/.claude/skills/cp-components` a symlink to that folder. It replaces only a link that dangles or points at another
+panel's `…/skills/cp-components`; a real folder there is left alone and logged. A test panel
+(`-insecure-no-access`) writes the file but never makes the link.
 
 ## 4. Cloudflare Tunnel
 
@@ -203,7 +211,6 @@ exported, for example:
 
 ```sh
 export CP_NO_BACKGROUND_MODELS=1     # no background `claude -p` runs (chat summaries); see below
-export CP_AWS_REPOS=example-org/example-repo,example-org/another-repo   # CI page: cloud-side runners
 export CP_CLAUDE_CMD="claude --dangerously-skip-permissions"   # command typed to start Claude in a new pane (default: claude); see section 3
 ```
 
@@ -276,6 +283,24 @@ cd ~/projects/control-panel && git pull
 
 The web UI is embedded in the binary, so any change under `web/` needs the rebuild. Logged-in sessions survive a
 restart (they are kept hashed in `sessions.json`), so nobody retypes the PIN.
+
+**Deploying a branch you did not push** (a bundle from another machine), with a way back:
+
+1. Bundle it where it was made: `git bundle create panel.bundle <branch>`, and copy it to the VM. Do the same for
+   the vm-agent branch when the two change together: the panel and vm-agent go live together, because an old
+   vm-agent calls routes a new panel no longer has.
+2. Back up the running tree: in the panel's folder, `git diff HEAD > ~/panel-predeploy-<date>.patch` and
+   `git status --short > ~/panel-predeploy-<date>.status` (untracked files such as `panel.env` and the binary stay
+   where they are), and note the running command line: `ps -o args= -p $(pgrep -x control-panel)`.
+3. Switch: `git fetch <bundle> <branch>:<branch> && git checkout -f <branch>`.
+4. Build and restart: `go build -o control-panel.new . && mv control-panel.new control-panel`, then restart it the
+   way it runs (`./ensure-panel.sh restart`, or the same command line with `panel.env`).
+5. vm-agent: fetch and check out its branch, run its `./setup.sh` (it re-copies what Hermes reads), and restart
+   Hermes.
+6. Check: open the panel's J.A.R.V.I.S, Terminals, a chat and CI pages, and that `~/.claude/skills/cp-components`
+   points at `~/.local/state/control-panel/skills/cp-components`.
+7. Roll back if needed: `git checkout -f <previous branch> && git apply ~/panel-predeploy-<date>.patch`, rebuild,
+   restart.
 
 ## Running without Cloudflare
 
@@ -354,13 +379,60 @@ window size for each agent. Without it those two numbers are inferred or missing
 
 ### The CI page
 
-It lists self-hosted GitHub Actions runners kept in `-ci-dir` (default `~/projects/ci-cd-jobs`): one folder per
-runner named `r<N>` or `fe<N>`, each with the runner's `runner.pid`, a `runner.log` that has one line per job event
-(`<time>Z: Running job: <name>` and `<time>Z: Job <name> completed with result: <result>`), and `_diag/Worker_*.log`.
-Restarting a runner kills its process tree and runs `./ensure-runners.sh` from `-ci-dir`, which you supply and
-which starts any runner whose `runner.pid` is not alive. The panel also scans `~/ci-aws/runners/` the same way (runners named `aws-vm-*`, a second fleet). If you do not
-self-host runners the page is empty and you can ignore it. `CP_AWS_REPOS` lists repositories whose cloud-side runners the page asks GitHub about (via
-`gh`).
+It shows the self-hosted GitHub Actions runners of the repositories you name and the AWS hosts they run on. It
+reads `~/.config/control-panel/ci.json` (another file with `-ci-config`), re-read when it changes; without it the
+page says how to write it. Keep the file out of the repository: it names your organisation.
+
+```json
+{
+  "repos": ["example-org/app", "example-org/infra"],
+  "fleets": [{"label": "Stage host", "match": "^aws-ec2-"}, {"label": "Production · build", "match": "^aws-production-build-"}],
+  "aws": [{"label": "Stage", "profile": "example-stage", "region": "us-east-2",
+           "filters": [{"Name": "tag:Purpose", "Values": ["github-runner"]}]}],
+  "notify": {"actors": ["example-user"]}
+}
+```
+
+- `repos`: the repositories whose runners and runs to show (runners are registered per repository).
+- `fleets`: runner groups by name (a Go regular expression); the rest go under "Other".
+- `aws`: one entry per account: the `aws` CLI profile, the region, and the EC2 filters that pick the runner hosts.
+- `notify.actors`: the GitHub logins whose failed runs raise a "CI failed" note. Leave it out and no CI failure
+  raises one, so a teammate's failure never pings you. With it, the panel also polls GitHub when no browser is open.
+
+It needs `gh` signed in and the `aws` CLI. **AWS SSO:** with an SSO profile, an account's card says "SSO expired:
+run `aws sso login --profile <profile>`" once the login lapses; run that on the VM (or `aws sso login --sso-session
+<name>` for every profile of that session). For a page that stays live, give the panel a profile of its own with
+read-only rights (`ec2:DescribeInstances`, `ssm:DescribeInstanceInformation`, `cloudwatch:GetMetricData`,
+`sts:GetCallerIdentity`) and name it in `ci.json`. What it asks and how often: [ci.md](ci.md).
+
+### Side threads (btw)
+
+A comment on an artefact or a code selection in a Claude chat runs as a forked Claude session. For the main session
+to hear what its threads decided, add the panel's hook to `~/.claude/settings.json` once, under
+`hooks.UserPromptSubmit`, next to any hook already there (the panel never writes that file):
+
+```json
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "<panel binary> btw-hook" } ] }
+    ]
+  }
+}
+```
+
+Replace `<panel binary>` with the path of the panel's binary. The hook always exits 0 at once, so it never holds a
+prompt up. With a plain `claude` as `CP_CLAUDE_CMD` (no `--dangerously-skip-permissions`), threads can answer but
+cannot edit files.
+Details and limits: [btw.md](btw.md).
+
+### The local Docker stack in a chat
+
+The chat's stack chip reads Docker through its socket (`DOCKER_HOST` when it names a `unix://` socket, else
+`/var/run/docker.sock`), so the panel's user needs read access to it, usually the `docker` group. The panel only
+reads. Some projects' scripts call `docker-compose`; where only the Compose plugin is installed, a two-line
+wrapper in `~/.local/bin/docker-compose` (`#!/bin/sh` and `exec docker compose "$@"`) makes them work.
+[docker.md](docker.md).
 
 ### The assistant (J.A.R.V.I.S)
 
@@ -390,7 +462,9 @@ it off from the page.
 | `~/.local/state/control-panel/audit.jsonl` | sign-ins, PIN failures, lockouts, Access rejects, file and terminal actions |
 | `~/.local/state/control-panel/client-errors.jsonl` | uncaught JavaScript errors reported by browsers (with the user agent) |
 | `~/.config/control-panel/` | PIN hash, login sessions, agent token, balancer rules |
-| `~/.local/state/control-panel/` | all other state: notes, chat summaries, token use, browser profile, recordings |
+| `~/.local/state/control-panel/` | all other state: notes, chat summaries, token use, browser profile, recordings, side threads (`btw.json`, `btw/`), the generated `skills/cp-components/` |
+| `~/.config/control-panel/ci.json` | the CI page's settings |
+| `~/.cache/control-panel/` | HTML snaps drawn in chats (`snaps/`) and agents' deploy specs (`pipelines/`); safe to delete |
 
 Back up `~/.config/control-panel/` and `~/.local/state/control-panel/` if you care about notes and history.
 To lock everyone out, delete `~/.config/control-panel/sessions.json` and restart, or press **Lock panel** in the
@@ -407,7 +481,10 @@ menu. To reset a forgotten PIN, run `./control-panel set-pin` on the VM.
 | PIN screen says "no PIN set" | Run `./control-panel set-pin` as the user that runs the panel (or pass the same `-pin-file`). |
 | Locked out for 15 minutes | Five wrong PINs. Wait, or restart the panel and use the right PIN; the lock is in memory. |
 | Terminals is empty but zellij has sessions | The panel looks for zellij's sockets in `$TMPDIR` or `/tmp` under `zellij-<uid>/`; see section 1. Also check it runs as the same user as zellij. |
-| "New session, Claude" opens a shell that says `claude: command not found` (or the first word of your `CP_CLAUDE_CMD`) | Section 3: put it on `PATH` for shells inside zellij, or change `CP_CLAUDE_CMD`. |
+| "New session, Claude Multi" opens a shell that says `claude: command not found` (or the first word of your `CP_CLAUDE_CMD`) | Section 3: put it on `PATH` for shells inside zellij, or change `CP_CLAUDE_CMD`. |
+| The CI page says how to write a settings file | No `~/.config/control-panel/ci.json` (or the `-ci-config` file is missing); see [The CI page](#the-ci-page). |
+| An account's card on the CI page says "SSO expired" | Run the `aws sso login` it names, on the VM. |
+| A chat's components draw, but Claude never uses them | `~/.claude/skills/cp-components` is missing or is a real folder: the panel logs why at start-up. |
 | Browser page: "no Chromium on this box" | Section 1: install Playwright's Chromium or a `chromium` package. |
 | J.A.R.V.I.S page says the assistant is not set up | No `-ai-key-file`: the vm-agent setup has not run. |
 | `/hermes/` answers 502 | Hermes' dashboard is not running (vm-agent's `run-agent.sh` starts it). |

@@ -18,12 +18,13 @@ Files are grouped by a name prefix; find the cluster, then the file.
 
 | Prefix / file | Responsibility |
 |---|---|
-| `main.go` | flags, the `set-pin` subcommand, starting the loops and both listeners |
-| `server.go` | `config`, `newServer`, **all web routes** (`handler()`), middleware, SSE, asset loading, `writeJSON`, `writeFileAtomic` |
+| `main.go` | flags, the `set-pin` and `btw-hook` subcommands, starting the loops and both listeners |
+| `server.go` | `config`, `newServer`, the built-in web routes (`handler()`), middleware, SSE, asset loading, `writeJSON`, `writeFileAtomic` |
+| `hooks.go` | the extension points: `routeHooks` (routes a feature file adds from its `init()`) and the `web/parts/` loader |
 | `auth.go` | Cloudflare Access JWT verification, PIN hash/verify, lockout, sessions, audit log |
 | `agent.go` | the loopback **agent API** (`/agent/*`) and its bearer token |
-| `sys.go`, `actions.go`, `limits.go`, `disk.go`, `tokens.go` | `/proc` sampling and grouping, kill / restart-runner with guards, the balancer, disk usage, token use |
-| `ci.go`, `ci_progress.go`, `ci_remote.go` | self-hosted runner status |
+| `sys.go`, `actions.go`, `limits.go`, `disk.go`, `tokens.go` | `/proc` sampling and grouping, kill with its guards, the balancer, disk usage, token use |
+| `ci.go`, `ci_progress.go`, `ci_remote.go`, `ci_aws.go` | the CI page: `ci.json` settings, GitHub's runners, queue and finished runs (budgeted, ETags), and the AWS runner hosts through the `aws` CLI |
 | `zellij.go`, `terminals.go`, `panes.go`, `fit.go`, `unqueue.go`, `dirs.go`, `vnc.go` | zellij CLI wrapper and prompt parsing; the Terminals model; pane HTTP handlers; tab sizing; cancelling queued messages; start-folder list; terminal-as-VNC |
 | `claude.go`, `codex.go`, `transcript.go`, `agents.go`, `artifacts.go`, `skills.go`, `compact.go`, `pr.go`, `ship.go`, `git.go` | agents as the panel sees them, and what they produce |
 | `browser.go`, `browserpatch.go`, `browserports.go`, `browserdevtools.go`, `browservnc.go`, `cdp.go`, `ws.go` | the owner's Chromium, its stream, localhost list and Run, DevTools, CDP client, websockets |
@@ -32,8 +33,14 @@ Files are grouped by a name prefix; find the cluster, then the file.
 | `assistant.go`, `aisession.go`, `aicard.go`, `chapters.go`, `digest.go`, `telegram.go` | the J.A.R.V.I.S view and its Hermes proxy |
 | `notes.go` | notifications |
 | `todos.go` | each agent's to-do list for the Terminals page (`GET /api/term/todos`) |
+| `catalog.go` | the component specs: `GET /cpc-specs.js` for the page, and the `cp-components` Claude Code skill generated from them |
+| `btw.go` | side threads on a comment: forked Claude sessions per thread (`/api/btw*`) and the `btw-hook` digest for the main session |
+| `pipeline.go` | `cp:pipeline`: a deploy's spec file resolved against GitHub's runs, jobs and steps (`/api/pipeline`), budgeted |
+| `docker.go` | the local Docker stack behind a chat's checkout, read-only over the Docker socket (`/api/pane/docker`, `/api/docker/logs`) |
 | `stt.go`, `stt_worker.py` | dictation |
-| `web/` | the UI (`app.js` shell and live pages, `terms.js`, `files.js`, `browser.js`, `assistant.js`, ...); `web/novnc/` is third-party and must stay as upstream ships it |
+| `web/` | the UI (`app.js` shell and live pages, `terms.js`, `files.js`, `browser.js`, `assistant.js`, `components.js` the component registry, ...); `web/novnc/` is third-party and must stay as upstream ships it |
+| `web/parts/` | feature scripts and styles every page loads after the built-in ones (component renderers `comp-*.js`, the file viewer, the code editor, btw, the Docker stack, the CI page) |
+| `web/components/` | one JSON spec per chat component (`<name>.json`): its schema, description and examples |
 
 ## Conventions
 
@@ -75,6 +82,38 @@ Files are grouped by a name prefix; find the cluster, then the file.
 - **Behaviour-preserving cleanups.** Do not rename exported or shared identifiers or change signatures just for
   taste; the vm-agent contract (below) and the saved JSON files depend on current names.
 
+## Extension points and the component protocol
+
+New features live in their own files, so parallel work never fights over the shared ones:
+
+- **Go routes**: a feature file registers them from an `init()` through `routeHooks` (`hooks.go`):
+  `func init() { routeHooks = append(routeHooks, (*server).registerFoo) }`. `handler()` runs the hooks after the
+  built-in routes. Owner routes are wrapped with `s.withSession`, as in `server.go`.
+- **Web code**: a `.js` or `.css` file placed directly in `web/parts/` is loaded by every page through the
+  `<!-- parts -->` marker in `index.html`, after every built-in script, sorted by name.
+- **Names**: everything is one Go package and one page, so a new file's package-level Go names start with its own
+  prefix (`todo`, `cpc`, `btw`, `pipeline`, `docker`, `ci`), and a `web/parts/` script wraps its code in a block
+  `{ … }` or an IIFE and publishes only what it means to, as `window.<name> = …`. Two parts files with the same
+  top-level `const` would stop the second one from loading.
+
+**Components** are how a model's reply draws more than markdown, in both chats ([docs/registry.md](docs/registry.md)):
+
+- The model writes a fenced block whose info string is `cp:<name>`. J.A.R.V.I.S also takes the legacy bare names
+  (` ```chart `, ` ```table `, …); in the Claude chat a bare fence stays code.
+- `web/components/<name>.json` is the single source of truth: the JSON Schema the registry validates against, the
+  description (`summary`, `when`, `avoid`) the skill teaches, and examples that must validate (`components_test.js`).
+- A renderer is a part, `(window.CPC_PARTS ||= []).push([name, {render, mount, unmount}])`. `render(data, ctx)`
+  runs at the md stage and returns HTML; in the Claude chat its ctx is only `{chat: 'claude'}` (the text is drawn
+  before the pane is known), so anything that needs the pane (`cwd`, `send`, `side`) belongs in `mount(el, data,
+  ctx)`, which runs in the page with the chat's full ctx. A part never validates again, uses only the
+  `data-cpc-send` / `-open` / `-copy` / `-focus` actions, and puts every model value through `esc()` or
+  `textContent`. Live parts poll on their own timer, skip a tick while off the page or hidden, and stop in `unmount`.
+- `CPC.gallery(root, ctx)` draws every spec's examples and a broken body per spec: the quickest check that a part
+  and the registry agree.
+- At start-up the panel writes the `cp-components` skill from the specs into its state folder and links it into
+  `~/.claude/skills` (never from a test panel, `-insecure-no-access`). A spec's wording is what a model reads:
+  change `summary`, `when`, `avoid` and field `description`s with a cold model in mind.
+
 ## Build, run, test
 
 ```sh
@@ -99,7 +138,7 @@ HOME=$H TMPDIR=$H/tmp ./control-panel -addr 127.0.0.1:17777 -agent-addr 127.0.0.
 | a targeted Go test | `go test -count=1 -run 'TestName\|TestOther' .` |
 | the whole Go suite | `go test .` (a few minutes) |
 | the same without the shared-browser tests | `scripts/go-test-safe.sh ALL` (or `'<regex>'`); it excludes `TestBrowserLive`, `TestBrowserPatches`, `TestBrowserDevTools`, `TestAgentWatch`, which drive one real Chromium and should not run twice at once |
-| JavaScript helpers | `node --test lib_test.js sheet_test.js` (name the files) |
+| JavaScript tests | `node --test lib_test.js sheet_test.js components_test.js rich_test.js html_test.js code_test.js replay_test.js` (name the files) |
 | vendored viewer libraries | `cd scripts/vendor && npm install && ./build.sh` |
 
 Do not run tests that start zellij or Chromium against your live session, and do not point a test at the real
@@ -152,7 +191,12 @@ and runs them with a fake zellij and a fake Hermes. Rules that follow:
 These are in the code today. Know them before you are surprised by them:
 
 - The value of `CP_CLAUDE_CMD` (default `claude`; `claudeCmd` in `panes.go`) and `codex` are typed into new panes;
-  `$CP_CLAUDE_CMD --resume <id>` is typed to resume (`panes.go`).
+  `$CP_CLAUDE_CMD --resume <id>` is typed to resume (`panes.go`). The New session dialog calls the Claude choice
+  "Claude Multi", for a box whose `CP_CLAUDE_CMD` is a multi-agent launcher; the value is the same command.
+- Agents' to-do lists are read from Claude Code's `TodoWrite` tool calls (a Codex's `update_plan`). Recent Claude
+  Code versions plan with their Task tools instead, which the panel does not read, and offer either only to some
+  models: an agent started with `CLAUDE_CODE_ENABLE_TASKS=0 CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in its environment
+  writes `TodoWrite` again. An agent without it has no list on the page.
 - The agent-browser wrapper activates only where `/opt/cube/browser/cube-browser.mjs` and
   `/opt/cube/browser-binaries` exist (`browseragents.go`); `killGuard` (`actions.go`) also protects Cube's own
   processes.
