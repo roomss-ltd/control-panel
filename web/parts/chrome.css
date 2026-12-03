@@ -94,3 +94,11 @@ body.nav-mini .nav-btn.fanned .nav-mk .i { transform: scale(1.12); }
     color: var(--faint); opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .nav-q .nq-grp .nq-t > .orbc { grid-row: auto; }
 }
+
+@media (min-width: 900px) {
+  /* the tree runs unbroken through a group: every row's line crosses the gap to the next row, and the first row's
+     line hangs from its group's header, so nothing floats (the rows sit 0.3125rem apart) */
+  .nav-q .nq-grp .nav-qi:not(:last-child)::after { bottom: -0.3125rem; }
+  .nav-q .nq-grp .nq-sess + .nav-qi::before { top: -0.3125rem; height: calc(50% + 0.3125rem); }
+  .nav-q .nq-grp .nq-sess + .nav-qi:not(:last-child)::after { top: -0.3125rem; }
+}
