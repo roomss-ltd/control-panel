@@ -58,6 +58,7 @@
     if (!D.key || !pv) return fmShow(path);
     const html = /\.html?$/i.test(name);
     if (html && !EMBED) return artSide(path, name, { kind: 'pane', key: D.key, session: D.session, pane: D.pane });
+    if (window.SIDETABS?.file(path, { line, ctx, code: isCode(name) && !!window.CODE?.open })) return; // as a tab beside the chat (sidetabs.js)
     if (cur && !(await discard())) return; // the file shown before goes first, its unsaved edits only on a yes
     pv.cpClose?.(true);
     F.path = path; // app.js reads it: Esc, Copy path, the Documents list's mark, the HTML comment relay
