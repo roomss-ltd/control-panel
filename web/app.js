@@ -1929,8 +1929,9 @@ for (const q of $$('#drawer .rl-q input')) {
 }
 
 // ---- model and effort: Claude Code's own /model and /effort, sent like any message ----
-const MODELS = [['claude-opus-5-5', 'Opus 5.5', 'Complex work, everyday tasks'], ['claude-fable-5-1', 'Fable 5.1', 'The toughest challenges'],
-  ['claude-sonnet-5-5', 'Sonnet 5.5', 'Efficient for simpler tasks'], ['claude-haiku-4-5-20251001', 'Haiku 4.5', 'Fastest, for quick answers']];
+// the current Claude family (Claude Code knows each id: /model takes it as written)
+const MODELS = [['claude-opus-5-5', 'Opus 5.5', 'Complex work, everyday tasks'], ['claude-fable-5-2', 'Fable 5.2', 'The toughest challenges'],
+  ['claude-sonnet-5-5', 'Sonnet 5.5', 'Efficient for simpler tasks'], ['claude-haiku-5-5', 'Haiku 5.5', 'Fastest, for quick answers']];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 // a Codex pane: Codex's models and levels, set through its /model picker (the panel drives it: /api/pane/codexmodel)
 const CODEX_MODELS = [['gpt-6-astra', 'GPT-6-Astra', 'Frontier agentic coding'], ['gpt-6-sol', 'GPT-6-Sol', 'Deep reasoning'],
