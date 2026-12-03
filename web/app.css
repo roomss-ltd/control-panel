@@ -511,10 +511,11 @@ a.li:hover { background: var(--surface-2); }
 .pill.ok { color: var(--ok); background: rgba(109, 124, 255, .12); }
 .pill.busy { color: var(--busy); background: rgba(91, 141, 238, .12); }
 .pill.busy::before { animation: pulse 1.4s infinite; }
-.pill.tool { color: var(--tool); background: rgba(154, 123, 255, .12); }
-.pill.tool::before { animation: pulse 1.4s infinite; }
 .pill.warn { color: var(--warn); background: rgba(227, 179, 65, .13); }
 .pill.bad { color: var(--bad); background: rgba(248, 113, 113, .13); }
+/* a pane's state (the chat's header): its state icon (orbHTML) in place of the dot, in the icon's colour */
+.pill.orb-pill { gap: 0.3125rem; padding-left: 0.3125rem; color: var(--c); background: color-mix(in srgb, var(--c) 13%, transparent); }
+.pill.orb-pill::before { content: none; }
 @keyframes pulse { 50% { opacity: .35; } }
 
 /* ---------- CI: the by-workflow list's header rows (the rest of the page is web/parts/ci.css) ---------- */
@@ -570,7 +571,6 @@ a.li:hover { background: var(--surface-2); }
 .sa { padding: 0.4375rem 1rem 0.4375rem 9.75rem; }
 .sa .t { font-size: 0.8125rem; font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sa .d { font-size: 0.75rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pill.wait { color: var(--warn); background: none; box-shadow: inset 0 0 0 1px rgba(227, 179, 65, .45); }
 @container main (max-width: 619px) {
   .trow .pill { grid-column: 1; grid-row: 1; }
   .trow .act { justify-self: end; }
@@ -658,12 +658,6 @@ body.drawer-open { overflow: hidden; }
 .rl-d .t-shimmer { --shimmer-base: var(--faint); }
 .rl-n { font-size: 0.6562rem; color: var(--tool); border: 1px solid rgba(154, 123, 255, .4); border-radius: 6.1875rem; padding: 0 0.375rem; flex: 0 0 auto; }
 .rl-none { padding: 1.5rem 0.5rem; text-align: center; color: var(--faint); font-size: 0.7812rem; }
-.dot { width: 0.5rem; height: 0.5rem; border-radius: 50%; flex: 0 0 auto; background: var(--faint); }
-.dot.warn { background: var(--warn); }
-.dot.wait { background: none; box-shadow: inset 0 0 0 0.125rem var(--warn); }
-.dot.busy { background: var(--busy); animation: pulse 1.4s infinite; }
-.dot.tool { background: var(--tool); }
-.dot.bad { background: var(--bad); }
 .dr-switch { position: absolute; top: 3.75rem; left: 0.625rem; z-index: 8; width: min(23.75rem, calc(100% - 1.25rem)); max-height: 70%; overflow-y: auto; padding: 0.5rem 0.375rem 0.375rem; border-radius: 0.875rem; background: var(--surface); box-shadow: var(--raised), 0 1.25rem 3.75rem rgba(0, 0, 0, .55); }
 .dr-switch .rl-q { top: -0.5rem; margin: -0.5rem -0.375rem 0.25rem; border-radius: 0.875rem 0.875rem 0 0; }
 @media (hover: hover) { .rl-i:not(.on):hover { background: var(--surface-2); } }
@@ -1815,7 +1809,6 @@ kbd { display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.2
 .jump-i { display: flex; align-items: center; gap: 0.625rem; padding: 0.5625rem 0.625rem; border-radius: 0.5625rem; cursor: pointer; font-size: 0.8438rem; }
 .jump-i.on { background: var(--surface-3); }
 .jump-i .i { width: 0.9375rem; height: 0.9375rem; color: var(--faint); flex: 0 0 auto; }
-.jump-i .dot { flex: 0 0 auto; }
 .jump-l { font-weight: 560; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jump-s { margin-left: auto; padding-left: 0.625rem; color: var(--faint); font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
 .jump-none { padding: 1.125rem 0.75rem; color: var(--muted); font-size: 0.8125rem; text-align: center; }
@@ -1823,18 +1816,60 @@ kbd { display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.2
 .jump-f span { display: inline-flex; align-items: center; gap: 0.25rem; }
 .jump-f kbd { min-width: 1.125rem; height: 1.125rem; font-size: 0.6562rem; }
 
-/* ---------- the Terminals page (terms.js): orbs, the toolbar, sessions that fold and drag, the peek ---------- */
+/* ---------- the Terminals page (terms.js): state icons, the toolbar, sessions that fold and drag, the peek ---------- */
 :root {
   --k-agent: #34d399; --k-service: #bc8cff; --k-shell: #a1a1a1;
-  --o-work: #4f8dff; --o-input: #ff9f43; --o-block: #ffd23f; --o-done: #2fe39a; --o-run: #a77bff; --o-slow: #ff9f43; --o-stop: #a1a1a1; --o-err: #ff4d4d; --o-idle: #737373;
+  --o-work: #6b9bff; --o-input: var(--warn); --o-block: #fb8a3c; --o-done: var(--ok); --o-run: var(--ok); --o-slow: #e9a23b; --o-stop: #8f8f8f; --o-err: var(--bad); --o-idle: #6e6e6e;
+  --orb-ink: #141414; /* a glyph cut out of a solid shape */
 }
-.orbc { width: var(--s, 1.25rem); height: var(--s, 1.25rem); display: block; flex: 0 0 auto; }
-.orbc.o10 { --s: 0.625rem; } .orbc.o13 { --s: 0.8125rem; } .orbc.o14 { --s: 0.875rem; } .orbc.o16 { --s: 1rem; } .orbc.o20 { --s: 1.25rem; }
-.orbc.o22 { --s: 1.375rem; } .orbc.o24 { --s: 1.5rem; } .orbc.o28 { --s: 1.75rem; }
-.orbc[data-o=working], .o-working { --c: var(--o-work); } .orbc[data-o=input], .o-input { --c: var(--o-input); } .orbc[data-o=blocked], .o-blocked { --c: var(--o-block); }
-.orbc[data-o=done], .o-done { --c: var(--o-done); } .orbc[data-o=running], .o-running { --c: var(--o-run); } .orbc[data-o=slow], .o-slow { --c: var(--o-slow); }
-.orbc[data-o=stopped], .o-stopped { --c: var(--o-stop); } .orbc[data-o=error], .o-error { --c: var(--o-err); } .orbc[data-o=idle], .o-idle { --c: var(--o-idle); }
-.nogl .orbc { border-radius: 50%; background: radial-gradient(circle at 34% 30%, rgba(255, 255, 255, .75) 0 8%, var(--c) 32%, color-mix(in srgb, var(--c) 45%, #000) 100%); }
+/* a state's colour, and (on a state icon) the name of its entrance: one per state, so a change of state restarts it */
+.o-working { --c: var(--o-work); --orb-in: orb-in-w; } .o-input { --c: var(--o-input); --orb-in: orb-in-i; } .o-blocked { --c: var(--o-block); --orb-in: orb-in-b; }
+.o-done { --c: var(--o-done); --orb-in: orb-in-d; } .o-running { --c: var(--o-run); --orb-in: orb-in-r; } .o-slow { --c: var(--o-slow); --orb-in: orb-in-s; }
+.o-stopped { --c: var(--o-stop); --orb-in: orb-in-x; } .o-error { --c: var(--o-err); --orb-in: orb-in-e; } .o-idle { --c: var(--o-idle); --orb-in: orb-in-z; }
+/* a state icon (orbHTML in lib.js): its SVG layers stacked in one square box. What moves is a whole layer, by transform
+   and opacity (the compositor's work, nothing per frame on the page); only the check's one draw-in is a stroke offset.
+   Timings: a new state scales in (.4 s); working: the arc turns every .9 s; needs input: the "?" swells 8% and its glow
+   ring breathes, every 2.2 s; blocked: a ring leaves the "!" diamond every 1.8 s; done: the check draws in (.5 s) and
+   rests; running: a ring ripples out of the dot every 2 s; slow: the hand turns once every 8 s; error: one shake
+   (.5 s), then fades to 70% and back every 2.8 s; idle: the ring breathes every 4.5 s; stopped: still.
+   prefers-reduced-motion: every icon still. */
+.orb { --s: 1.25rem; display: inline-grid; flex: 0 0 auto; width: var(--s); height: var(--s); color: var(--c, var(--o-idle)); vertical-align: middle;
+  animation: var(--orb-in) .4s cubic-bezier(.3, 1.45, .5, 1) both; }
+.orb.o10 { --s: 0.625rem; } .orb.o12 { --s: 0.75rem; } .orb.o13 { --s: 0.8125rem; } .orb.o14 { --s: 0.875rem; } .orb.o16 { --s: 1rem; }
+.orb.o18 { --s: 1.125rem; } .orb.o20 { --s: 1.25rem; } .orb.o22 { --s: 1.375rem; } .orb.o24 { --s: 1.5rem; } .orb.o28 { --s: 1.75rem; }
+.orb > svg { grid-area: 1 / 1; width: 100%; height: 100%; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.orb .orb-f { fill: currentColor; }
+.orb .orb-k { stroke: var(--orb-ink); stroke-width: 1.5; }
+.orb .orb-t { opacity: .26; }
+.orb .orb-bg { stroke: none; opacity: .17; }
+.orb .orb-ck { stroke-width: 1.75; stroke-dasharray: 1 2; animation: orb-draw .5s .05s cubic-bezier(.3, .7, .4, 1) both; }
+.orb > .orb-spin { animation: orb-turn .9s linear infinite; }
+.orb > .orb-tick { animation: orb-turn 8s linear infinite; }
+.orb > .orb-halo { stroke-width: 1.2; animation: orb-breathe 2.2s ease-in-out infinite; }
+.orb > .orb-beat { animation: orb-beat 2.2s ease-in-out infinite; }
+.orb > .orb-shake { animation: orb-shake .5s .1s ease-in-out both, orb-fade 2.8s .6s ease-in-out infinite; }
+.orb > .orb-idle { animation: orb-idle 4.5s ease-in-out infinite; }
+.o-blocked > .orb-halo { stroke-width: 1.4; animation: orb-ping 1.8s ease-out infinite; }
+.orb > .orb-rip { stroke-width: 1.2; animation: orb-ripple 2s cubic-bezier(.2, .6, .4, 1) infinite; }
+@keyframes orb-turn { to { transform: rotate(1turn); } }
+@keyframes orb-breathe { 0%, 100% { transform: scale(1); opacity: 0; } 50% { transform: scale(1.32); opacity: .55; } }
+@keyframes orb-ping { 0% { transform: scale(1); opacity: .85; } 100% { transform: scale(1.45); opacity: 0; } }
+@keyframes orb-ripple { 0% { transform: scale(.4); opacity: .95; } 100% { transform: scale(1.22); opacity: 0; } }
+@keyframes orb-draw { from { stroke-dashoffset: 1.05; } to { stroke-dashoffset: 0; } }
+@keyframes orb-beat { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.08); } }
+@keyframes orb-shake { 20% { transform: translateX(-14%); } 40% { transform: translateX(11%); } 60% { transform: translateX(-7%); } 80% { transform: translateX(3%); } }
+@keyframes orb-fade { 50% { opacity: .7; } }
+@keyframes orb-idle { 50% { opacity: .5; transform: scale(.86); } }
+@keyframes orb-in-w { from { opacity: 0; transform: scale(.4); } } @keyframes orb-in-i { from { opacity: 0; transform: scale(.4); } }
+@keyframes orb-in-b { from { opacity: 0; transform: scale(.4); } } @keyframes orb-in-d { from { opacity: 0; transform: scale(.4); } }
+@keyframes orb-in-r { from { opacity: 0; transform: scale(.4); } } @keyframes orb-in-s { from { opacity: 0; transform: scale(.4); } }
+@keyframes orb-in-x { from { opacity: 0; transform: scale(.4); } } @keyframes orb-in-e { from { opacity: 0; transform: scale(.4); } }
+@keyframes orb-in-z { from { opacity: 0; transform: scale(.4); } }
+@media (prefers-reduced-motion: reduce) {
+  .orb, .orb > svg, .orb .orb-ck { animation: none; }
+  .orb > .orb-halo { display: none; }
+  .orb > .orb-rip { opacity: .4; }
+}
 .k-agent { --k: var(--k-agent); } .k-service { --k: var(--k-service); } .k-shell { --k: var(--k-shell); }
 .dotk { width: 0.5rem; height: 0.5rem; border-radius: 0.1875rem; flex: 0 0 auto; display: inline-block; background: var(--k); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -1847,9 +1882,9 @@ kbd { display: inline-grid; place-items: center; min-width: 1.25rem; height: 1.2
 .tstrip-w.inbox-w::before { background: linear-gradient(90deg, var(--bg), transparent); }
 .tstrip-w.inbox-w::after { background: linear-gradient(270deg, var(--bg), transparent); }
 .ibx { flex: 0 0 min(20rem, 86%); scroll-snap-align: start; display: flex; flex-direction: column; gap: 0.5rem; padding: 0.75rem 0.875rem; border-radius: 0.8125rem; background: var(--surface); border: 1px solid var(--border); cursor: pointer; transition: border-color .12s; }
-.ibx.blocked { border-color: rgba(255, 210, 63, .5); background: linear-gradient(180deg, rgba(255, 210, 63, .08), transparent 70%), var(--surface); }
-.ibx.input { border-color: rgba(255, 159, 67, .45); background: linear-gradient(180deg, rgba(255, 159, 67, .07), transparent 70%), var(--surface); }
-.ibx:hover { border-color: rgba(255, 210, 63, .8); }
+.ibx.blocked { --c: var(--o-block); } .ibx.input { --c: var(--o-input); } /* the colour of its state icon */
+.ibx.blocked, .ibx.input { border-color: color-mix(in srgb, var(--c) 45%, transparent); background: linear-gradient(180deg, color-mix(in srgb, var(--c) 8%, transparent), transparent 70%), var(--surface); }
+.ibx:hover { border-color: color-mix(in srgb, var(--c, var(--warn)) 80%, transparent); }
 .ibx:focus-visible { outline: 0.125rem solid var(--focus); outline-offset: 0.125rem; }
 .ibx-h { display: flex; align-items: center; gap: 0.5625rem; min-width: 0; }
 .ibx-h b { font-size: 0.9062rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1979,7 +2014,7 @@ html:has(body.sorting) { overflow-anchor: none; } /* sessions moving above the s
 
 /* a pane: orb, name and what it is, use, quick actions; what it does underneath */
 .trow { grid-template-columns: 1.625rem minmax(0, 1fr) auto; gap: 0.1875rem 0.75rem; }
-.trow > .orbc { grid-row: 1 / 3; align-self: center; }
+.trow > .orb { grid-row: 1 / 3; align-self: center; }
 .trow.sel { background: var(--surface-2); box-shadow: inset 0.1875rem 0 0 var(--accent); }
 .trow .t { display: flex; align-items: center; min-width: 0; }
 .trow .t .nm { flex: 0 1 auto; min-width: 3ch; overflow: hidden; text-overflow: ellipsis; }
@@ -2007,7 +2042,7 @@ html:has(body.sorting) { overflow-anchor: none; } /* sessions moving above the s
 }
 @container main (max-width: 619px) {
   .trow { grid-template-columns: 1.625rem minmax(0, 1fr) auto; }
-  .trow > .orbc { grid-column: 1; grid-row: 1 / 3; }
+  .trow > .orb { grid-column: 1; grid-row: 1 / 3; }
   /* a phone: the name and its tags wrap, never cut short; the buttons get a line of their own under the status, ⋯ stays top right */
   .trow .t { grid-column: 2; grid-row: 1; flex-wrap: wrap; row-gap: 0.25rem; white-space: normal; overflow: visible; }
   .trow .t .nm { overflow: visible; overflow-wrap: anywhere; margin-right: 0.375rem; }
@@ -2048,7 +2083,7 @@ html:has(body.sorting) { overflow-anchor: none; } /* sessions moving above the s
 .pk-h .tt { min-width: 0; flex: 1; margin-left: 0.125rem; }
 .pk-h h2 { font-size: 1.0312rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pk-h .crumb { font: 500 0.7188rem "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 0.125rem; }
-.pk-h .orbc { margin: 0 0.25rem; }
+.pk-h .orb { margin: 0 0.25rem; }
 .pk-body { flex: 1; overflow-y: auto; padding: 1rem 1rem calc(1.5rem + env(safe-area-inset-bottom)); display: flex; flex-direction: column; gap: 1rem; overscroll-behavior: contain; }
 .pk-ask { display: flex; align-items: flex-start; gap: 0.625rem; padding: 0.625rem 0.75rem; border-radius: 0.75rem; background: color-mix(in srgb, var(--c) 12%, transparent); border: 1px solid color-mix(in srgb, var(--c) 40%, transparent); font-size: 0.8438rem; line-height: 1.45; }
 .tpeek .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr)); gap: 0.5rem; }
@@ -2360,10 +2395,6 @@ button.cmp:hover { color: var(--text); border-color: color-mix(in srgb, var(--au
   .nav-qi:focus-visible { outline: 0.125rem solid var(--focus); outline-offset: -0.125rem; }
   .nav-qi > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nav-qi em { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-style: normal; font-size: 0.6875rem; color: var(--faint); opacity: .7; }
-  .nq-dot { flex: 0 0 auto; width: 0.375rem; height: 0.375rem; border-radius: 50%; background: #525252; }
-  .nq-dot.busy { background: var(--busy); box-shadow: 0 0 0.375rem rgba(91, 141, 238, .6); }
-  .nq-dot.warn { background: var(--warn); }
-  .nq-dot.ok { background: var(--ok); }
   /* the machine: three small rings, value and what it is; collapsed, the rings stack under Resources' mark */
   .nav-kpi { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.25rem; margin: 0 0.25rem 0.25rem; padding: 0.5rem 0.25rem; border: 0; border-radius: 0.75rem; background: rgba(255, 255, 255, .025); color: var(--muted); cursor: pointer; }
   .nav-kpi:hover { background: rgba(255, 255, 255, .05); }
@@ -2715,6 +2746,7 @@ html.embed #update, html.embed #ntoasts, html.embed #notes { display: none !impo
 .spl-t:focus-within::before { box-shadow: 0 0 0 1px rgba(165, 176, 255, .45), 0 0 0 4px rgba(109, 124, 255, .12); }
 .spl-th { display: flex; align-items: center; gap: 0.5rem; height: 2.25rem; padding: 0 0.25rem 0 0.75rem; border-bottom: 1px solid rgba(255, 255, 255, .06); font-size: 0.8125rem; }
 .spl-tt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.spl-o { display: contents; }
 .spl-th em { font-style: normal; color: var(--faint); font-size: 0.75rem; white-space: nowrap; }
 .spl-t iframe { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--bg); }
 .spl-pick { position: absolute; right: 0.5rem; top: calc(100% + 0.5rem); z-index: 3; width: min(24rem, calc(100vw - 2rem)); padding: 0.375rem; border-radius: 1rem; background: var(--surface); box-shadow: 0 0 0 1px rgba(255, 255, 255, .09), 0 1.5rem 3rem -0.75rem rgba(0, 0, 0, .7); }

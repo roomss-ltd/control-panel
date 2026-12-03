@@ -100,7 +100,7 @@ function splitShow() {
     const t = document.createElement('div');
     t.className = 'spl-t';
     t.dataset.k = k;
-    t.innerHTML = `<div class="spl-th" title="Drag to move it"><i class="nq-dot"></i><span class="spl-tt"></span><em></em><span class="spacer"></span>` +
+    t.innerHTML = `<div class="spl-th" title="Drag to move it"><span class="spl-o"></span><span class="spl-tt"></span><em></em><span class="spacer"></span>` +
       `<button type="button" class="icon-btn ghost sm" data-spl-max title="Fill the screen with it">${ic('maximize')}</button>` +
       `<button type="button" class="icon-btn ghost sm" data-spl-solo title="Open it alone">${ic('arrow-up-right')}</button>` +
       `<button type="button" class="icon-btn ghost sm" data-spl-x title="Close this tile">${ic('xmark')}</button></div>` +
@@ -261,8 +261,8 @@ async function splitLabels() {
     const x = panes.find((p) => p.key === t.dataset.k);
     $('.spl-tt', t).textContent = x ? x.label : t.dataset.k;
     $('em', t).textContent = x ? x.session : '';
-    const st = x?.p.state || '';
-    $('.nq-dot', t).className = 'nq-dot ' + (['asking', 'waiting'].includes(st) ? 'warn' : ['working', 'background', 'stalled', 'running'].includes(st) ? 'busy' : '');
+    const o = $('.spl-o', t), h = x ? orbHTML(termState(x.p), 14) : ''; // set only when it changes: a turning icon keeps turning
+    if (o.dataset.h !== h) { o.innerHTML = h; o.dataset.h = h; }
   }
 }
 setInterval(() => { if (SPL.el && !SPL.el.hidden && !document.hidden) splitLabels(); }, 10000);

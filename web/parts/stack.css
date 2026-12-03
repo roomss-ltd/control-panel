@@ -45,9 +45,7 @@
 .stk-t tbody tr[aria-current="true"] { background: var(--surface-2); }
 .stk-t tbody tr:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .stk-svc { display: flex; align-items: center; gap: 0.5rem; color: var(--text); font-weight: 600; }
-.stk-st.stk-done { color: var(--ok); }
-.stk-st.stk-input, .stk-st.stk-slow { color: var(--warn); }
-.stk-st.stk-error { color: var(--bad); }
+.stk-st:is(.o-running, .o-working, .o-slow, .o-error) { color: var(--c); }
 .stk-t a { color: var(--au-blue); text-decoration: none; font: 0.75rem "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
 .stk-t a:hover { text-decoration: underline; }
 .stk-faint { color: var(--faint); font-size: 0.75rem; }

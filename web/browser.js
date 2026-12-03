@@ -1808,7 +1808,7 @@ async function brSendSheet({ text, title, files, preview, note }) {
   const near = (x) => (ag?.pane && x.session === ag.pane.session && x.p.id === ag.pane.pane ? 0 : 1);
   panes.sort((x, y) => near(x) - near(y));
   let pick = 0;
-  const dot = (p) => `<i class="br-dot ${p.state || ''}"></i>`;
+  const dot = (p) => orbHTML(termState(p), 12);
   const ok = await brDialog(`<div class="modal-h"><span class="modal-ic fm-ic-au">${icAu('direct-send')}</span><h2>${esc(title)}</h2></div>
     ${preview ? `<img class="br-prev" src="${preview}" alt="The annotated screenshot">` : ''}
     <div class="fm-agents">${panes.map((x, i) => `<button type="button" class="fm-ag${i === 0 ? ' on' : ''}" data-ag="${i}"><span class="fm-av">${ic('terminal-square')}</span><span class="fm-agb"><b>${dot(x.p)}${esc(x.label)}</b><span>${esc([x.session, x.p.agent?.title !== x.label && x.p.agent?.title, x.p.agent?.doing].filter(Boolean).join(' · '))}</span></span></button>`).join('')}</div>

@@ -1170,11 +1170,13 @@ async function askDelete(it) {
 
 
 // ---------- Terminals ----------
+// a pane's state in words, beside its state icon (orbHTML(termState(p))): the server's finer word (Background,
+// Stalled?…), except that an agent waiting on you says what it waits with, as its icon does (Done, Needs input, Blocked)
 const TSTATE = {
-  asking: ['warn', 'Needs answer'], waiting: ['wait', 'Waiting for you'], working: ['busy', 'Working'], background: ['busy', 'Background'],
-  stalled: ['bad', 'Stalled?'], idle: ['', 'Idle'], running: ['tool', 'Running'], stopped: ['warn', 'Stopped'],
-  stuck: ['bad', 'Stuck'], exited: ['', 'Exited'], unknown: ['', 'Unknown'], starting: ['', 'Starting'],
+  asking: 'Needs answer', working: 'Working', background: 'Background', stalled: 'Stalled?', idle: 'Idle', running: 'Running',
+  stopped: 'Stopped', stuck: 'Stuck', exited: 'Exited', unknown: 'Unknown', starting: 'Starting',
 };
+const stateWord = (p) => (p.state === 'waiting' ? ORB_STATES[termState(p)].label : TSTATE[p.state] || p.state || '');
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const splitKey = (k) => { const i = k.lastIndexOf(':'); return [k.slice(0, i), +k.slice(i + 1)]; };
 
@@ -1924,11 +1926,11 @@ function railHTML() {
     const rows = (s.tabs || []).flatMap((tb) => tb.panes.map((p) => {
       const key = s.name + ':' + p.id;
       const title = tb.panes.length > 1 ? `${tb.name} · ${p.title || 'pane ' + p.id}` : tb.name;
-      const [cls, label] = TSTATE[p.state] || ['', p.state];
+      const label = stateWord(p);
       if (q && ![title, s.name, label, p.git?.branch, p.agent?.title, p.proc].some((x) => String(x || '').toLowerCase().includes(q))) return '';
       const n = p.agent?.subagents?.length || 0;
       const desc = label + (p.git?.branch ? ' · ' + p.git.branch : '');
-      return `<button type="button" class="rl-i${key === D.key ? ' on' : ''}" data-go="${esc(key)}" title="${esc(title)}"><span class="dot ${cls} st-${esc(p.state)}"></span>` +
+      return `<button type="button" class="rl-i${key === D.key ? ' on' : ''}" data-go="${esc(key)}" title="${esc(title)}">${orbHTML(termState(p), 14, esc(label))}` +
         `<span class="rl-b"><span class="rl-t">${esc(title)}</span><span class="rl-d">${p.state === 'working' || p.state === 'background' ? shim(desc) : esc(desc)}</span></span>${n ? `<span class="rl-n" title="${plural(n, 'subagent')}">${n}</span>` : ''}</button>`;
     })).join('');
     return rows ? `<div class="rl-s">${ic('window2')}${esc(s.name)}</div>` + rows : '';
@@ -2566,9 +2568,9 @@ function renderDrawer() {
   setText($('#dr-title'), tb.panes.length > 1 ? (p.title || `pane ${p.id}`) : tb.name);
   const sub = whereChips(s, p);
   if ($('#dr-sub').dataset.html !== sub) { $('#dr-sub').innerHTML = sub; $('#dr-sub').dataset.html = sub; }
-  const [cls, label] = TSTATE[p.state] || ['', p.state];
-  setAttr($('#dr-pill'), 'class', 'pill ' + cls);
-  setText($('#dr-pill'), label);
+  const st = termState(p), stHTML = orbHTML(st, 14) + `<span>${esc(stateWord(p))}</span>`;
+  setAttr($('#dr-pill'), 'class', 'pill orb-pill o-' + st);
+  if ($('#dr-pill').dataset.html !== stHTML) { $('#dr-pill').innerHTML = stHTML; $('#dr-pill').dataset.html = stHTML; } // a running icon keeps turning
   const pr = $('#dr-prompt');
   const q = apQ(p);
   const sent = p.state === 'asking' && D.apSent?.key === D.key && Date.now() < D.apSent.until && (!q || q.sig === D.apSent.sig);
@@ -3885,7 +3887,10 @@ $('#modal').addEventListener('close', () => { pending = null; });
 // The server keeps the list (notes.go); the badge carries the newest id and the unread count. Notes that
 // arrive while the page is open also pop up as a toast you can click.
 const N = { latest: 0, list: [], seen: 0, shownSeen: 0, open: false };
-const BELL_IC = { done: 'check-circle-f', asking: 'help-circle', stalled: 'alert-triangle', ci: 'x-circle-f', disk: 'hard-drive', mem: 'ram' };
+// an agent's note wears the state icon of what happened to it (finished, asks, looks stuck); the others an icon of their own
+const NOTE_ST = { done: 'done', asking: 'input', stalled: 'slow' };
+const BELL_IC = { ci: 'x-circle-f', disk: 'hard-drive', mem: 'ram' };
+const noteIc = (x) => (NOTE_ST[x.kind] ? orbHTML(NOTE_ST[x.kind], 16) : ic(BELL_IC[x.kind] || 'bell', 'lv-' + x.level));
 async function loadNotes() {
   const r = await api('/api/notes').catch(() => ({}));
   if (r.status !== 200) return [];
@@ -3939,7 +3944,7 @@ function popup(body, go, bad) {
   while (box.children.length > 3) box.lastChild.remove();
 }
 function noteToast(x) {
-  popup(ic(BELL_IC[x.kind] || 'bell', 'lv-' + x.level) + `<span class="nt-b"><span class="nt-t">${esc(x.title)}</span>${x.body ? `<span class="nt-d">${esc(x.body)}</span>` : ''}</span>`, x.go);
+  popup(noteIc(x) + `<span class="nt-b"><span class="nt-t">${esc(x.title)}</span>${x.body ? `<span class="nt-d">${esc(x.body)}</span>` : ''}</span>`, x.go);
 }
 function renderNotes() {
   const box = $('#notes');
@@ -3947,7 +3952,7 @@ function renderNotes() {
   box.innerHTML = `<div class="nt-h"><b>Notifications</b>${unread ? `<span class="nt-c">${unread} new</span>` : ''}<span class="spacer"></span>` +
     `<button type="button" class="icon-btn sm ghost" data-ntclose aria-label="Close">${ic('xmark')}</button></div>` +
     (N.list.length ? `<div class="nt-list">${N.list.map((x) => `<button type="button" class="nt${x.id > N.shownSeen ? ' new' : ''}" data-ngo="${esc(x.go)}" data-nid="${x.id}">` +
-      `${ic(BELL_IC[x.kind] || 'bell', 'lv-' + x.level)}<span class="nt-b"><span class="nt-t">${esc(x.title)}</span>${x.body ? `<span class="nt-d">${esc(x.body)}</span>` : ''}</span>` +
+      `${noteIc(x)}<span class="nt-b"><span class="nt-t">${esc(x.title)}</span>${x.body ? `<span class="nt-d">${esc(x.body)}</span>` : ''}</span>` +
       `<span class="nt-time">${esc(noteAge(x.t))}</span></button>`).join('')}</div>`
       : `<div class="nt-empty">${ic('bell')}<span>Nothing yet. Agents finishing or waiting on you, failed CI jobs and alerts land here.</span></div>`);
 }
@@ -4058,8 +4063,7 @@ async function openJump() {
   KS.items = views;
   renderJump();
   KS.items = views.concat((await allPanes()).map((x) => {
-    const [, st] = TSTATE[x.p.state] || ['', x.p.state || ''];
-    return { key: x.key, label: x.label, sub: [x.session, st, x.p.git?.branch].filter(Boolean).join(' · '), cls: (TSTATE[x.p.state] || [''])[0] };
+    return { key: x.key, label: x.label, sub: [x.session, stateWord(x.p), x.p.git?.branch].filter(Boolean).join(' · '), st: termState(x.p) };
   }));
   renderJump();
 }
@@ -4070,9 +4074,10 @@ function jumpHits() {
 function renderJump() {
   const hits = jumpHits();
   KS.sel = Math.min(KS.sel, Math.max(0, hits.length - 1));
-  $('#jump-list').innerHTML = hits.map((x, i) => `<div class="jump-i${i === KS.sel ? ' on' : ''}" role="option" id="jump-${i}" aria-selected="${i === KS.sel}" data-ji="${i}">` +
-    `${x.view ? ic('arrow-up-right') : `<i class="dot ${x.cls || ''}"></i>`}<span class="jump-l">${esc(x.label)}</span><span class="jump-s">${esc(x.sub)}</span></div>`).join('') ||
-    '<div class="jump-none">Nothing by that name.</div>';
+  // morph, not innerHTML: typing re-renders the list, and a state icon kept in place keeps its animation
+  morph($('#jump-list'), hits.map((x, i) => `<div class="jump-i${i === KS.sel ? ' on' : ''}" role="option" id="jump-${i}" aria-selected="${i === KS.sel}" data-ji="${i}">` +
+    `${x.view ? ic('arrow-up-right') : orbHTML(x.st, 14)}<span class="jump-l">${esc(x.label)}</span><span class="jump-s">${esc(x.sub)}</span></div>`).join('') ||
+    '<div class="jump-none">Nothing by that name.</div>');
   $('#jump-q').setAttribute('aria-activedescendant', hits.length ? 'jump-' + KS.sel : '');
   $('#jump-list .on')?.scrollIntoView({ block: 'nearest' });
 }

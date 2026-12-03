@@ -531,6 +531,39 @@ function termState(p) {
   }
   return 'idle';
 }
+// ORB_STATES: how each state termState names is drawn, everywhere a pane's state shows (orbHTML). Shape, colour and
+// motion say it together, so no state rests on colour alone; the SOLID shapes are the ones that need you (Blocked,
+// Input, Error), so a glance down a list finds them. Each state is one or more 16x16 SVG layers stacked in one box:
+// a layer that moves is its own element (its class names the motion), so app.css (.orb) animates it with transforms
+// and opacity on the compositor, and stills every motion under prefers-reduced-motion. Classes inside a layer: orb-f
+// filled, orb-k the glyph cut out of a filled shape, orb-t a faint track, orb-ck the check that draws itself in once.
+// Every class is orb-prefixed: the page's own .spin, .t or .ck would otherwise reach inside the icon.
+const ORB_STATES = {
+  // agents: a turning arc while it works; a "?" disc that breathes when it needs an answer, a "!" diamond that sends
+  // out a ring when it can't go on without you; a check that draws itself in once it's done, then rests
+  working: { label: 'Working', svg: [['', '<circle class="orb-t" cx="8" cy="8" r="6"/>'], ['orb-spin', '<path d="M8 2a6 6 0 0 1 5.2 9"/>']] },
+  input: { label: 'Needs input', svg: [['orb-halo', '<circle cx="8" cy="8" r="6"/>'], ['orb-beat', '<circle class="orb-f" cx="8" cy="8" r="5.6"/><path class="orb-k" d="M6.3 6.3a1.75 1.75 0 1 1 2.5 1.6c-.5.25-.8.6-.8 1.1v.3M8 11.15h.01"/>']] },
+  blocked: { label: 'Blocked', svg: [['orb-halo', '<path d="M8 1.9 14.1 8 8 14.1 1.9 8Z"/>'], ['', '<path class="orb-f" d="M8 1.9 14.1 8 8 14.1 1.9 8Z"/><path class="orb-k" d="M8 5.3v3.3M8 10.9h.01"/>']] },
+  done: { label: 'Done', svg: [['', '<circle class="orb-f orb-bg" cx="8" cy="8" r="6.6"/><path class="orb-ck" pathLength="1" d="M5 8.3 7.1 10.4 11 6.1"/>']] },
+  // servers: a live ripple while it runs; a clock whose hand turns slowly when it's slow; a still stop square; a red
+  // cross that shakes once when it turns to an error, then pulses faintly
+  running: { label: 'Running', svg: [['orb-rip', '<circle cx="8" cy="8" r="6"/>'], ['', '<circle class="orb-f" cx="8" cy="8" r="2.3"/>']] },
+  slow: { label: 'Slow', svg: [['', '<circle cx="8" cy="8" r="6"/><path d="M8 8l2.2 1.3"/>'], ['orb-tick', '<path d="M8 8V4.5"/>']] },
+  stopped: { label: 'Stopped', svg: [['', '<rect class="orb-f" x="5" y="5" width="6" height="6" rx=".6"/>']] },
+  error: { label: 'Error', svg: [['orb-shake', '<circle class="orb-f" cx="8" cy="8" r="5.6"/><path class="orb-k" d="M6.1 6.1l3.8 3.8M9.9 6.1 6.1 9.9"/>']] },
+  // shells: a hollow dot at its prompt, breathing very slowly
+  idle: { label: 'Idle', svg: [['orb-idle', '<circle cx="8" cy="8" r="3.2"/>']] },
+};
+// orbHTML: the icon of a state, `size` CSS pixels across (a class, .o10 to .o28: no inline styles), labelled with the
+// state's words for a screen reader; `tip` (already escaped) is its tooltip. An <i>, not a <span>: rows style their
+// text spans (flex: 1, a text colour), which must not reach the icon. Same markup for the same state, so a morph
+// re-render leaves a running animation alone; a state that changes swaps the icon's classes, which scales the new
+// icon in (each state has its own entrance, so the change restarts it) and starts the new state's own motion.
+function orbHTML(k, size = 20, tip = '') {
+  const s = ORB_STATES[k], label = s ? s.label : esc(k);
+  return `<i class="orb o${size} o-${s ? k : 'idle'}" role="img" aria-label="${label}" title="${tip || label}">` +
+    (s || ORB_STATES.idle).svg.map(([c, d]) => `<svg${c ? ` class="${c}"` : ''} viewBox="0 0 16 16" aria-hidden="true">${d}</svg>`).join('') + '</i>';
+}
 // termPurpose: a session's type, from what runs in it: servers make it Infra, agents in ~/repos Product, agents in
 // ~/projects Tooling. [label, why] — the why is the tag's tooltip.
 function termPurpose(panes) {
@@ -542,4 +575,4 @@ function termPurpose(panes) {
   return ['', ''];
 }
 
-if (typeof module === 'object') module.exports = { keepOrder, ansiSegments, md, mdInline, esc, PALETTE, keyBytes, ctrlChar, b64utf8, splitUploads, hl, splitTurns, scrolledOff, pendingQueue, termLineKind, mainDir, EFF, effCenter, effPlateau, effShellGeom, effShellPath, clampN, easeOut3, stillPending, fitScreen, groupNotes, ddMatch, sessionSlug, termKind, askOf, termState, termPurpose, normPath };
+if (typeof module === 'object') module.exports = { keepOrder, ansiSegments, md, mdInline, esc, PALETTE, keyBytes, ctrlChar, b64utf8, splitUploads, hl, splitTurns, scrolledOff, pendingQueue, termLineKind, mainDir, EFF, effCenter, effPlateau, effShellGeom, effShellPath, clampN, easeOut3, stillPending, fitScreen, groupNotes, ddMatch, sessionSlug, termKind, askOf, termState, ORB_STATES, orbHTML, termPurpose, normPath };

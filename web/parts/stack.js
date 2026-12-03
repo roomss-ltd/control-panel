@@ -24,12 +24,12 @@
   const sumId = $('.stk-id', sheet), sumFig = $('.stk-fig', sheet), tw = $('.stk-tw', sheet), tb = $('tbody', tw), logsEl = $('.stk-logs', sheet);
 
   // put sets an element's HTML only when it changed. A poll then leaves a focused row or link, a text selection and a
-  // drawing orb alone: the uptime moves at every poll, so rewriting the whole sheet would reset all three every 3 s.
+  // state icon's animation alone: the uptime moves at every poll, so rewriting the whole sheet would reset all three every 3 s.
   const put = (el, html) => { if (el.dataset.sig !== html) { el.innerHTML = html; el.dataset.sig = html; } };
 
-  // an orb from orbs.js (it draws every canvas.orbc it finds), labelled in our words rather than the orb state's
-  const orb = (o, label) => `<canvas class="orbc o13" data-o="${o}" role="img" aria-label="${esc(label)}" title="${esc(label)}"></canvas>`;
-  const rowOrb = (c) => (c.health === 'unhealthy' ? 'error' : c.state === 'running' ? (c.health === 'starting' ? 'input' : 'done')
+  // a state icon (orbHTML, lib.js) with our words as its tooltip; a container's state in the panel's state language
+  const orb = (o, label) => orbHTML(o, 13, esc(label));
+  const rowOrb = (c) => (c.health === 'unhealthy' ? 'error' : c.state === 'running' ? (c.health === 'starting' ? 'working' : 'running')
     : c.state === 'restarting' ? 'slow' : c.state === 'paused' ? 'idle' : 'stopped');
   const openKey = (root) => 'stack.open:' + root;
 
@@ -81,10 +81,10 @@
       const word = all ? 'All running' : d.running ? 'Partly running' : 'Down';
       cls = 'up';
       // the name in its own span, so a long one is cut short and the counts always show
-      html = orb(all ? 'done' : d.running ? 'input' : 'stopped', word) + `<span class="stk-n">${esc(d.project || 'stack')}</span> <span>· ${d.running}/${d.total} up</span>`;
+      html = orb(all ? 'running' : d.running ? 'slow' : 'stopped', word) + `<span class="stk-n">${esc(d.project || 'stack')}</span> <span>· ${d.running}/${d.total} up</span>`;
       tip = `${d.project || 'stack'} · ${word.toLowerCase()} · ${ST.open ? 'hide' : 'show'} its containers`;
     }
-    put(chip, html); // the orb keeps drawing undisturbed
+    put(chip, html); // an unchanged icon keeps its animation
     chip.className = 'stk-chip ' + cls;
     chip.title = tip;
     if (cls === 'up') { chip.setAttribute('aria-expanded', String(ST.open)); chip.removeAttribute('aria-disabled'); }
@@ -114,7 +114,7 @@
     return [
       ['', `<span class="stk-svc">${orb(rowOrb(c), state)}${esc(c.service || c.name)}</span>`],
       ['stk-img', `<span title="${esc(c.image)}">${esc(c.image)}</span>`],
-      ['stk-st stk-' + rowOrb(c), esc(state)],
+      ['stk-st o-' + rowOrb(c), esc(state)],
       ['stk-up', `<span title="${esc(c.status)}">${esc(uptime(c))}</span>`], // a fixed width: a stop's long status doesn't shift the table
       ['num', run ? fmtPct(c.cpu) : '–'],
       ['num', run ? `<span title="of ${fmtB(c.memLimit)}">${fmtB(c.memUsage)}</span>` : '–'],
