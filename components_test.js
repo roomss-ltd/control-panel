@@ -222,6 +222,26 @@ test('the <details> pass folds, with components and files inside', () => {
   assert.match(h, /<details class="ai-det"><summary>More<\/summary><div class="md">.*<figure class="cpc cpc-pick".*<a class="ai-file" href="\/api\/ai\/file\?path=%2Ftmp%2Ff\.csv".*<\/details>/s);
 });
 
+test('error card: Ask Claude to fix ends an error that ends in a colon with one full stop, not ":."', () => {
+  const c = CPC.errorCard('demo', [{ path: '', msg: 'Parse error on line 2:' }], '', claude);
+  assert.match(c, /didn&#39;t draw: Parse error on line 2\. Send it again/);
+});
+
+test('CPC.paths: the files a message\'s components show, resolved as they do; html bodies, bad JSON and plain code give none', () => {
+  const t = 'Here:\n```cp:demo\n{"files":[{"path":"out/a.pdf"},{"path":"~/b.mp3"}]}\n```\n```cp:demo\n{"path":"/tmp/c.html"}\n```\n' +
+    '```cp:note\n{"path":"/x.pdf"}\n```\n```cp:demo\n{bad\n```\n```json\n{"path":"/y.pdf"}\n```';
+  assert.deepStrictEqual(CPC.paths(t, '/r'), ['/r/out/a.pdf', '/srv/home/b.mp3', '/tmp/c.html']);
+  assert.deepStrictEqual(CPC.paths('report.pdf, no components', '/r'), []);
+});
+
+test('CPC.md: the Claude chat\'s [text](path) links open the file; J.A.R.V.I.S keeps its own file cards', () => {
+  const c = CPC.md('See [report](out/report.pdf), [line](web/app.js#L42) and [docs](https://example.com/d).', claude, { files: false });
+  assert.match(c, /<a class="md-file" data-openfile="out\/report\.pdf" role="link" tabindex="0">report<\/a>/);
+  assert.match(c, /data-openfile="web\/app\.js#L42"/);
+  assert.match(c, /<a href="https:\/\/example\.com\/d" target="_blank"/);
+  assert.doesNotMatch(CPC.md('See [report](out/report.pdf).', jarvis, {}), /data-openfile/);
+});
+
 test('CPC.abs: ~, absolute, and relative to the chat\'s repository', () => {
   assert.strictEqual(CPC.abs('~/x/y.md'), '/srv/home/x/y.md');
   assert.strictEqual(CPC.abs('/etc/hosts', { cwd: '/r' }), '/etc/hosts');

@@ -20,9 +20,24 @@ const asRaw = (p, review) => '/api/fs/raw?path=' + encodeURIComponent(p) + (revi
 const AS_TOOLS = [['pin', 'comment', 'Comment: click anywhere on the page'], ['hl', 'pen', 'Highlight: select text, say what to change'],
   ['pen', 'brush', 'Draw'], ['arrow', 'arrow-up-right', 'Arrow'], ['box', 'br-rect', 'Box'], ['text', 'text', 'Text on the page']];
 
+// asKeepPress: a panel opening beside a chat narrows it, its messages rewrap taller and the scroll would leave the
+// block the owner just pressed (a snap's "Open beside chat", a file card) off screen: once the layout settles, and
+// again after the components above it have refitted (a card's zoom, a snap's frame height), it is brought back into
+// view. Only a press of the last second counts: a page that opens by itself (an artefact's auto-open) moves nothing.
+let asPress = { el: null, t: 0 };
+if (typeof document === 'object') document.addEventListener('pointerdown', (e) => { asPress = { el: e.target, t: performance.now() }; }, true); // node --test loads this file too
+function asKeepPress() {
+  const el = performance.now() - asPress.t < 1000 && asPress.el?.closest?.('.drawer, main');
+  if (!el) return;
+  const at = asPress.el.closest('figure.cpc, .fcard') || asPress.el, back = () => at.isConnected && at.scrollIntoView({ block: 'nearest' });
+  requestAnimationFrame(back);
+  setTimeout(back, 400);
+}
+
 // ctx: {kind: 'pane', key, session, pane} | {kind: 'main'}
 function artSide(path, title, ctx) {
   if (window.SIDETABS?.art(path, title, ctx)) return; // a pane chat's page opens as a tab beside it (web/parts/sidetabs.js)
+  asKeepPress();
   let el = $('#art-side');
   if (!el) {
     document.body.insertAdjacentHTML('beforeend', `<aside id="art-side" class="art-side" aria-label="Artefact"><div class="as-grip" role="separator" aria-orientation="vertical" aria-label="Drag to resize; double-click to reset" title="Drag to resize · double-click to reset"></div><button type="button" class="as-strip" data-as="show" title="Show the artefact" aria-label="Show the artefact">${ic('angle-left')}<span></span></button><header class="as-h"></header><div class="as-tools" role="toolbar" aria-label="Annotate"></div><div class="as-list" hidden></div><div class="as-body"></div></aside>`);

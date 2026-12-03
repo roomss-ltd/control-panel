@@ -14,7 +14,7 @@ globalThis.ic = (n) => `<svg class="i"><use href="#i-${n}"/></svg>`;
 globalThis.ago = () => '5m ago';
 globalThis.richPill = (v) => (/^(ok|failed)$/.test(v) ? `<span class="pill">${v}</span>` : null);
 globalThis.RICH_COLORS = ['#7aa2ff', '#2dd4bf', '#bc8cff', '#34d399', '#f472b6', '#fbbf24', '#60a5fa', '#fb7185'];
-const { deepMerge, alpha, chartConfig } = require('./web/parts/comp-rich.js');
+const { deepMerge, alpha, chartConfig, mermaidErr } = require('./web/parts/comp-rich.js');
 const PARTS = new Map(globalThis.CPC_PARTS);
 
 const NAMES = ['buttons', 'table', 'params', 'ratemodel', 'rates', 'asset', 'chart', 'mermaid', 'card'];
@@ -172,4 +172,33 @@ test('model data never injects an attribute or a javascript: target (buttons and
   const a = PARTS.get('asset').render({ name: 'n', actions: [{ label: 'w', url: 'https://example.com' }, { label: 'p', open: 'pane:s:1' }] }, {});
   assert.match(a, /data-cpc-open="url:https:\/\/example.com"/);
   assert.match(a, /data-cpc-open="pane:s:1"/);
+});
+
+test('polarArea gets the themed radial scale with its tick labels off (no light boxes over the wedges); pie none', () => {
+  const r = chartConfig({ type: 'polarArea', labels: ['a', 'b', 'c'], datasets: [{ data: [3, 2, 1] }] }).options.scales.r;
+  assert.strictEqual(r.ticks.display, false);
+  assert.strictEqual(r.grid.color, 'rgba(255,255,255,.07)');
+  assert.deepStrictEqual(chartConfig({ type: 'pie', labels: ['a'], datasets: [{ data: [1] }] }).options.scales, {});
+});
+
+test('mermaidErr: one line with where it stopped and what it expected, no pointer line, no trailing colon', () => {
+  const e = new Error("Parse error on line 2:\ngraph TD    A-->B-->-\n-----------------^\nExpecting 'SEMI', 'NEWLINE', got 'MINUS'");
+  assert.strictEqual(mermaidErr(e), "Parse error on line 2: near “graph TD    A-->B-->-”: Expecting 'SEMI', 'NEWLINE', got 'MINUS'");
+  assert.strictEqual(mermaidErr(new Error('No diagram type detected')), 'No diagram type detected');
+  assert.ok(mermaidErr(new Error('x\n' + 'y'.repeat(500))).length <= 300);
+});
+
+test('table: an empty cell in a number column sits right like the numbers; in a text column left', () => {
+  const h = PARTS.get('table').render({ columns: ['Week', 'Change', { key: 'n', type: 'number' }], rows: [['W1', null, null], ['W2', '+12%', 3], ['', '−4%', 5]] }, {});
+  const tds = [...h.matchAll(/<td class="([^"]*)" data-v="([^"]*)">/g)].map((m) => m[1]);
+  assert.deepStrictEqual(tds, ['', 'num', 'num', '', 'num', 'num', '', 'num', 'num']);
+});
+
+test('ratemodel: the current point is a dot on the curve (with a drop line), its label beside it', () => {
+  const h = PARTS.get('ratemodel').render({ points: [[0, 0], [50, 10], [100, 20]], current: { x: 50, label: 'Now' } }, {});
+  const [, cx, cy] = /<circle cx="([\d.]+)" cy="([\d.]+)"/.exec(h);
+  assert.strictEqual(+cx, 300);
+  assert.strictEqual(+cy, 170); // halfway up a straight line: y 0..20 maps to 310..30
+  assert.match(h, new RegExp(`<line x1="300" y1="170" x2="300" y2="310"`));
+  assert.match(h, /<text x="290" y="160"[^>]*text-anchor="end">Now<\/text>/);
 });

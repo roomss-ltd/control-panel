@@ -293,7 +293,7 @@ let RICH_LOCAL;
     const line = (e) => (e.path ? e.path + ': ' : '') + e.msg;
     const items = errors.slice(0, 3).map((e) => `<li>${e.path ? `<code>${esc(e.path)}</code>: ` : ''}${esc(e.msg)}</li>`).join('') +
       (errors.length > 3 ? `<li class="cpc-more">and ${errors.length - 3} more</li>` : '');
-    const ask = `The cp:${name} block above didn't draw: ${errors.slice(0, 8).map(line).join('; ').slice(0, 1500)}. Send it again, corrected.`;
+    const ask = `The cp:${name} block above didn't draw: ${errors.slice(0, 8).map(line).join('; ').slice(0, 1500).replace(/[\s:;.]+$/, '')}. Send it again, corrected.`;
     return `<figure class="cpc cpc-err" data-cpc="${esc(name)}" data-cpc-done><div class="cpc-err-h">⚠ ${esc(title)} didn't draw</div><ul class="cpc-err-l">${items}</ul>` +
       `<details class="cpc-err-src"><summary>Show source</summary><pre><code>${esc(src)}</code></pre></details>` +
       (ctx.chat === 'claude' ? `<button type="button" class="btn sm cpc-fix" data-cpc-send="${esc(ask)}">Ask Claude to fix</button>` : '') + '</figure>';
@@ -316,7 +316,21 @@ let RICH_LOCAL;
       });
       s = links(s, refs);
     }
-    return fill(md(s));
+    return fill(md(s, { files: ctx.chat === 'claude' })); // the Claude chat's [x](path) links open the file (lib.js mdInline)
+  }
+  // paths: the files a message's components show (a cp:file's, a cp:artifact's, a cp:code's path), resolved as the
+  // components resolve them, so the chat leaves them out of its automatic file cards under the message
+  function paths(text, cwd) {
+    text = String(text ?? '');
+    if (!text.includes('cp:')) return [];
+    const out = [];
+    for (const b of fences(text, 'claude').blocks) {
+      if (SPECS.get(b.name)?.body !== 'json') continue; // a snap's HTML is no path
+      let j;
+      try { j = JSON.parse(b.body); } catch { continue; }
+      for (const f of [j, ...(Array.isArray(j?.files) ? j.files : [])]) if (typeof f?.path === 'string') out.push(abs(f.path, { cwd }));
+    }
+    return out;
   }
 
   // ---- the DOM stage ----
@@ -511,7 +525,7 @@ let RICH_LOCAL;
     enhance(root, ctx);
   }
 
-  const CPC = { load, part, md: cpcMd, enhance, keep, validate, errorCard, claudeCtx, jarvisCtx, abs, gallery };
+  const CPC = { load, part, md: cpcMd, enhance, keep, validate, errorCard, claudeCtx, jarvisCtx, abs, gallery, paths };
   W.CPC = CPC;
   load(W.CPC_SPECS);
   // parts push [name, impl] onto window.CPC_PARTS in any order: what's queued registers now, a later push at once

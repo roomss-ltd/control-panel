@@ -1628,7 +1628,13 @@ function chatHTML(p, c = D) {
       if (it.k === 'tool' && it.name === 'Write' && it.path && PRODUCT.test(it.path) && !res.get(it.id)?.err) made.add(it.path);
       for (const p of it.files || []) made.add(p);
     }
-    if (made.size) { h += fileCards([...made], c.qs); for (const p of made) changed.delete(p); }
+    if (made.size) { // less what the turn's components already show (a cp:file's cards, a cp:artifact's page): one card per file
+      const cwd = CPC.claudeCtx().cwd; // as the components resolve their relative paths when they mount
+      const own = new Set([...t.work, t.final].flatMap((i) => (items[i]?.k === 'text' ? CPC.paths(items[i].text, cwd) : [])));
+      const cards = [...made].filter((p) => !own.has(p));
+      if (cards.length) h += fileCards(cards);
+      for (const p of made) changed.delete(p);
+    }
     if (changed.size) h += changesCard(changed);
     for (const g of groupNotes(items, t.notes)) h += g.events ? eventGroupHTML(g, items) : noteHTML(items[g.i], fresh(g.i));
     if (t.worked >= 0 && !t.work.length && t.final < 0) h += noteHTML(items[t.worked], fresh(t.worked)); // no fold line to carry it, no reply to say what it did
@@ -3311,8 +3317,8 @@ function closeFilesPanel() {
 }
 
 // a file opens as a full overlay over the chat or terminal, in the Files viewers (web/parts/viewer.js); an HTML page
-// beside the chat, to mark up
-function openFile(path) { return cpOpenFile(path); }
+// beside the chat, to mark up. A path may end in #L<line> (a markdown file link, as Claude Code writes them).
+function openFile(path) { const m = /^(.+?)#L(\d+)(?:-\d+)?$/.exec(path); return m ? cpOpenFile(m[1], { line: +m[2] }) : cpOpenFile(path); }
 function closePreview() {
   // the viewer's own teardown (a PDF's document, a sheet's worker, an editor); unsaved edits it keeps, and false
   // keeps the pane open (a code editor's)
@@ -3460,7 +3466,7 @@ async function loadEarlier() {
 }
 const moreObs = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadEarlier(); }, { root: $('#dr-body'), rootMargin: '600px 0px 0px 0px' });
 
-$('#dr-body').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.fcard')) openFile(e.target.dataset.openfile); });
+$('#dr-body').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('.fcard, .md-file')) openFile(e.target.dataset.openfile); });
 for (const el of [$('#dr-body'), $('#sa-body')]) el.addEventListener('toggle', (e) => {
   const id = e.target.dataset?.id;
   if (!id) return;
