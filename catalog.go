@@ -63,6 +63,9 @@ type cpcSchema struct {
 	Ref         string                `json:"$ref"`
 	Defs        map[string]*cpcSchema `json:"$defs"`
 	Description string                `json:"description"`
+	MinItems    int                   `json:"minItems"`
+	MaxItems    int                   `json:"maxItems"`
+	MaxLength   int                   `json:"maxLength"`
 }
 
 // cpcProps are a schema's properties in the order the spec wrote them (a map would sort them).
@@ -348,7 +351,11 @@ func cpcFields(b *strings.Builder, s0, root *cpcSchema) {
 	if len(s.Properties) > 0 {
 		cpcProperties(b, s, root, "", "", true)
 	} else if it := cpcDeref(s.Items, root); it != nil {
-		fmt.Fprintf(b, "- the body is an array of %s\n", cpcPlural(cpcType(it, root)))
+		fmt.Fprintf(b, "- the body is an array of %s", cpcPlural(cpcType(it, root)))
+		if l := cpcLimits(s); l != "" {
+			fmt.Fprintf(b, " (%s)", l)
+		}
+		b.WriteString("\n")
 		if obj := cpcObject(it, root); obj != nil {
 			cpcProperties(b, obj, root, "[].", "  ", false)
 		}
@@ -388,6 +395,9 @@ func cpcProperties(b *strings.Builder, s, root *cpcSchema, prefix, indent string
 		if slices.Contains(s.Required, p.name) {
 			t += ", required"
 		}
+		if l := cpcLimits(ps); l != "" {
+			t += ", " + l
+		}
 		fmt.Fprintf(b, "%s- %s%s (%s)", indent, prefix, p.name, t)
 		if d := cmp.Or(p.s.Description, ps.Description); d != "" {
 			b.WriteString(" — " + d)
@@ -404,6 +414,31 @@ func cpcProperties(b *strings.Builder, s, root *cpcSchema, prefix, indent string
 			}
 		}
 	}
+}
+
+// cpcLimits says how many items or characters a value may hold ("2-3 items", "at most 4 items", "up to 160
+// characters"), so the model meets the cap in the skill rather than in an error card. minLength is left out: the
+// specs only use it to refuse an empty string.
+func cpcLimits(s *cpcSchema) string {
+	items := func(n int) string {
+		if n == 1 {
+			return "1 item"
+		}
+		return fmt.Sprintf("%d items", n)
+	}
+	switch {
+	case s.MinItems > 0 && s.MinItems == s.MaxItems:
+		return "exactly " + items(s.MaxItems)
+	case s.MinItems > 0 && s.MaxItems > 0:
+		return fmt.Sprintf("%d-%d items", s.MinItems, s.MaxItems)
+	case s.MaxItems > 0:
+		return "at most " + items(s.MaxItems)
+	case s.MinItems > 0:
+		return "at least " + items(s.MinItems)
+	case s.MaxLength > 0:
+		return fmt.Sprintf("up to %d characters", s.MaxLength)
+	}
+	return ""
 }
 
 // cpcForm names one form of a oneOf/anyOf: by the field whose const picks it (`When card is "metric-card"`), else

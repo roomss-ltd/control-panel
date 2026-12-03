@@ -174,7 +174,7 @@ let RICH_LOCAL;
     : t === 'object' ? kindOf(v) === 'object' : t === 'array' ? Array.isArray(v) : t === 'null' ? v === null : typeof v === t);
   const same = (a, b) => a === b || (typeof a === 'object' && typeof b === 'object' && JSON.stringify(a) === JSON.stringify(b));
   const shown = (x) => (typeof x === 'string' ? x : JSON.stringify(x));
-  const listed = (a) => a.slice(0, 8).map(shown).join(', ') + (a.length > 8 ? ', …' : '');
+  const listed = (a) => a.slice(0, 12).map(shown).join(', ') + (a.length > 12 ? ', …' : ''); // whole up to 12: the fix request carries it to the model
   const at = (p, k) => (typeof k === 'number' ? `${p}[${k}]` : p ? `${p}.${k}` : k);
   const deref = (s, root) => { for (let n = 0; s?.$ref && n < 20; n++) s = root.$defs?.[/^#\/\$defs\/(.+)$/.exec(s.$ref)?.[1]]; return s; };
 

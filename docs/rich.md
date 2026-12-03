@@ -37,8 +37,9 @@ The parts only use the registry's action attributes; no element carries a `data-
 - The parts check these in code even though the specs carry the same rules as `pattern`s: a renderer stays safe
   when it is handed data that was never validated.
 - "Other", or a button with nothing to send, becomes `data-cpc-focus`: it focuses the composer.
-- In J.A.R.V.I.S, once the owner has replied (`ctx.reply`), a buttons group is spent and the matching button is
-  marked chosen. The Claude chat has no `reply`, so its buttons stay live.
+- Once the owner has replied (`ctx.reply`), a buttons group is spent and the matching button is marked chosen. In
+  J.A.R.V.I.S the reply is the owner's next message; in the Claude chat it is the first message after the turn, or
+  one still on its way (queued or being sent), so a second press never sends the answer twice.
 - Table `pane` cells open that chat with `data-cpc-open="pane:…"`.
 
 ## Where the specs differ from DESIGN.md §2.10
@@ -65,6 +66,18 @@ The parts only use the registry's action attributes; no element carries a `data-
   one bar instead of a pile of pills.
 - **`color` on a pie, doughnut or polarArea is ignored**: the slices keep the palette and their dark separators
   (one colour made one undivided disc). To colour the slices, pass `backgroundColor` as an array; it passes through.
+- **One value per label.** On a line, bar, pie, doughnut, radar or polarArea chart with `labels`, a dataset of
+  numbers (null for a gap) must hold one per label: `chartConfig` throws "datasets[1].data has 2 values but labels
+  has 3", so the error card shows instead of an empty slot. The spec types `data` items as a number, an object, an
+  array (Chart.js's floating bars) or null, so a word such as "one hundred" fails validation.
+- **Venn `areas` are each region's own count**: how many are in exactly those sets and in no other (the rule of
+  `chartjs-chart-venn`, which `sets` also follows). The spec's description says so with a worked example, and the
+  fourth chart example uses `areas`.
+- **The palette** (`RICH_COLORS`) has no near-twins on the dark theme: orange `#fb923c` and lime `#a3e635` replace a
+  green beside the teal and a second blue.
+- **`params` with 3 or 4 gauges** wraps them two to a row; only each row's right-hand gauge has the divider.
+- **`rates` draws a shape, not values**: no axes, no point values, and its range tabs are labels. Its spec's "Avoid"
+  sends a series the owner must read point by point to `chart`.
 - **`polarArea`** draws: the old renderer lower-cased the type, which Chart.js does not know.
 - **Narrow chats** (a phone, a split drawer): a card keeps its own fixed width and is scaled down (CSS `zoom`) to
   the chat's width, refitted when the chat resizes, instead of being squeezed, centred past the left edge or

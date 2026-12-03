@@ -33,7 +33,7 @@ test('type: names, arrays of names, integer against number', () => {
 
 test('enum and const', () => {
   assert.deepStrictEqual(msgs({ enum: ['line', 'bar', 'pie'] }, 'area'), ['must be one of line, bar, pie']);
-  assert.match(msgs({ enum: [1, 2, 3, 4, 5, 6, 7, 8, 9] }, 0)[0], /^must be one of 1, 2, 3, 4, 5, 6, 7, 8, …$/);
+  assert.match(msgs({ enum: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13] }, 0)[0], /^must be one of 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, …$/);
   assert.deepStrictEqual(msgs({ const: 'a' }, 'b'), ['must be "a"']);
   assert.deepStrictEqual(msgs({ const: { x: 1 } }, { x: 1 }), []);
 });
