@@ -26,7 +26,7 @@
     }
   },
   "examples": [
-    {"path": "internal/billing/invoice.go", "lines": "40-72", "note": "The rounding now happens once, after the tax is added."},
-    {"path": "web/app.js", "lines": "12"}
+    {"path": "web/app.js", "lines": "15-22", "note": "fmtB is the one place a byte count turns into KB, MB or GB."},
+    {"path": "go.mod"}
   ]
 }

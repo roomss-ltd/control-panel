@@ -1,4 +1,4 @@
-// The code editor beside a chat (DESIGN.md 7.8). CODE.open(host, path, {line, ctx, readOnly, onClose}) puts an
+// The code editor beside a chat (DESIGN.md 7.8). CODE.open(host, path, {line, ctx, readOnly, onClose, focus}) puts an
 // editable CodeMirror editor for one file in host: Save (⌘S) with a conflict bar when the file changed on disk, live
 // reload while it is on screen, a merge view to accept or reject an agent's edit, and a toolbar on a selection that
 // asks the chat about those lines, asks it to edit them, or comments on them (CODE.ask, the one routing function).
@@ -7,13 +7,15 @@
 {
   const FENCE_LANG = { py: 'python', rb: 'ruby', rs: 'rust', kt: 'kotlin', kts: 'kotlin', cs: 'csharp', sh: 'bash', zsh: 'bash',
     md: 'markdown', yml: 'yaml', h: 'c', hpp: 'cpp', cc: 'cpp', mjs: 'js', cjs: 'js' };
+  const NAME_LANG = { makefile: 'makefile', dockerfile: 'dockerfile', '.bashrc': 'bash', '.zshrc': 'bash', '.profile': 'bash' };
   const SPAN_DEFAULT = 60, SPAN_MAX = 400; // cp:code with no lines shows the first 60; any span stops at 400 lines
 
-  // codeLang: the markdown fence language for a file name ("x.py" → "python"), or "" when it has no extension.
+  // codeLang: the markdown fence language for a file name ("x.py" → "python", "Makefile" → "makefile"), "text" when
+  // nothing names one: never "", so the path is always the fence's second word.
   const codeLang = (path) => {
     const n = String(path).split('/').pop().toLowerCase(), i = n.lastIndexOf('.');
     const x = i > 0 ? n.slice(i + 1) : '';
-    return FENCE_LANG[x] || x;
+    return FENCE_LANG[x] || x || NAME_LANG[n] || 'text';
   };
 
   // codeLines reads a span "40-72" (or "40", or nothing) into {from, to}: 1-based, in order, at most SPAN_MAX lines.
@@ -55,8 +57,8 @@
   const codeAskPrompt = (anchor, question, cwd, home) => {
     const rel = codeRel(anchor.path, cwd, home), q = String(question).trim();
     if (!anchor.quote) return `About ${lineSpan(anchor)} of ${rel}: ${q}`;
-    const f = codeFence(anchor.quote), lang = codeLang(anchor.path);
-    return `${f}${lang}${lang ? ' ' : ''}${rel}:L${anchor.from}-${anchor.to}\n${anchor.quote}\n${f}\n${q}`;
+    const f = codeFence(anchor.quote);
+    return `${f}${codeLang(anchor.path)} ${rel}:L${anchor.from}-${anchor.to}\n${anchor.quote}\n${f}\n${q}`;
   };
 
   // codeEditPrompt is the chat message for Edit: change only those lines, as the owner described.
@@ -75,7 +77,7 @@
     return { from: i, to: a.length - j, insert: b.slice(i, b.length - j) };
   };
 
-  const pure = { codeLang, codeLines, codeAbs, codeRel, codeFence, codeAskPrompt, codeEditPrompt, codeSpan, SPAN_MAX };
+  const pure = { codeLang, codeLines, codeAbs, codeRel, codeFence, codeAskPrompt, codeEditPrompt, codeSpan };
   if (typeof module === 'object' && module.exports) module.exports = pure;
 
   if (typeof window === 'object') {
@@ -85,13 +87,21 @@
     const raw = (p) => `/api/fs/raw?path=${encodeURIComponent(p)}`;
 
     // readFile: the text and version (X-Mtime) of a file, never from the browser's cache (a 1-second Last-Modified
-    // would hand back a stale copy of a file written twice in a second).
+    // would hand back a stale copy of a file written twice in a second). The text has \n line ends, as the editor
+    // does; enc(text) puts back the file's own (CRLF when every line had one) and its BOM, for writing it.
     async function readFile(p) {
       const r = await fetch(raw(p) + '&head=' + READ_MAX, { credentials: 'same-origin', cache: 'no-store' });
       if (r.status !== 200) throw new Error((await r.json().catch(() => ({}))).error || `Error ${r.status}`);
-      const buf = new Uint8Array(await r.arrayBuffer());
+      const buf = new Uint8Array(await r.arrayBuffer()), cut = +(r.headers.get('X-Total') || 0) > buf.length;
       if (buf.subarray(0, 8000).includes(0)) throw new Error('Binary file: no editor');
-      return { text: new TextDecoder().decode(buf), mtime: +r.headers.get('X-Mtime') || 0, cut: +(r.headers.get('X-Total') || 0) > buf.length };
+      let text;
+      try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { // saved, each bad byte would become U+FFFD
+        if (!cut) throw new Error('Not UTF-8 text: no editor');
+        text = new TextDecoder().decode(buf); // the 4 MB cut can split a character; a cut file is read-only anyway
+      }
+      const bom = buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf ? '\ufeff' : ''; // the decoder drops it
+      const crlf = text.includes('\r\n') && !/(^|[^\r])\n/.test(text); // a mixed file is saved with \n, as Files does
+      return { text: text.replace(/\r\n?/g, '\n'), mtime: +r.headers.get('X-Mtime') || 0, cut, enc: (t) => bom + (crlf ? t.replace(/\n/g, '\r\n') : t) };
     }
     async function diskMtime(p) {
       const r = await fetch(raw(p), { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' }).catch(() => null);
@@ -101,7 +111,7 @@
     // open: the editor, in host. Returns {close(), dirty(), reveal(line)}.
     function open(host, path, opts = {}) {
       const ctx = opts.ctx || {}, abs = codeAbs(path, ctx.cwd);
-      const st = { ed: null, mtime: 0, base: '', ro: !!opts.readOnly, mode: '', armed: null, old: '', disk: null, closed: false, busy: false, polling: false, gone: 0, timer: 0, sel: null };
+      const st = { ed: null, mtime: 0, base: '', enc: (t) => t, ro: !!opts.readOnly, mode: '', armed: null, old: null, disk: null, closed: false, busy: false, polling: false, gone: 0, timer: 0, sel: null, line: opts.line };
       host.innerHTML = `<div class="code-ed"><div class="code-h">${ic('document-code')}` +
         `<span class="code-p" title="${esc(full(abs))}">${esc(codeRel(abs, ctx.cwd, home()))}</span><i class="code-dot" title="Unsaved changes"></i><span class="code-m"></span>` +
         `<button type="button" class="btn sm primary code-save" data-c="save" disabled>Save<kbd>⌘S</kbd></button>` +
@@ -125,8 +135,13 @@
       };
       const CONFLICT_ACTS = (diff) => `<button type="button" class="btn sm" data-c="${diff ? 'hidediff' : 'diff'}">${diff ? 'Hide diff' : 'Show diff'}</button>` +
         '<button type="button" class="btn sm" data-c="reload">Reload</button><button type="button" class="btn sm danger" data-c="overwrite">Overwrite</button>';
+      // An Edit stays armed only while its bar (with Cancel) shows: whatever replaces it disarms, so a later change on
+      // disk is never shown as the agent's edit to reject. An edit under review is read-only: typing there would be
+      // lost to Reject, which writes the old text back.
       function bar(kind, why = st.why) {
         st.bar = kind;
+        if (kind !== 'wait') st.armed = null;
+        st.ed?.readOnly(st.ro || kind === 'edit');
         barEl.hidden = !kind;
         barEl.className = 'code-bar' + (kind ? ' code-bar-' + kind : '');
         if (kind === 'conflict') { st.why = why; barEl.innerHTML = BARS[st.mode === 'diff' ? 'diff' : why]() + CONFLICT_ACTS(st.mode === 'diff'); } else if (kind) barEl.innerHTML = BARS[kind]();
@@ -146,14 +161,14 @@
         v.dispatch({ changes: c });
         v.scrollDOM.scrollTop = top;
       }
-      const took = (disk) => { st.mtime = disk.mtime; st.base = disk.text; st.ed.clean(); paint(); };
+      const took = (disk) => { st.mtime = disk.mtime; st.base = disk.text; st.enc = disk.enc; st.ed.clean(); paint(); };
 
       async function save(force) {
         if (!st.ed || st.ro || st.busy) return;
         const text = st.ed.text();
         st.busy = true;
         try {
-          const r = await fetch(`/api/fs/file?path=${encodeURIComponent(abs)}&mtime=${st.mtime || 0}${force ? '&force=1' : ''}`, { method: 'PUT', credentials: 'same-origin', body: text });
+          const r = await fetch(`/api/fs/file?path=${encodeURIComponent(abs)}&mtime=${st.mtime || 0}${force ? '&force=1' : ''}`, { method: 'PUT', credentials: 'same-origin', body: st.enc(text) });
           const j = await r.json().catch(() => ({}));
           if (r.status === 409) { st.disk = null; return bar('conflict', 'save'); }
           if (r.status !== 200) return toast(j.error || `Save failed (${r.status})`, true);
@@ -182,11 +197,10 @@
         }
         if (st.armed) {
           const at = codeSpan(st.base, disk.text).from;
-          st.old = st.base;
-          st.armed = null;
+          st.old = { text: st.base, enc: st.enc }; // Reject writes it back as it was, line ends and all
           replace(disk.text);
           took(disk);
-          merge('edit', st.old);
+          merge('edit', st.old.text);
           st.ed.reveal(st.ed.view.state.doc.lineAt(at).number); // the cursor to the first change: the old selection would hide the colours
           return bar('edit');
         }
@@ -233,10 +247,10 @@
         if (st.sel?.input) return; // typing a question: the toolbar stays as it is
         const s = v.state.selection.main;
         if (s.empty || !v.hasFocus || !(canSend() || window.BTW)) return selHide();
-        const a = anchorOf(v), dirty = st.ed.dirty();
+        const a = anchorOf(v), no = st.ro ? 'Read-only' : st.bar === 'edit' ? 'Accept or reject the edit first' : st.ed.dirty() ? 'Save first: the edit is made on disk' : '';
         st.sel = { a };
         selEl.innerHTML = (canSend() ? `<button type="button" data-c="ask">${ic('chat-round-dots')}Ask</button>` +
-          `<button type="button" data-c="edit"${dirty || st.ro ? ' disabled title="Save first: the edit is made on disk"' : ''}>${ic('wand-sparkle')}Edit</button>` : '') +
+          `<button type="button" data-c="edit"${no ? ` disabled title="${no}"` : ''}>${ic('wand-sparkle')}Edit</button>` : '') +
           (window.BTW ? `<button type="button" data-c="comment">${ic('comment')}Comment</button>` : '') +
           `<span class="code-sl">${a.from === a.to ? 'L' + a.from : `L${a.from}–${a.to}`}</span>`;
         selEl.hidden = false;
@@ -268,7 +282,7 @@
         save: () => save(false), overwrite: () => save(true),
         files: async () => { // Files reads the disk: unsaved edits are saved first (a refused save stays here, with its bar)
           if (st.ed?.dirty()) { await save(false); if (st.ed?.dirty()) return; }
-          const p = full(abs), line = st.ed ? st.ed.view.state.doc.lineAt(st.ed.view.state.selection.main.head).number : opts.line;
+          const p = full(abs), line = st.ed ? st.ed.view.state.doc.lineAt(st.ed.view.state.selection.main.head).number : st.line;
           close(); // before the page changes: the host's overlay goes and the poll stops
           setView('files');
           setTimeout(() => { fmOpen(p, { pin: true }); if (line > 1) fmGoLine(p, line); }, 300);
@@ -280,16 +294,16 @@
         reload: async () => { const d = await readFile(abs).catch((e) => toast(e.message, true)); if (!d) return; merge(''); replace(d.text); took(d); st.disk = null; bar(''); },
         diff: async () => { const d = st.disk || await readFile(abs).catch(() => null); if (!d) return; st.disk = d; merge('diff', d.text); bar('conflict'); },
         hidediff: () => { merge(''); bar('conflict'); },
-        unarm: () => { st.armed = null; bar(''); },
+        unarm: () => bar(''),
         accept: () => { merge(''); bar(''); },
         reject: async () => { // the old content back on disk, with the version check
-          const r = await fetch(`/api/fs/file?path=${encodeURIComponent(abs)}&mtime=${st.mtime}`, { method: 'PUT', credentials: 'same-origin', body: st.old });
+          const r = await fetch(`/api/fs/file?path=${encodeURIComponent(abs)}&mtime=${st.mtime}`, { method: 'PUT', credentials: 'same-origin', body: st.old.enc(st.old.text) });
           const j = await r.json().catch(() => ({}));
           if (r.status === 409) { merge(''); bar(''); return toast('Not rejected: the file changed again on disk', true); } // the poll reloads it
           if (r.status !== 200) return toast(j.error || `Reject failed (${r.status})`, true);
           merge('');
-          replace(st.old);
-          took({ text: st.old, mtime: j.mtime });
+          replace(st.old.text);
+          took({ ...st.old, mtime: j.mtime });
           bar('');
         },
         ask: () => selInput('ask'), edit: () => selInput('edit'), go: () => send(),
@@ -321,13 +335,14 @@
           st.ed = CM.editor(box, { doc: d.text, name: abs, readOnly: st.ro, detectIndent: true, onChange: paint, onSave: () => save(false), onSelect: selShow });
           took(d);
           st.ed.view.scrollDOM.addEventListener('scroll', () => { if (!selEl.hidden) place(); }, { passive: true });
-          if (opts.line) st.ed.reveal(opts.line);
+          if (st.line) st.ed.reveal(st.line);
+          if (opts.focus) st.ed.view.focus();
           st.timer = setTimeout(tick, POLL_MS);
         } catch (e) {
           box.innerHTML = `<div class="code-err">${ic('alert-triangle')}<span>${esc(e.message || String(e))}</span></div>`;
         }
       })();
-      return { close, dirty: () => !!st.ed?.dirty(), reveal: (n) => st.ed?.reveal(n) };
+      return { close, dirty: () => !!st.ed?.dirty(), reveal: (n) => (st.ed ? st.ed.reveal(n) : (st.line = n)) }; // before the load: kept for it
     }
 
     // ask routes a selection action: Ask and Edit go to the chat as a message, Comment opens a btw thread (when the
@@ -339,6 +354,6 @@
       return ctx?.send?.(msg);
     }
 
-    window.CODE = { open, ask, lines: codeLines, abs: codeAbs, rel: (p, cwd) => codeRel(p, cwd, home()), lang: codeLang };
+    window.CODE = { open, ask, lines: codeLines, abs: codeAbs, rel: (p, cwd) => codeRel(p, cwd, home()) };
   }
 }

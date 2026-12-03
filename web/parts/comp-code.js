@@ -19,9 +19,11 @@
     d.className = 'code-dlg';
     d.innerHTML = '<div></div>';
     document.body.append(d);
-    const ed = window.CODE.open(d.firstChild, path, { line, ctx, onClose: () => { d.close(); d.remove(); } });
+    const ed = window.CODE.open(d.firstChild, path, { line, ctx, focus: true, onClose: () => { d.close(); d.remove(); } });
     d.addEventListener('cancel', (e) => { e.preventDefault(); d.querySelector('[data-c="close"]')?.click(); }); // Esc: the editor's close (asks when unsaved)
+    d.tabIndex = -1;
     d.showModal();
+    d.focus(); // not the header's first button (an Enter there would leave for Files); the editor takes it once loaded
     return ed;
   }
 
@@ -39,6 +41,7 @@
       el.querySelector('.cpcc-open').addEventListener('click', () => openEditor(path, from, ctx));
       let mtime = 0;
       const read = async () => {
+        if (!/^[/~]/.test(path)) throw new Error(`${data.path} is relative, and this chat has no repository to find it in`); // the server would answer 400
         const r = await fetch(`/api/fs/raw?path=${encodeURIComponent(path)}&head=${READ_MAX}`, { credentials: 'same-origin', cache: 'no-store' });
         if (r.status === 404) throw new Error(`no file at ${data.path}`);
         if (r.status !== 200) throw new Error((await r.json().catch(() => ({}))).error || `can't read ${data.path} (${r.status})`);

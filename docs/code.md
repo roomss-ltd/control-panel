@@ -19,15 +19,18 @@ colours. There is no Format action (it would need a formatter per language on th
 | `scripts/vendor/cm-entry.js` | the CodeMirror bundle's source: languages, theme, minimap, merge view |
 | `code_test.js` | `node --test code_test.js`: span parsing, paths and the Ask and Edit prompts |
 
-## `CODE.open(host, path, {line, ctx, readOnly, onClose})`
+## `CODE.open(host, path, {line, ctx, readOnly, onClose, focus})`
 
 Returns `{close(), dirty(), reveal(line)}`. `path` may be absolute, `~/…`, or relative to `ctx.cwd` (the pane's
 repository). The editor fills `host`, which should give it a height. The editor has its own header with a close
 button that empties `host`; a host with a header of its own (the files task's viewer) passes `onClose` to take that
-down too.
+down too. `focus: true` puts the cursor in the editor once the file has loaded (the `cp:code` overlay does).
+`reveal(line)` called before the file has loaded is kept and applied when it has.
 
 - **Reading.** Through `GET /api/fs/raw`, keeping its `X-Mtime` as the version. A file over 4 MB opens read-only on
-  its first 4 MB. A binary file shows a message instead.
+  its first 4 MB. A binary file, or one that is not UTF-8 (a Latin-1 file, say), shows a message instead: decoded
+  anyway, every byte it could not read would be saved back as U+FFFD. A file whose every line ends in CRLF is saved
+  with CRLF, and a UTF-8 BOM is kept; a file with mixed line ends is saved with LF, as the Files editor does.
 - **Header.** The path relative to the repository, a dot while there are unsaved changes, Save (⌘S), Open in
   Files (at the cursor's line), Copy path, and close. Closing with unsaved changes asks: Save and close, Discard
   or Cancel. Open in Files saves unsaved changes first (Files reads the disk), and stays put if the save is
@@ -41,8 +44,9 @@ down too.
   and keeps the owner's text.
 - **Reviewing an edit.** After the owner sends an Edit, the editor waits for the file to change. The change then
   shows as a unified merge view (`@codemirror/merge`): red is what the file was, green what it is now. Accept
-  keeps it; Reject writes the old text back with the version check. Saving while the edit is under review ends
-  the review: the saved text is the owner's answer, and Reject would undo their own lines too.
+  keeps it; Reject writes the old text back with the version check (line ends and BOM as they were). While the
+  edit is under review the editor is read-only, so Reject can never throw away typing; Edit is off until it is
+  accepted or rejected.
 - **Display.** Tabs and indentation as in the file (Enter and Tab indent the way the file does: tabs, or its
   2, 4 or 8 spaces; this is `CM.editor`'s opt-in `detectIndent`, so the Files editor indents as before), no soft
   wrap, line numbers, folding, search (⌘F), bracket matching, and the minimap: the file
@@ -64,7 +68,8 @@ Selecting text shows a small toolbar at the selection, naming the lines (`L41–
   Why round only once?
   ````
 
-  A span of more than 400 lines is named instead of quoted.
+  The fence's first word is always a language (`makefile`, `dockerfile`, or `text` when nothing names one), so the
+  path is always the second. A span of more than 400 lines is named instead of quoted.
 - **Edit** opens an instruction box. Enter sends `Edit only lines 41-44 of internal/billing/invoice.go: <the
   instruction>. Change nothing else.` and the editor waits for the change (see Reviewing an edit). Edit is off
   while the editor has unsaved changes, because the agent edits the file on disk.
@@ -82,11 +87,12 @@ whoever carries it out.
 
 ````
 ```cp:code
-{"path": "internal/billing/invoice.go", "lines": "40-72", "note": "The rounding now happens once, after tax."}
+{"path": "web/app.js", "lines": "15-22", "note": "fmtB is the one place a byte count turns into KB, MB or GB."}
 ```
 ````
 
-- `path` (required): absolute, `~/…`, or relative to the repository the agent works in.
+- `path` (required): absolute, `~/…`, or relative to the repository the agent works in. J.A.R.V.I.S has no
+  repository, so a relative path there is an error card (without asking the server).
 - `lines`: `"40-72"` or `"40"`; by default the first 60 lines; never more than 400.
 - `note`: a sentence shown above the code.
 - `open`: also open the file in the editor beside the chat, once per block.
@@ -96,9 +102,10 @@ and reads it again when the file changes while the card is on screen (every 2 s,
 editor** opens the file at the span's first line beside the chat (`cpOpenFile`, from the files task), or in an
 overlay when that is not on the page. A file that cannot be read becomes the registry's error card.
 
-The spec's examples name files in an agent's repository (`internal/billing/invoice.go`), as a real block would, so
-`CPC.gallery` shows them as "no file at …" error cards wherever those files don't exist: that is by design, not a
-broken example. A broken example fails validation instead (a schema error, not a missing file).
+The spec's examples name files of this repository (`web/app.js`, `go.mod`), relative to it as a real block would
+be. So `CPC.gallery` draws them in a drawer whose pane works in a control-panel checkout; in J.A.R.V.I.S (no
+repository) they are error cards with no request made, and in a drawer on another folder they are "no file at …"
+error cards, which the browser also logs as a 404.
 
 ## Limits
 
@@ -106,7 +113,9 @@ broken example. A broken example fails validation instead (a schema error, not a
   and `/tmp`.
 - A file written twice within the same millisecond keeps one version number; the second write is noticed only
   with the next change.
-- Edit arms the merge view for the next change on disk, whoever makes it. Cancel in the waiting bar disarms it.
+- Edit arms the merge view for the next change on disk, whoever makes it, and only while its waiting bar shows:
+  Cancel disarms it, and so does anything that replaces the bar (the conflict bar, when the change arrives while
+  the editor has unsaved changes; the close question).
 - The browser logs a 409 (a save refused because the file changed) and a 404 (a `cp:code` file that does not
   exist) as console errors of their own; the panel's code raises none.
 

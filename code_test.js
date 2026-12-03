@@ -35,8 +35,10 @@ test('codeLang names the fence language by extension', () => {
   assert.strictEqual(C.codeLang('x.py'), 'python');
   assert.strictEqual(C.codeLang('Main.KT'), 'kotlin');
   assert.strictEqual(C.codeLang('include/x.hpp'), 'cpp');
-  assert.strictEqual(C.codeLang('Makefile'), '');
-  assert.strictEqual(C.codeLang('.bashrc'), '');
+  assert.strictEqual(C.codeLang('Makefile'), 'makefile');
+  assert.strictEqual(C.codeLang('docker/Dockerfile'), 'dockerfile');
+  assert.strictEqual(C.codeLang('.bashrc'), 'bash');
+  assert.strictEqual(C.codeLang('LICENSE'), 'text'); // never "": the path must stay the fence's second word
 });
 
 const anchor = { path: '/home/owner/repo/internal/pay.go', from: 12, to: 14, quote: 'func a() {\n\treturn 1\n}' };
@@ -56,7 +58,8 @@ test('codeAskPrompt fences code that holds a fence with more backticks', () => {
 test('codeAskPrompt names a span too long to quote instead of quoting it', () => {
   assert.strictEqual(C.codeAskPrompt({ ...anchor, from: 1, to: 900, quote: '' }, 'summarise', '/home/owner/repo', '/home/owner'),
     'About lines 1-900 of internal/pay.go: summarise');
-  assert.strictEqual(C.codeAskPrompt({ path: '/x/Makefile', from: 2, to: 2, quote: 'all:' }, 'what?', '/x', ''), '```Makefile:L2-2\nall:\n```\nwhat?');
+  assert.strictEqual(C.codeAskPrompt({ path: '/x/Makefile', from: 2, to: 2, quote: 'all:' }, 'what?', '/x', ''), '```makefile Makefile:L2-2\nall:\n```\nwhat?');
+  assert.strictEqual(C.codeAskPrompt({ path: '/x/NOTES', from: 1, to: 1, quote: 'hi' }, 'what?', '/x', ''), '```text NOTES:L1-1\nhi\n```\nwhat?');
 });
 
 test('codeEditPrompt limits the edit to the lines and asks for nothing else', () => {
