@@ -110,7 +110,8 @@ changes size (a row opened, an email frame sized, a narrower pane). A run card's
 row per case that opens to the full case. Once it has ended, failed cases come first.
 
 **Run card** (`kind: "run"`): a white card as wide as the pane, with Timeline and Memory views and a button that opens
-it in a large view above the chat. The header carries the counts (done, running, open, not started, failed) and an
+it in a large view: a tab of the side panel in a pane chat, a dialog above the chat in J.A.R.V.I.S. Closing the tab
+brings the card back into the chat. The header carries the counts (done, running, open, not started, failed) and an
 overview (run time, tasks, the base source's rows and tokens, reads per source, memory rows). Timeline: the numbered
 steps (icon, answer, time from the start), then a lane per task, under its step and indented by depth, with a bar per
 run and a blue "now" line. A step's answer (`detail`) is shown whole, one line per line the writer wrote. A lane opens to its runs (model, time, reply, error, turns and calls) and its queries.

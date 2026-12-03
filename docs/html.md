@@ -8,7 +8,7 @@ blocks, specs in `web/components/`, renderers in `web/parts/`).
 |---|---|
 | `web/components/snap.json`, `web/parts/comp-snap.js` | `cp:snap`: raw HTML drawn in the chat |
 | `web/components/artifact.json`, `web/parts/comp-artifact.js` | `cp:artifact` (bare `artifact` in J.A.R.V.I.S): a card for a page to review |
-| `web/artside.js` | the artefact panel beside the chat: tools, saves, the live watch, sending marks to the chat |
+| `web/artside.js` | the artefact panel beside the chat: tools, saves, the live watch, sending marks to the chat; in a pane chat it is a tab of the side panel (`web/parts/sidetabs.js`) |
 | `web/review.js` | the layer inside the page (`/api/fs/raw?review=1`): pins, highlights, drawings, replies, Ask |
 | `web/parts/html.css` | the two cards' styles |
 | `html_test.js` | `node --test html_test.js`: the three-way merge and the snap's doctype handling |
@@ -42,7 +42,8 @@ blocks, specs in `web/components/`, renderers in `web/parts/`).
   (`document.compatMode === 'CSS1Compat'`), or first in a fragment. The panel takes the message only from that
   frame's own window and sets the height, up to 1200 px; `height=` fixes it instead (120–2000).
 - **Header.** The title, **Open beside chat** (the artefact panel, comments on, through `artSide(path, title,
-  ctx.side)`), **Copy HTML** and **Full screen** (an overlay with the same frame; Esc or its Close button, with an Esc hint beside it, closes it).
+  ctx.side)`: a tab of the side panel in a pane chat), **Copy HTML** and **Full screen** (an overlay with the same
+  frame; Esc or its Close button, with an Esc hint beside it, closes it).
 
 ## Artefact card
 
@@ -53,8 +54,8 @@ blocks, specs in `web/components/`, renderers in `web/parts/`).
 - The card shows the title, `by`, "updated N min ago", the comment count (the marks in `<page>.comments.json`), the
   note, the path, a preview at 25 % (`pointer-events:none`) and **Open**. The page's folder listing gives its time
   and whether it has a marks file, so a page without marks costs no failing request.
-- **Open** puts the page beside the chat (`artSide`, with `ctx.side`: the pane in a Claude chat, Main in
-  J.A.R.V.I.S). A path that is not HTML goes through the registry's `ctx.open('file:<path>')`: `window.cpOpenFile`
+- **Open** puts the page beside the chat (`artSide`, with `ctx.side`: the pane in a Claude chat, where it opens
+  as a tab of the side panel; Main in J.A.R.V.I.S). A path that is not HTML goes through the registry's `ctx.open('file:<path>')`: `window.cpOpenFile`
   when it exists, else the Files page.
 - **Auto-open**: once per path (remembered in this browser, `localStorage` `cpcArtOpened`, the last 200), when the
   message is under a minute old and its chat is on screen. "The message's time" is the item behind the message:
@@ -68,7 +69,11 @@ blocks, specs in `web/components/`, renderers in `web/parts/`).
 ## The artefact panel: replies, safe saves, live comments, Ask
 
 `artSide(path, title, ctx)` opens a page beside the chat it belongs to. `ctx` is `{kind:'pane', key, session,
-pane}` or `{kind:'main'}` (the old `thread` kind is gone with the threads). Leave that chat and the panel closes.
+pane}` or `{kind:'main'}`. In a pane chat the page is a tab of the side panel
+([FEATURES.md](FEATURES.md#the-side-panel-beside-a-chat)): leave the chat and its tabs hide with it; come back and
+the page reloads at the scroll it had, its marks read again from the marks file. One artefact page is live at a
+time, so switching to another artefact tab reloads it the same way. In J.A.R.V.I.S the panel stands alone, and
+leaving J.A.R.V.I.S closes it.
 
 **Marks** (`<page>.comments.json`, `{page, saved_at, comments:[mark]}`):
 

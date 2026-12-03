@@ -42,16 +42,13 @@ The parts only use the registry's action attributes; no element carries a `data-
   one still on its way (queued or being sent), so a second press never sends the answer twice.
 - Table `pane` cells open that chat with `data-cpc-open="pane:…"`.
 
-## Where the specs differ from DESIGN.md §2.10
+## Patterns in the specs
 
 - `buttons` `open` and `asset` `actions[].open` take the pattern
   `^(pane:|file:|page:|control:|url:(https?://|/hermes/(?!.*(\.\.|%2[eE])))|(res|ci|term|files|browser|ai)$)`.
-  §2.10's buttons pattern accepted any `url:` payload, and the asset `open` had no pattern.
-- `buttons` `url` and `asset` `actions[].url` take `^(https?://|/hermes/(?!.*(\.\.|%2[eE])))` (§2.10: no dot-dot
-  rule, and no pattern at all on the asset's `url`).
-- `asset` `meta[].logo` takes a boolean **or** a string, where §2.10 says string: any true value draws the small
-  diamond (the renderer never drew the text), so `true` is the natural spelling, and a string from a model that
-  follows §2.10 still validates.
+- `buttons` `url` and `asset` `actions[].url` take `^(https?://|/hermes/(?!.*(\.\.|%2[eE])))`.
+- `asset` `meta[].logo` takes a boolean **or** a string: any true value draws the small diamond (the renderer never
+  draws the text), so `true` is the natural spelling, and a string still validates.
 
 ## What changed on the way
 
@@ -102,8 +99,8 @@ The parts only use the registry's action attributes; no element carries a `data-
   (`style:'x" onmouseover=…'`, `javascript:` and `//host` targets on buttons and asset actions: no attribute, no
   such target, a disabled button), and that each of the nine specs parses and has every spec field. Validating every example against its schema is the registry's
   `components_test.js`.
-- The screenshots called every part directly with each spec example (the wave-1 harness in `DESIGN.md` §3.1), in a
-  host inside `#ai` and in a pane chat's drawer.
+- `CPC.gallery(root, ctx)` draws every spec's examples and a broken body per spec, in `#ai` or in a pane chat's
+  drawer: the quickest visual check.
 
 ## Limits
 

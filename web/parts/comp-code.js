@@ -1,4 +1,4 @@
-// cp:code (DESIGN.md 2.10): a span of a file, read from disk with the chat's code colours, line numbers and the
+// cp:code (docs/code.md): a span of a file, read from disk with the chat's code colours, line numbers and the
 // agent's note, re-read while on screen when the file changes, with Open in editor (code.js). Registered through
 // window.CPC_PARTS, which works with or without the component registry on the page.
 'use strict';

@@ -1,12 +1,13 @@
 'use strict';
 
 // viewer.js: window.cpOpenFile(path, {line, ctx}) opens any file a chat hands over (a file card, an edited file's
-// path, cp:file, a file: link). In a pane chat it shows in the drawer's preview pane (#dr-preview) with the Files
-// viewers (files.js fmView1: PDF, Word, sheets, slides, images incl. HEIC, audio, video, Markdown, CSV); text and
-// code go to the editor (CODE.open when the code part is loaded, else fmView1's CodeMirror); an HTML page opens
-// beside the chat (artSide) to mark up, except in a split-view tile, where it stays in the pane so the page's
-// comment relay (app.js) keeps working. With no chat open, the file opens on the Files page. Esc, the × or another
-// file asks first over unsaved edits. Any other way out (switching chats, closing the drawer, back, a nav click: app.js
+// path, cp:file, a file: link). In a pane chat it opens as a tab of the side panel (sidetabs.js SIDETABS.file): the
+// Files viewers (files.js fmView1: PDF, Word, sheets, slides, images incl. HEIC, audio, video, Markdown, CSV), or the
+// editor for text and code (CODE.open when the code part is loaded, else fmView1's CodeMirror); an HTML page opens
+// beside the chat (artSide) to mark up. In a split-view tile (no side panel) it shows in the drawer's preview pane
+// (#dr-preview) with the same viewers, an HTML page too, so the page's comment relay (app.js) keeps working. With no
+// chat open, the file opens on the Files page. In the preview pane, Esc, the × or another file asks first over
+// unsaved edits. Any other way out (switching chats, closing the drawer, back, a nav click: app.js
 // closePreview) never loses them: a Files viewer's tab moves to the Files page as it stands, and a code editor
 // (CODE) with unsaved edits stays open over the chat.
 {

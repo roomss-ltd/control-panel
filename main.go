@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-// main parses the flags, then either runs the set-pin subcommand or starts the panel: the background loops,
+// main parses the flags, then runs the set-pin or btw-hook subcommand, or starts the panel: the background loops,
 // the optional agent API listener and the main web listener (loopback only).
 func main() {
 	home, _ := os.UserHomeDir()

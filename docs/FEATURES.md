@@ -15,6 +15,7 @@ page by name, `j`/`k` step through terminals, `n` opens notifications.
 - [Terminals and agent panes](#terminals-and-agent-panes)
 - [Claude and Codex agents](#claude-and-codex-agents)
 - [Components in the chats](#components-in-the-chats)
+- [The side panel beside a chat](#the-side-panel-beside-a-chat)
 - [Side threads on comments (btw)](#side-threads-on-comments-btw)
 - [The local Docker stack in a chat](#the-local-docker-stack-in-a-chat)
 - [Browser](#browser)
@@ -73,8 +74,8 @@ What the Terminals page and J.A.R.V.I.S lost with the feature page and threads: 
   `{"sessions": {"<session>": {"agents": {"<session>:<pane>": {"todos": [{"content", "status", "activeForm"}], "t": <ms>}}}}}`,
   `status` being `pending`, `in_progress` or `completed`, and `t` when the list was written.
 - The pane drawer also offers: the **skills** the agent can run (`skills.go`: project, user and plugin skills and
-  commands), the **files** the session wrote or handed over (`artifacts.go`, from its transcript; each opens in the
-  viewer beside the chat, [files.md](files.md)), the checkout's **Docker stack**
+  commands), the **files** the session wrote or handed over (`artifacts.go`, from its transcript; each opens as a
+  tab in the [side panel](#the-side-panel-beside-a-chat), [files.md](files.md)), the checkout's **Docker stack**
   ([below](#the-local-docker-stack-in-a-chat)), a **PR card**
   (`pr.go`) and where a merged change is deployed (`ship.go`, from GitHub deployments), and a diff size
   (lines added and removed by its edit tools).
@@ -93,8 +94,13 @@ status plugin's files), `skills.go`.
 
 **How it works.** See [ARCHITECTURE.md](ARCHITECTURE.md#agents-status-and-transcripts). Codex has no transcript the
 panel can read directly, so `codex.go` copies its rollout into a Claude-format file as it grows and everything
-downstream treats it as a Claude chat. The model shown is what the latest real reply ran on, never a default;
-a Codex model can be switched from the page (`POST /api/pane/codexmodel`).
+downstream treats it as a Claude chat. The model shown is what the latest real reply ran on, never a default.
+
+The chat's header has a **model menu** (`MODELS` and `renderModels` in `web/app.js`): the model pill opens a list
+of models and an effort slider. For a Claude it lists Opus 5.5, Fable 5.2, Sonnet 5.5 and Haiku 5.5, with effort
+from low to max; a pick is sent to the pane as Claude Code's own `/model <id>` or `/effort <level>`, like a typed
+message, so a switch asked for mid-turn applies when the turn ends. For a Codex it lists Codex's models and levels,
+and the panel drives Codex's own picker (`POST /api/pane/codexmodel`).
 
 **Needs.** The `claude` and/or `codex` CLIs installed and used in zellij panes; the panel only observes.
 Optional: a status-line script that writes `~/.cache/claude-statusline/<session>.json` for exact cost and window.
@@ -114,26 +120,64 @@ message that carries a component stays in view after the fold.
 | `artifact` | a page handed over for review: it opens beside the chat to highlight, pin, draw and comment on, with replies on the page | [html.md](html.md) |
 | `file` | files of any type, each opening in the viewer beside the chat (PDF, Word, Excel, PowerPoint, CSV, Markdown, images, audio, video, code) | [files.md](files.md) |
 | `code` | a span of a file, read live, with **Open in editor**: an editable CodeMirror beside the chat with a minimap, merge view and Ask / Edit / Comment on a selection | [code.md](code.md) |
-| `pipeline` | a ship from feature branch through stage to main, live: each stage's GitHub workflows, jobs and steps with their times | [pipeline.md](pipeline.md) |
-| `replay` | a rewind run's live card: an eval case, a benchmark, or a long run's timeline | [replay.md](replay.md) |
+| `pipeline` | a ship from feature branch through stage to main, live, drawn as a git branch graph (feature, stage and main lanes): each stage's GitHub workflows, jobs and steps with their times | [pipeline.md](pipeline.md) |
+| `replay` | a rewind run's live card: an eval case (its turns on a branch graph, tool calls forked off), a benchmark, or a long run's timeline | [replay.md](replay.md) |
 
 **Where.** `web/components.js` (the registry: fences, validation, error cards, mounting, actions), the specs in
 `web/components/*.json`, the renderers in `web/parts/comp-*.js`, `catalog.go` (`GET /cpc-specs.js` and the skill),
 `pipeline.go`; how it fits together: [registry.md](registry.md).
 
 **How it works.** Each spec is a JSON Schema with a tool-style description and examples. The page gets them all as
-`/cpc-specs.js`; at start-up the panel also writes them as a Claude Code skill, `cp-components`, in its state folder
-and links it into `~/.claude/skills`, so every Claude on the machine knows the components and their fields. Files a
-chat hands over are read through the Files roots (`~` and `/tmp`), not only the session's own files
-([files.md](files.md)).
+`/cpc-specs.js`; at start-up the panel also writes them as a Claude Code skill, `cp-components`
+(`<state folder>/skills/cp-components/SKILL.md`), and makes `~/.claude/skills/cp-components` a symlink to it, so
+every Claude on the machine knows the components and their fields. It never replaces a real folder or a link to
+anything else there, and a test panel (`-insecure-no-access`) never makes the link. Files a chat hands over are
+read through the Files roots (`~` and `/tmp`), not only the session's own files ([files.md](files.md)).
 
 **Needs.** Nothing for most. `pipeline` needs `gh` signed in; `card` needs the vm-agent repository's card renderer.
+
+## The side panel beside a chat
+
+**What it does.** Everything an agent's chat opens beside it stacks as tabs in one side panel, as in a browser or
+an editor: an HTML artefact to mark up, a file in the Files viewers, a code file in the editor, a snap opened beside
+the chat, a replay card's large view. Opening what is already open focuses its tab. A tab shows an icon for its
+kind, a short title and its full path on hover; a dot marks unsaved edits. Click a tab to switch; middle-click or
+its x closes it; closing the last tab closes the panel. The bar's buttons hide the panel, make it full screen, open
+the active tab in a browser tab and close it. Drag the panel's left edge to resize it (double-click resets it).
+
+**Where.** `web/parts/sidetabs.js` and `sidetabs.css` (tests: `sidetabs_test.js`). The artefact panel
+(`artSide`, `web/artside.js`), `cpOpenFile` (`web/parts/viewer.js`) and the replay card's large view
+(`web/parts/comp-replay.js`) hand their opens to it.
+
+**How it works.**
+
+- The tabs belong to the chat: another chat shows its own. What each chat's tabs are (kind, path, title, never
+  their content) is kept in `localStorage` (`sideTabs`, 40 chats at most), so a reload brings them back.
+- A hidden tab stays alive (laid out but invisible), so its scroll, cursor, unsaved edits and playback stay as
+  they were. The artefact is the exception: one artefact page is live at a time, so another artefact tab (or the
+  same one after its chat was left) reloads at the scroll it had, its marks coming back from its comments file. A
+  replay's large view is not brought back by a reload.
+- Closing a tab with unsaved edits asks first (the code editor asks in its own bar: Save and close, Discard,
+  Cancel).
+- Keyboard: Alt+] and Alt+[ (Ctrl+Tab where the browser lets a page have it) cycle the tabs while focus is in the
+  panel; the tabs are a `tablist` with arrows, Home, End and Delete on a tab. Esc in the panel never closes the
+  chat.
+- On a phone the panel is full screen and the tab strip scrolls sideways.
+- J.A.R.V.I.S's artefact panel and a split-view tile keep their own ways: J.A.R.V.I.S opens a page in the artefact
+  panel alone, and a tile shows a file in its own preview pane.
 
 ## Side threads on comments (btw)
 
 **What it does.** A comment on an artefact or a code selection in an agent's chat becomes a side thread: a fork of
 that Claude session that answers in the comment's popover, can edit files, and keeps the main chat's history clean.
 The main session learns what each thread decided through a digest on its next prompt.
+
+The thread looks and works like a Figma comment thread. On the artefact each thread is a speech-bubble pin with its
+number of entries, filled while a reply is unread, a green check once resolved. In the code editor a dot left of
+the line numbers marks each thread. The popover shows the anchor, Resolve, a menu (Send outcome to main chat, Copy
+link, Delete thread), then the entries without bubbles (avatar, name, time, the words) and a one-line reply box.
+The thread shows only the owner's words; the context the model needs (the marked element's HTML, the lines around
+a selection) goes to the fork alone.
 
 **Where.** `btw.go`, `web/parts/btw.js`; the artefact panel (`web/artside.js`, `web/review.js`) and the code editor
 (`web/parts/code.js`) start them. Details, the one-time hook and the limits: [btw.md](btw.md).
@@ -162,7 +206,7 @@ stops anything.
   Problems drawer (console, exceptions, failed requests), real **Chromium DevTools** docked beside the page,
   and **Annotate**: pins, boxes, arrows, pen and text drawn on a still of the page, sent with the page's
   elements and recent problems to an agent in a pane you pick.
-- **Agents**: each agent's `cube-browser` session, watched live with its command timeline; **Take over** lets you
+- **Agents**: each agent's `vm_browser` session, watched live with its command timeline; **Take over** lets you
   drive it (the agent's next command waits until you hand back); every session is **recorded** and can be
   replayed, or two replays compared side by side.
 
@@ -173,13 +217,13 @@ pane and `<title>`) and the projects you can **Run** (a `package.json` dev/start
 **Where.** `browser.go` (the owner's Chromium, tabs, streaming, the page protocol), `browserpatch.go` (patches
 instead of whole frames), `cdp.go` (Chrome DevTools Protocol client over a pipe or a websocket), `ws.go`,
 `browserdevtools.go`, `browserports.go` (localhost list, Run, Stop, favicons), `browseragents.go` (agent
-registry, attach, timeline, hold, the `cube-browser` wrapper), `browsertrails.go` and `browsercalls.go`
+registry, attach, timeline, hold, the `vm_browser` wrapper), `browsertrails.go` and `browsercalls.go`
 (recordings and captured API calls), `browservnc.go` and `vnc.go`; UI in `web/browser.js`, `web/browser.css`,
 `web/vnc.js`, `web/novnc/`.
 
 **How it works.**
 
-- **Chromium.** The newest Playwright build under `/opt/cube/browser-binaries` or `~/.cache/ms-playwright`
+- **Chromium.** The newest Playwright build under `/opt/vm_browser/browser-binaries` or `~/.cache/ms-playwright`
   (`chromium-*/chrome-linux64/chrome`), else `chromium`, `chromium-browser` or `google-chrome` on `PATH`. It runs
   headless with `--remote-debugging-pipe`, so no other process can reach it, `--no-proxy-server`, and a fixed
   device scale factor of 2. Tabs are saved in `tabs.json` and reopened after a restart.
@@ -193,11 +237,11 @@ registry, attach, timeline, hold, the `cube-browser` wrapper), `browsertrails.go
   with an empty profile to fetch them once per version, caches them under `browser/devtools/<version>/`, and
   frames them in the page. Its connection to a tab (`/api/browser/devtools/ws/{tab}`) is relayed by the panel
   through a debugging session of its own. On an agent's tab it is available only while you hold the tab.
-- **Agents.** At start, if `/opt/cube/browser/cube-browser.mjs` and `/opt/cube/browser-binaries` exist, the panel
-  installs `~/.local/bin/cube-browser` (never over a file that is not its own) and a mirror of the browsers in
+- **Agents.** At start, if `/opt/vm_browser/vm_browser.mjs` and `/opt/vm_browser/browser-binaries` exist, the panel
+  installs `~/.local/bin/vm_browser` (never over a file that is not its own) and a mirror of the browsers in
   which `chrome` is a wrapper adding `--remote-debugging-port=0` and registering the process in
   `~/.local/state/control-panel/agent-browsers/<pid>.json`. The panel scans that folder every second and attaches
-  as a second debugging client. Sessions are identified by cube-browser's own launch id. `CP_NO_AGENT_WATCH=1`
+  as a second debugging client. Sessions are identified by vm_browser's own launch id. `CP_NO_AGENT_WATCH=1`
   turns the installation off; deleting the wrapper undoes it.
 - **Recordings (trails).** For every agent session, whether or not anyone watches: events (commands, navigations,
   loads, console errors, failed requests), a picture after each command and load, a low-rate motion track, and
@@ -205,7 +249,7 @@ registry, attach, timeline, hold, the `cube-browser` wrapper), `browsertrails.go
   headers and JSON or form fields named like password, secret, token, API key, pin or otp become `[redacted]`.
   Kept 7 days by last write and at most 1 GB in all (oldest first); a pinned recording stays. Only one panel
   per home directory records (a lock file); another copy only watches.
-- **For agents.** The wrapper adds two sub-commands to `cube-browser`: `history [text]` (what other sessions have
+- **For agents.** The wrapper adds two sub-commands to `vm_browser`: `history [text]` (what other sessions have
   already seen) and `api-calls [text]` (the captured calls), so an agent can read an earlier response instead of
   calling the API again.
 - **Run / Stop.** Commands run in a tab of a zellij session named `servers` (created if missing), so Terminals
@@ -213,8 +257,8 @@ registry, attach, timeline, hold, the `cube-browser` wrapper), `browsertrails.go
 - **Addresses.** A bare search term goes to DuckDuckGo. Only servers whose `/` answers a 2xx HTML document count
   as web pages in the localhost list.
 
-**Needs.** Chromium for your windows. The agent half needs the Cube image's `cube-browser`; on other machines it
-is inactive. Optional: Xtigervnc. Limit: it is one shared browser, so two screens on the same tab in
+**Needs.** Chromium for your windows. The agent half needs `vm_browser`, an agents' browser tool (Playwright) that
+is not part of this repository, installed under `/opt/vm_browser/`; on other machines it is inactive. Optional: Xtigervnc. Limit: it is one shared browser, so two screens on the same tab in
 Fit mode each fit it to themselves and the last to resize wins.
 
 ## Files
@@ -245,8 +289,8 @@ guard); UI in `web/files.js`, `web/files.css`, `web/office.js`, `web/sheet-worke
 - Saves are atomic and refuse (HTTP 409) when the file changed on disk since it was read.
 - Everything except images, media and PDF is served under a sandbox Content-Security-Policy; a file's text is
   never inserted into the page as HTML.
-- Delete, move and rename refuse paths the panel itself depends on (SSH, its own folders, Claude's credentials).
-  There is no bin: delete is permanent.
+- Delete, move and rename refuse paths the panel itself depends on (SSH, the tunnel's folder, its own folders,
+  Claude's credentials and settings). There is no bin: delete is permanent.
 - The **name index** keeps every path under `~` and `/tmp` in compact arenas outside the Go heap (anonymous `mmap`) and rewalks every 10 minutes
   (and soon after a change made through Files). Queries match the longest word across the arena in parallel and
   rank exact name, prefix, word start, then substring; junk folders (`node_modules`, `.git`, caches) sink but stay
@@ -261,8 +305,8 @@ guard); UI in `web/files.js`, `web/files.css`, `web/office.js`, `web/sheet-worke
 ## Resources and the balancer
 
 **What it does.** Live CPU (total and per core), load, memory (apps, page cache, kernel, shared, free; swap;
-memory pressure; an hour of history), disks, network, and **process groups**: processes added up per app (a CI
-runner, a zellij pane, a daemon), expandable, sortable, with the one-hour change in memory. You can kill a process
+memory pressure; an hour of history), disks, network, and **process groups**: processes added up per app (a zellij
+pane with everything started in it, a daemon), expandable, sortable, with the one-hour change in memory. You can kill a process
 and limit a group.
 
 **Where.** `sys.go` (the sampler: `/proc` parsers, grouping), `actions.go` (kill and its guards),
@@ -378,8 +422,9 @@ sent to `client-errors.jsonl` with the user agent, so a failure that only one ph
 ## The sidebar and the headers
 
 **What it does.** J.A.R.V.I.S's row in the sidebar wears two moving eyes that say how it is (calm, thinking,
-needs you, failed). Under Terminals the sidebar lists every agent chat on the machine, in the Terminals page's
-urgency order with the same state orbs; a click opens it. Each page's title bar and each chat's header is a flat
-strip of the page rather than a floating bar.
+its last turn failed, Hermes unreachable). Under Terminals the sidebar lists every agent chat on the machine, in the
+Terminals page's urgency order with the same state orbs; a click opens it. Sidebar icons stand bare, with no box
+behind a row: the page you are on shows by its icon's accent colour and a soft glow. Each page's title bar and each
+chat's header is a flat strip of the page rather than a floating bar.
 
 **Where.** `web/eyetracker.js`, `navQuick` in `web/app.js`, `web/parts/chrome.css`. Details: [chrome.md](chrome.md).

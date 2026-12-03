@@ -101,10 +101,12 @@ Then, as your normal user:
 - **Chromium for the Browser page**: either `npx playwright install chromium` (the panel finds the newest
   `~/.cache/ms-playwright/chromium-*/chrome-linux64/chrome`) or a distribution `chromium` on `PATH`.
 
-The panel finds zellij's sessions from their sockets, which it looks for in `$TMPDIR` (else `/tmp`) under
-`zellij-<uid>/contract_version_*`. Start zellij and the panel with the same `TMPDIR` (the usual case is that
-neither sets it). If Terminals stays empty although `zellij list-sessions` shows sessions, check where those
-sockets are.
+The panel finds zellij's sessions from their sockets, where zellij itself puts them: `$XDG_RUNTIME_DIR/zellij` (a
+systemd login sets `XDG_RUNTIME_DIR`), else `$TMPDIR` (or `/tmp`) under `zellij-<uid>/`, in `contract_version_*`. Start
+zellij and the panel from the same kind of login, so they agree (the usual case: both from an SSH or desktop session of
+the same user). If Terminals stays empty although `zellij list-sessions` shows sessions, check where those sockets are.
+Do not set `ZELLIJ_SOCKET_DIR` for the panel or for your zellij: the panel's own zellij commands drop every `ZELLIJ*`
+variable, so they look in the default place, and the panel cannot drive sessions in another folder.
 
 ## 2. Get the code, build, set the PIN
 
@@ -338,10 +340,11 @@ None of these block the panel; each page degrades on its own.
 Needs Chromium (section 1). The panel starts its own headless Chromium with a persistent profile in
 `~/.local/state/control-panel/browser/profile`, so logins survive restarts. Downloads land in `~/Downloads`.
 
-Watching **agents'** browsers and recording them ("trails") needs the Cube dev-VM image's `cube-browser` tool:
-at start the panel looks for `/opt/cube/browser/cube-browser.mjs` and `/opt/cube/browser-binaries` and, only if
-both exist, installs a wrapper at `~/.local/bin/cube-browser` (it never replaces a file that is not its own).
-On a stock VM that part is simply inactive. Set `CP_NO_AGENT_WATCH=1` to keep it off where the tool exists.
+Watching **agents'** browsers and recording them ("trails") needs `vm_browser`, a Playwright browser tool for
+agents that is not part of this repository: at start the panel looks for `/opt/vm_browser/vm_browser.mjs` and
+`/opt/vm_browser/browser-binaries` and, only if both exist, installs a wrapper at `~/.local/bin/vm_browser` (it
+never replaces a file that is not its own). On a stock VM that part is simply inactive. Set `CP_NO_AGENT_WATCH=1`
+to keep it off where the tool exists.
 
 ### VNC for terminals and the Browser
 
@@ -480,7 +483,7 @@ menu. To reset a forgotten PIN, run `./control-panel set-pin` on the VM.
 | Panel will not start: "is not loopback" | `-addr` or `-agent-addr` is not a loopback IP. The panel only listens on loopback by design. |
 | PIN screen says "no PIN set" | Run `./control-panel set-pin` as the user that runs the panel (or pass the same `-pin-file`). |
 | Locked out for 15 minutes | Five wrong PINs. Wait, or restart the panel and use the right PIN; the lock is in memory. |
-| Terminals is empty but zellij has sessions | The panel looks for zellij's sockets in `$TMPDIR` or `/tmp` under `zellij-<uid>/`; see section 1. Also check it runs as the same user as zellij. |
+| Terminals is empty but zellij has sessions | The panel looks for zellij's sockets where zellij does (`$XDG_RUNTIME_DIR/zellij`, else `$TMPDIR/zellij-<uid>`); a panel started without the login's `XDG_RUNTIME_DIR` looks in the wrong place. Do not set `ZELLIJ_SOCKET_DIR` for the panel or for zellij: the panel's own zellij commands drop it. See section 1. Also check it runs as the same user as zellij. |
 | "New session, Claude Multi" opens a shell that says `claude: command not found` (or the first word of your `CP_CLAUDE_CMD`) | Section 3: put it on `PATH` for shells inside zellij, or change `CP_CLAUDE_CMD`. |
 | The CI page says how to write a settings file | No `~/.config/control-panel/ci.json` (or the `-ci-config` file is missing); see [The CI page](#the-ci-page). |
 | An account's card on the CI page says "SSO expired" | Run the `aws sso login` it names, on the VM. |

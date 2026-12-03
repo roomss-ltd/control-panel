@@ -1,6 +1,6 @@
 # The code editor and `cp:code`
 
-A code file an agent hands over opens in an editor beside its chat: the owner reads it with colours, line numbers
+A code file an agent hands over opens in an editor beside its chat, as a tab of the side panel: the owner reads it with colours, line numbers
 and a minimap, edits and saves it in place, sees the agent's changes arrive live, and asks about or changes a
 selection without leaving the file. The `cp:code` component shows a span of a file in the chat and opens it there.
 
@@ -23,8 +23,8 @@ colours. There is no Format action (it would need a formatter per language on th
 
 Returns `{close(), dirty(), reveal(line)}`. `path` may be absolute, `~/…`, or relative to `ctx.cwd` (the pane's
 repository). The editor fills `host`, which should give it a height. The editor has its own header with a close
-button that empties `host`; a host with a header of its own (the files task's viewer) passes `onClose` to take that
-down too. `focus: true` puts the cursor in the editor once the file has loaded (the `cp:code` overlay does).
+button that empties `host`; a host that must go too (the side panel's tab, a split-view tile's preview pane) passes
+`onClose` to take it down. `focus: true` puts the cursor in the editor once the file has loaded (the `cp:code` overlay does).
 `reveal(line)` called before the file has loaded is kept and applied when it has.
 
 - **Reading.** Through `GET /api/fs/raw`, keeping its `X-Mtime` as the version. A file over 4 MB opens read-only on
@@ -87,8 +87,7 @@ because there they start side threads. Every action goes through one function,
 `CODE.ask(kind, anchor, text, ctx, at, bar)`, with `kind` `ask`, `edit` or `comment`, `anchor` `{path, from, to,
 quote, caret, around}` (`caret`: nothing was selected, from and to are the caret's line) (whole lines; `around` is `{from, text}`, the selection with up to 20 lines on each side, which a side
 thread gets as context: [btw.md](btw.md)), `at` the selection's `DOMRect` (where `BTW.open` puts the comment's
-popover) and `bar` the editor's bar, which the popover never covers. `at` and `bar` are additions to DESIGN.md
-§2.11's four arguments. In a Claude pane, Ask, Edit and Comment all start btw threads (see [btw.md](btw.md) § Where
+popover) and `bar` the editor's bar, which the popover never covers. In a Claude pane, Ask, Edit and Comment all start btw threads (see [btw.md](btw.md) § Where
 threads start); elsewhere Ask and Edit go to the chat as messages. The editor still arms the merge view for an Edit,
 whoever carries it out.
 
@@ -108,8 +107,9 @@ whoever carries it out.
 
 The card reads the file from disk, shows the span with the chat's code colours and the file's own line numbers,
 and reads it again when the file changes while the card is on screen (every 2 s, only while visible). **Open in
-editor** opens the file at the span's first line beside the chat (`cpOpenFile`, from the files task), or in an
-overlay when that is not on the page. A file that cannot be read becomes the registry's error card.
+editor** opens the file at the span's first line as a code tab of the side panel (`cpOpenFile`, `web/parts/viewer.js`;
+in a split-view tile, the tile's preview pane), or in an overlay when that is not on the page. A file already open
+in a tab is focused and moved to that line. A file that cannot be read becomes the registry's error card.
 
 The spec's examples name files of this repository (`web/app.js`, `go.mod`), relative to it as a real block would
 be. So `CPC.gallery` draws them in a drawer whose pane works in a control-panel checkout; in J.A.R.V.I.S (no

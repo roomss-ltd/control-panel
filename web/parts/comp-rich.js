@@ -5,7 +5,7 @@
 // Each spec lives in web/components/<name>.json; the registry validates a block against it before it calls a part,
 // so nothing here checks shapes again. Actions go through the registry's data-cpc-send / -open / -focus attributes
 // only. The chart and diagram libraries load the first time a block needs them (richLib, kept by ai-rich.js).
-{ // block scope: only window.CPC_PARTS (and module.exports under node) leaves this file (DESIGN §0 rule 5)
+{ // block scope: only window.CPC_PARTS (and module.exports under node) leaves this file (AGENTS.md, Names)
   // put(el, html): the figure's new drawing, replacing what was there except the registry's source template
   const put = (el, html) => {
     for (const n of [...el.childNodes]) if (!n.matches?.('template.cpc-src')) n.remove();
@@ -13,9 +13,9 @@
   };
   const icon = (name) => (/^[a-z0-9-]{1,40}$/.test(name) ? ic(name) : ''); // a model-chosen name goes into an href
   const http = (u) => /^https?:\/\//.test(u);
-  // target(t): t when it is an open target the registry knows (DESIGN §2.5), else null. Model data reaches
-  // data-cpc-open only through here: a url must be http(s) or the panel's own /hermes/, never javascript:, data: or
-  // //host. The same rule is each spec's pattern, but a part must stay safe even when handed unvalidated data.
+  // target(t): t when it is an open target the registry knows (docs/registry.md, open targets), else null. Model data
+  // reaches data-cpc-open only through here: a url must be http(s) or the panel's own /hermes/, never javascript:,
+  // data: or //host. The same rule is each spec's pattern, but a part must stay safe even when handed unvalidated data.
   // A /hermes/ url carries no dot-dot (nor an encoded one): the browser would resolve /hermes/../api/… to any route.
   const target = (t) => (typeof t === 'string' && /^((pane|file|page|control):|url:(https?:\/\/|\/hermes\/(?!.*(\.\.|%2[eE])))|(res|ci|term|files|browser|ai)$)/.test(t) ? t : null);
 

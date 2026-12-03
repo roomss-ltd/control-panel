@@ -52,7 +52,7 @@ var pipelineGH = func(apiPath string) ([]byte, error) {
 	return b, nil
 }
 
-// The limits of the resolver (DESIGN §2.10).
+// The limits of the resolver (docs/pipeline.md, GitHub budget).
 const (
 	pipelineMaxSpec     = 64 << 10         // a spec file or POST body
 	pipelineBudget      = 600              // GitHub calls per rolling hour

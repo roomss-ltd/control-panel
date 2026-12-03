@@ -21,10 +21,11 @@ The eyes say how J.A.R.V.I.S is (`jarvisMood`, read from the page's own state on
 | error (Hermes can't be reached) | red, square; they look at the sidebar row with a count |
 
 With reduced motion the pulse is off. The sparkle icon shows only if the eyes cannot mount. No sidebar row has a
-tile or a background in any state, hover included, in the expanded and the collapsed sidebar (`web/parts/chrome.css`):
-the current page shows by its icon's lavender colour and soft glow, and in the expanded sidebar by its bold label
-too. J.A.R.V.I.S's eyes take the same lavender when it is the current page, unless a red mood is showing. The
-footer's "CP" avatar is not a nav icon and keeps its rounded corners.
+tile or a background in any state, hover included, in the expanded and the collapsed sidebar
+(`web/parts/chrome.css`): the current page shows by its icon's lavender colour and soft glow, and in the expanded
+sidebar by its bold label too; hover brightens the icon and grows it a little, and keyboard focus keeps its ring.
+J.A.R.V.I.S's eyes take the same lavender when it is the current page, unless a red mood is showing. The footer's
+"CP" avatar is not a nav icon and keeps its rounded corners.
 
 ## Every chat in the sidebar
 

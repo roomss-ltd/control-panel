@@ -4,7 +4,7 @@ Both chats (a Claude pane's chat and J.A.R.V.I.S) can show **components** in a r
 HTML snaps, artefacts, files, code spans, live pipelines and replay cards. A component is a fenced block whose info
 string is `cp:<name>`; the panel validates its body against the component's spec and draws it. This page covers
 the protocol, the registry that implements it, and the Claude Code skill that teaches it. Each component's own
-renderer is documented by the task that built it.
+renderer has its own page, linked from [FEATURES.md](FEATURES.md#components-in-the-chats).
 
 ## What the model writes
 
@@ -113,9 +113,10 @@ anything else (`components_test.js` fails on any other keyword):
 
 ### Where the chats call it
 
-- Claude chat (`app.js`): `mdc` calls `CPC.md(t, {chat:'claude', cwd, reply}, {files:false})` (memoised by
-  repository and text, and by `reply` for a text holding a `cp:buttons` block: what the owner said after that turn, or
-  the message still on its way, which spends the group as in J.A.R.V.I.S); `renderBody` and `renderSub` call `CPC.enhance(body, CPC.claudeCtx())` right after `paintChat`. Its
+- Claude chat (`app.js`): `mdc` calls `CPC.md(t, {chat:'claude', cwd, reply}, {files:false})`, `cwd` being the
+  chat's repository, so a part's relative paths resolve while it draws (memoised by repository and text, and by
+  `reply` for a text holding a `cp:buttons` block: what the owner said after that turn, or the message still on its
+  way, which spends the group as in J.A.R.V.I.S); `renderBody` and `renderSub` call `CPC.enhance(body, CPC.claudeCtx())` right after `paintChat`. Its
   `[text](path)` links open the file (`md(…, {files:true})`, `data-openfile`), and `CPC.paths(text, cwd)` names the
   files a message's components show, which the turn's automatic file cards leave out.
 - J.A.R.V.I.S (`ai-rich.js`): `richMd(text, reply, opts)` is `CPC.md(text, CPC.jarvisCtx(reply), {...opts,

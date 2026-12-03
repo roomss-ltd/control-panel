@@ -103,7 +103,7 @@ test('chart: a dataset needs one value per label (the error card, not a silent g
   assert.deepStrictEqual(validate(s, { labels: ['a', 'b'], datasets: [{ data: [1, 'one hundred'] }] }).map((e) => e.path), ['datasets[0].data[1]']);
 });
 
-test('each of the nine specs parses and has the DESIGN 2.3 fields', () => {
+test('each of the nine specs parses and has every spec field', () => {
   for (const n of NAMES) {
     const s = spec(n);
     assert.strictEqual(s.name, n);

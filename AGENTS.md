@@ -28,7 +28,7 @@ Files are grouped by a name prefix; find the cluster, then the file.
 | `zellij.go`, `terminals.go`, `panes.go`, `fit.go`, `unqueue.go`, `dirs.go`, `vnc.go` | zellij CLI wrapper and prompt parsing; the Terminals model; pane HTTP handlers; tab sizing; cancelling queued messages; start-folder list; terminal-as-VNC |
 | `claude.go`, `codex.go`, `transcript.go`, `agents.go`, `artifacts.go`, `skills.go`, `compact.go`, `pr.go`, `ship.go`, `git.go` | agents as the panel sees them, and what they produce |
 | `browser.go`, `browserpatch.go`, `browserports.go`, `browserdevtools.go`, `browservnc.go`, `cdp.go`, `ws.go` | the owner's Chromium, its stream, localhost list and Run, DevTools, CDP client, websockets |
-| `browseragents.go`, `browsertrails.go`, `browsercalls.go` | agents' browsers: registry, the `cube-browser` wrapper, recordings, captured API calls |
+| `browseragents.go`, `browsertrails.go`, `browsercalls.go` | agents' browsers: registry, the `vm_browser` wrapper, recordings, captured API calls |
 | `fs.go`, `fsindex.go`, `fsthumb.go`, `fsxlsx.go` | Files: routes, the name index, thumbnails, in-place xlsx patching |
 | `assistant.go`, `aisession.go`, `aicard.go`, `chapters.go`, `digest.go`, `telegram.go` | the J.A.R.V.I.S view and its Hermes proxy |
 | `notes.go` | notifications |
@@ -39,7 +39,7 @@ Files are grouped by a name prefix; find the cluster, then the file.
 | `docker.go` | the local Docker stack behind a chat's checkout, read-only over the Docker socket (`/api/pane/docker`, `/api/docker/logs`) |
 | `stt.go`, `stt_worker.py` | dictation |
 | `web/` | the UI (`app.js` shell and live pages, `terms.js`, `files.js`, `browser.js`, `assistant.js`, `components.js` the component registry, ...); `web/novnc/` is third-party and must stay as upstream ships it |
-| `web/parts/` | feature scripts and styles every page loads after the built-in ones (component renderers `comp-*.js`, the file viewer, the code editor, btw, the Docker stack, the CI page) |
+| `web/parts/` | feature scripts and styles every page loads after the built-in ones (component renderers `comp-*.js` and the shared branch graph `comp-graph.js`, the side panel `sidetabs.js`, the file viewer, the code editor, btw, the Docker stack, the CI page) |
 | `web/components/` | one JSON spec per chat component (`<name>.json`): its schema, description and examples |
 
 ## Conventions
@@ -103,11 +103,11 @@ New features live in their own files, so parallel work never fights over the sha
 - `web/components/<name>.json` is the single source of truth: the JSON Schema the registry validates against, the
   description (`summary`, `when`, `avoid`) the skill teaches, and examples that must validate (`components_test.js`).
 - A renderer is a part, `(window.CPC_PARTS ||= []).push([name, {render, mount, unmount}])`. `render(data, ctx)`
-  runs at the md stage and returns HTML; in the Claude chat its ctx is only `{chat: 'claude'}` (the text is drawn
-  before the pane is known), so anything that needs the pane (`cwd`, `send`, `side`) belongs in `mount(el, data,
-  ctx)`, which runs in the page with the chat's full ctx. A part never validates again, uses only the
-  `data-cpc-send` / `-open` / `-copy` / `-focus` actions, and puts every model value through `esc()` or
-  `textContent`. Live parts poll on their own timer, skip a tick while off the page or hidden, and stop in `unmount`.
+  runs at the md stage and returns HTML; in the Claude chat its ctx is only `{chat: 'claude', cwd}` (the text is
+  drawn, and cached per repository, before the pane is known), so anything that needs the pane (`send`, `side`,
+  `key`) belongs in `mount(el, data, ctx)`, which runs in the page with the chat's full ctx. A part never validates
+  again, uses only the `data-cpc-send` / `-open` / `-copy` / `-focus` actions, and puts every model value through
+  `esc()` or `textContent`. Live parts poll on their own timer, skip a tick while off the page or hidden, and stop in `unmount`.
 - `CPC.gallery(root, ctx)` draws every spec's examples and a broken body per spec: the quickest check that a part
   and the registry agree.
 - At start-up the panel writes the `cp-components` skill from the specs into its state folder and links it into
@@ -125,12 +125,15 @@ go build -o control-panel .                    # the binary; web/ is inside it
 To try a change **without touching your real panel's state**, give the copy its own home and ports:
 
 ```sh
-H=$(mktemp -d); mkdir -p "$H/tmp"
+H=$(mktemp -d); mkdir -p "$H/tmp" "$H/run"; chmod 700 "$H/run"
 HOME=$H TMPDIR=$H/tmp ./control-panel set-pin
-HOME=$H TMPDIR=$H/tmp ./control-panel -addr 127.0.0.1:17777 -agent-addr 127.0.0.1:17778 -insecure-no-access -ai-url ''
+env -u ZELLIJ_SOCKET_DIR HOME=$H TMPDIR=$H/tmp XDG_RUNTIME_DIR=$H/run \
+  ./control-panel -addr 127.0.0.1:17777 -agent-addr 127.0.0.1:17778 -insecure-no-access -ai-url ''
 ```
 
-(`TMPDIR` also gives that copy a private zellij socket directory, so it cannot see or touch your sessions.)
+(`XDG_RUNTIME_DIR` and `TMPDIR` also give that copy a private zellij socket directory, so it cannot see or touch
+your sessions: zellij and the panel look in `$ZELLIJ_SOCKET_DIR`, else `$XDG_RUNTIME_DIR/zellij`, else
+`$TMPDIR/zellij-<uid>`.)
 
 | Check | Command |
 |---|---|
@@ -138,7 +141,7 @@ HOME=$H TMPDIR=$H/tmp ./control-panel -addr 127.0.0.1:17777 -agent-addr 127.0.0.
 | a targeted Go test | `go test -count=1 -run 'TestName\|TestOther' .` |
 | the whole Go suite | `go test .` (a few minutes) |
 | the same without the shared-browser tests | `scripts/go-test-safe.sh ALL` (or `'<regex>'`); it excludes `TestBrowserLive`, `TestBrowserPatches`, `TestBrowserDevTools`, `TestAgentWatch`, which drive one real Chromium and should not run twice at once |
-| JavaScript tests | `node --test lib_test.js sheet_test.js components_test.js rich_test.js html_test.js code_test.js replay_test.js graph_test.js btw-wire_test.js` (name the files) |
+| JavaScript tests | `node --test *_test.js` (each `*_test.js` at the root; `node --check <file>` for a changed script) |
 | vendored viewer libraries | `cd scripts/vendor && npm install && ./build.sh` |
 
 Do not run tests that start zellij or Chromium against your live session, and do not point a test at the real
@@ -183,8 +186,9 @@ and runs them with a fake zellij and a fake Hermes. Rules that follow:
 - Don't commit `panel.env`, the built `control-panel` binary, `run/`, or anything under a real home directory.
 - Don't make the test suite depend on network access, a real Hermes, a real GitHub account, or paid model calls.
   The code that would run `claude -p` is switched off in scratch instances with `CP_NO_BACKGROUND_MODELS=1`.
-- Don't "fix" a Cube-specific path (`/opt/cube/...`, `cube-browser`) by deleting it: it is how the agent-browser
-  watcher detects the image it needs; it is inactive elsewhere by design.
+- Don't "fix" a machine-specific path (`/opt/vm_browser/...`, `vm_browser`, `/opt/cube/` in `killGuard`) by
+  deleting it: it is how the agent-browser watcher detects the tool it needs, and how the kill guard spares the
+  machine's own processes; it is inactive elsewhere by design.
 
 ## Known environment assumptions
 
@@ -197,10 +201,10 @@ These are in the code today. Know them before you are surprised by them:
   Code versions plan with their Task tools instead, which the panel does not read, and offer either only to some
   models: an agent started with `CLAUDE_CODE_ENABLE_TASKS=0 CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in its environment
   writes `TodoWrite` again. An agent without it has no list on the page.
-- The agent-browser wrapper activates only where `/opt/cube/browser/cube-browser.mjs` and
-  `/opt/cube/browser-binaries` exist (`browseragents.go`); `killGuard` (`actions.go`) also protects Cube's own
-  processes.
-- zellij sessions are found from sockets under `$TMPDIR` (else `/tmp`) `/zellij-<uid>/contract_version_*`
-  (`sys.go`).
+- The agent-browser wrapper activates only where `/opt/vm_browser/vm_browser.mjs` and
+  `/opt/vm_browser/browser-binaries` exist (`browseragents.go`); `killGuard` (`actions.go`) also protects the
+  processes of a Cube dev-VM image (`/opt/cube/`, `/workspace/.cube/`).
+- zellij sessions are found from sockets under `$ZELLIJ_SOCKET_DIR`, else `$XDG_RUNTIME_DIR/zellij`, else
+  `$TMPDIR` (or `/tmp`) `/zellij-<uid>`, in `contract_version_*` (`defaultSockDir`, `sys.go`).
 - The Hermes dashboard is proxied from the fixed address `127.0.0.1:9119` (`server.go`).
 - Project folders are looked up under `~/repos`, `~/projects` and `~/side-quests`.
