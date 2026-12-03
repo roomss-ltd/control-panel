@@ -1,0 +1,50 @@
+/* The code editor beside a chat (code.js) and the cp:code span (comp-code.js). Loads after app.css. */
+.code-ed { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: #0c0f13; overflow: hidden; contain: inline-size; } /* long lines scroll inside: they never widen the host */
+.code-h { display: flex; align-items: center; gap: 0.25rem; min-width: 0; padding: 0.3125rem 0.375rem 0.3125rem 0.75rem; border-bottom: 1px solid var(--border); background: var(--surface); }
+.code-h > .i { width: 0.9375rem; height: 0.9375rem; color: var(--faint); flex: 0 0 auto; margin-right: 0.25rem; }
+.code-p { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 0.7812rem "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text); }
+.code-dot { display: none; flex: 0 0 auto; width: 0.5rem; height: 0.5rem; margin-left: 0.375rem; border-radius: 50%; background: var(--warn); }
+.code-ed.dirty .code-dot { display: inline-block; }
+.code-m { flex: 1; min-width: 0; padding-left: 0.5rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 0.75rem; color: var(--faint); }
+.code-save { margin-right: 0.25rem; }
+.code-save:disabled { display: none; }
+.code-save kbd { height: 1rem; min-width: 1rem; font-size: 0.625rem; background: rgba(0, 0, 0, .18); box-shadow: none; color: inherit; }
+
+.code-bar { display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.5rem 0.375rem 0.75rem; border-bottom: 1px solid var(--border); background: rgba(251, 191, 36, .08); font-size: 0.8125rem; color: var(--text); }
+.code-bar[hidden] { display: none; }
+.code-bar > .i { width: 0.9375rem; height: 0.9375rem; flex: 0 0 auto; color: var(--warn); }
+.code-bar > span { flex: 1; min-width: 0; }
+.code-bar-edit, .code-bar-wait { background: rgba(109, 124, 255, .1); }
+.code-bar-edit > .i { color: var(--accent); }
+
+.code-cm { position: relative; flex: 1; min-height: 0; }
+.code-cm .cm-editor { height: 100%; }
+.code-cm .cm-editor.cm-focused { outline: none; }
+.code-load, .code-err { display: flex; align-items: center; justify-content: center; gap: 0.5rem; height: 100%; color: var(--muted); font-size: 0.8125rem; }
+.code-err .i { width: 1rem; height: 1rem; color: var(--bad); }
+
+/* the toolbar that floats at a selection: Ask, Edit, Comment, then a question box in its place */
+.code-sel { position: absolute; z-index: 6; display: flex; align-items: center; gap: 0.125rem; padding: 0.1875rem; border-radius: 0.625rem; background: var(--surface-2); box-shadow: 0 0.5rem 1.5rem rgba(0, 0, 0, .5), var(--hair); }
+.code-sel[hidden] { display: none; }
+.code-sel button { display: inline-flex; align-items: center; gap: 0.3125rem; height: 1.75rem; padding: 0 0.5rem; border: 0; border-radius: 0.4375rem; background: none; color: var(--text); font: 500 0.75rem system-ui, sans-serif; cursor: pointer; }
+.code-sel button:hover:not(:disabled) { background: var(--surface-3); }
+.code-sel button:disabled { opacity: .45; cursor: default; }
+.code-sel button .i { width: 0.875rem; height: 0.875rem; color: var(--muted); }
+.code-sl { padding: 0 0.5rem 0 0.25rem; font: 0.6875rem "Geist Mono", ui-monospace, monospace; color: var(--faint); }
+.code-sel input { width: min(22rem, 60vw); height: 1.75rem; padding: 0 0.5rem; border: 0; border-radius: 0.4375rem; background: var(--bg); color: var(--text); font: 0.8125rem system-ui, sans-serif; outline: none; }
+
+/* cp:code: a span of a file, as the chat's code blocks look (.cb) */
+.cpcc .cb-h { gap: 0.375rem; }
+.cpcc .cb-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpcc-ln { color: var(--faint); }
+.cpcc-open { display: inline-flex; align-items: center; gap: 0.3125rem; border: 0; background: none; color: var(--accent); font: 500 0.75rem system-ui, sans-serif; padding: 0.25rem 0.5rem; border-radius: 0.4375rem; cursor: pointer; white-space: nowrap; }
+.cpcc-open:hover { background: var(--surface-2); }
+.cpcc-open .i { width: 0.8125rem; height: 0.8125rem; }
+.cpcc-note { padding: 0.5rem 0.875rem; border-bottom: 1px solid var(--border); font-size: 0.8125rem; line-height: 1.45; color: var(--muted); }
+.cpcc pre { max-height: 28rem; overflow: auto; tab-size: 4; } /* as the editor shows tabs */
+.cpcc-gone { padding: 0.5rem 0.875rem; font-size: 0.75rem; color: var(--warn); }
+
+/* the editor as an overlay, when nothing beside the chat can host it */
+.code-dlg { width: min(60rem, 94vw); height: 86vh; padding: 0; border: 0; border-radius: 0.875rem; background: #0c0f13; box-shadow: 0 1.5rem 4rem rgba(0, 0, 0, .6), var(--hair); overflow: hidden; }
+.code-dlg::backdrop { background: rgba(0, 0, 0, .55); }
+.code-dlg > div { height: 100%; }

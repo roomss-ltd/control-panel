@@ -1,0 +1,342 @@
+// The code editor beside a chat (DESIGN.md 7.8). CODE.open(host, path, {line, ctx, readOnly, onClose}) puts an
+// editable CodeMirror editor for one file in host: Save (⌘S) with a conflict bar when the file changed on disk, live
+// reload while it is on screen, a merge view to accept or reject an agent's edit, and a toolbar on a selection that
+// asks the chat about those lines, asks it to edit them, or comments on them (CODE.ask, the one routing function).
+// The pure helpers at the top are also exported for node --test (code_test.js).
+'use strict';
+{
+  const FENCE_LANG = { py: 'python', rb: 'ruby', rs: 'rust', kt: 'kotlin', kts: 'kotlin', cs: 'csharp', sh: 'bash', zsh: 'bash',
+    md: 'markdown', yml: 'yaml', h: 'c', hpp: 'cpp', cc: 'cpp', mjs: 'js', cjs: 'js' };
+  const SPAN_DEFAULT = 60, SPAN_MAX = 400; // cp:code with no lines shows the first 60; any span stops at 400 lines
+
+  // codeLang: the markdown fence language for a file name ("x.py" → "python"), or "" when it has no extension.
+  const codeLang = (path) => {
+    const n = String(path).split('/').pop().toLowerCase(), i = n.lastIndexOf('.');
+    const x = i > 0 ? n.slice(i + 1) : '';
+    return FENCE_LANG[x] || x;
+  };
+
+  // codeLines reads a span "40-72" (or "40", or nothing) into {from, to}: 1-based, in order, at most SPAN_MAX lines.
+  const codeLines = (spec) => {
+    const m = /^\s*(\d+)\s*(?:-\s*(\d+))?\s*$/.exec(spec ?? '');
+    if (!m) return { from: 1, to: SPAN_DEFAULT };
+    let a = Math.max(1, +m[1]), b = Math.max(1, m[2] === undefined ? a : +m[2]);
+    if (b < a) [a, b] = [b, a];
+    return { from: a, to: Math.min(b, a + SPAN_MAX - 1) };
+  };
+
+  // codeAbs resolves a path the way the chat wrote it: absolute and ~/ stay, anything else is under cwd.
+  const codeAbs = (path, cwd) => {
+    const p = String(path).trim();
+    if (p.startsWith('/') || p === '~' || p.startsWith('~/') || !cwd) return p;
+    return cwd.replace(/\/+$/, '') + '/' + p.replace(/^(\.\/)+/, '');
+  };
+
+  // codeRel is how a path reads to the owner and to the agent: relative to the repo (cwd), else ~/…, else as is.
+  const codeRel = (path, cwd, home) => {
+    const ex = (p) => (home && (p === '~' || p.startsWith('~/')) ? home + p.slice(1) : p);
+    const p = ex(String(path)), c = cwd ? ex(cwd).replace(/\/+$/, '') : '';
+    if (c && p.startsWith(c + '/')) return p.slice(c.length + 1);
+    if (home && p.startsWith(home + '/')) return '~' + p.slice(home.length);
+    return p;
+  };
+
+  // codeFence is a run of backticks longer than any the code holds at the start of a line (CommonMark's rule).
+  const codeFence = (text) => {
+    let n = 2;
+    for (const m of String(text).matchAll(/^\s*(`{3,})/gm)) n = Math.max(n, m[1].length);
+    return '`'.repeat(n + 1);
+  };
+
+  const lineSpan = (a) => (a.from === a.to ? `line ${a.from}` : `lines ${a.from}-${a.to}`);
+
+  // codeAskPrompt is the chat message for Ask: the lines in a fence labelled with their place, then the question.
+  // A span too long to quote (no quote) is named instead.
+  const codeAskPrompt = (anchor, question, cwd, home) => {
+    const rel = codeRel(anchor.path, cwd, home), q = String(question).trim();
+    if (!anchor.quote) return `About ${lineSpan(anchor)} of ${rel}: ${q}`;
+    const f = codeFence(anchor.quote), lang = codeLang(anchor.path);
+    return `${f}${lang}${lang ? ' ' : ''}${rel}:L${anchor.from}-${anchor.to}\n${anchor.quote}\n${f}\n${q}`;
+  };
+
+  // codeEditPrompt is the chat message for Edit: change only those lines, as the owner described.
+  const codeEditPrompt = (anchor, instruction, cwd, home) =>
+    `Edit only ${lineSpan(anchor)} of ${codeRel(anchor.path, cwd, home)}: ${String(instruction).trim().replace(/[.\s]+$/, '')}. Change nothing else.`;
+
+  // codeSpan is the smallest single change that turns a into b ({from, to, insert}), or null when they are equal: a
+  // reload applied this way keeps the selection and the scroll position wherever the file did not change.
+  const codeSpan = (a, b) => {
+    if (a === b) return null;
+    let i = 0;
+    const n = Math.min(a.length, b.length);
+    while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+    let j = 0;
+    while (j < n - i && a.charCodeAt(a.length - 1 - j) === b.charCodeAt(b.length - 1 - j)) j++;
+    return { from: i, to: a.length - j, insert: b.slice(i, b.length - j) };
+  };
+
+  const pure = { codeLang, codeLines, codeAbs, codeRel, codeFence, codeAskPrompt, codeEditPrompt, codeSpan, SPAN_MAX };
+  if (typeof module === 'object' && module.exports) module.exports = pure;
+
+  if (typeof window === 'object') {
+    const POLL_MS = 1500, READ_MAX = 4 << 20; // a bigger file opens read-only on its first 4 MB
+    const home = () => window.cpHome || '';
+    const full = (p) => (home() && (p === '~' || p.startsWith('~/')) ? home() + p.slice(1) : p);
+    const raw = (p) => `/api/fs/raw?path=${encodeURIComponent(p)}`;
+
+    // readFile: the text and version (X-Mtime) of a file, never from the browser's cache (a 1-second Last-Modified
+    // would hand back a stale copy of a file written twice in a second).
+    async function readFile(p) {
+      const r = await fetch(raw(p) + '&head=' + READ_MAX, { credentials: 'same-origin', cache: 'no-store' });
+      if (r.status !== 200) throw new Error((await r.json().catch(() => ({}))).error || `Error ${r.status}`);
+      const buf = new Uint8Array(await r.arrayBuffer());
+      if (buf.subarray(0, 8000).includes(0)) throw new Error('Binary file: no editor');
+      return { text: new TextDecoder().decode(buf), mtime: +r.headers.get('X-Mtime') || 0, cut: +(r.headers.get('X-Total') || 0) > buf.length };
+    }
+    async function diskMtime(p) {
+      const r = await fetch(raw(p), { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' }).catch(() => null);
+      return r?.ok ? +r.headers.get('X-Mtime') || 0 : 0;
+    }
+
+    // open: the editor, in host. Returns {close(), dirty(), reveal(line)}.
+    function open(host, path, opts = {}) {
+      const ctx = opts.ctx || {}, abs = codeAbs(path, ctx.cwd);
+      const st = { ed: null, mtime: 0, base: '', ro: !!opts.readOnly, mode: '', armed: null, old: '', disk: null, closed: false, busy: false, polling: false, gone: 0, timer: 0, sel: null };
+      host.innerHTML = `<div class="code-ed"><div class="code-h">${ic('document-code')}` +
+        `<span class="code-p" title="${esc(full(abs))}">${esc(codeRel(abs, ctx.cwd, home()))}</span><i class="code-dot" title="Unsaved changes"></i><span class="code-m"></span>` +
+        `<button type="button" class="btn sm primary code-save" data-c="save" disabled>Save<kbd>⌘S</kbd></button>` +
+        `<button type="button" class="icon-btn ghost sm" data-c="files" title="Open in Files">${ic('folder-open')}</button>` +
+        `<button type="button" class="icon-btn ghost sm" data-c="copy" title="Copy path">${ic('copy')}</button>` +
+        `<button type="button" class="icon-btn ghost sm" data-c="close" title="Close">${ic('xmark')}</button></div>` +
+        '<div class="code-bar" hidden></div><div class="code-cm"><div class="code-load"><i class="spin"></i></div></div><div class="code-sel" hidden></div></div>';
+      const root = host.firstElementChild, box = root.querySelector('.code-cm'), barEl = root.querySelector('.code-bar'), selEl = root.querySelector('.code-sel');
+      const meta = (t) => { root.querySelector('.code-m').textContent = t; };
+
+      // bar: one strip under the header for what needs the owner (a conflict, an edit to review, closing unsaved)
+      const BARS = {
+        save: () => `${ic('alert-triangle')}<span>Not saved: the file changed on disk after you opened it.</span>`,
+        disk: () => `${ic('alert-triangle')}<span>The file changed on disk. Your unsaved edits are kept.</span>`,
+        diff: () => `${ic('info-circle')}<span>Red is the file on disk, green is yours.</span>`,
+        wait: () => `<i class="spin"></i><span>Waiting for the edit to ${esc(lineSpan(st.armed))}…</span><button type="button" class="btn sm" data-c="unarm">Cancel</button>`,
+        edit: () => `${ic('wand-sparkle')}<span>The file was edited: red is what it was, green is what it is now.</span>` +
+          '<button type="button" class="btn sm" data-c="reject">Reject</button><button type="button" class="btn sm primary" data-c="accept">Accept</button>',
+        close: () => `${ic('alert-triangle')}<span>Close with unsaved changes?</span><button type="button" class="btn sm" data-c="nobar">Cancel</button>` +
+          '<button type="button" class="btn sm danger" data-c="discard">Discard</button><button type="button" class="btn sm primary" data-c="saveclose">Save and close</button>',
+      };
+      const CONFLICT_ACTS = (diff) => `<button type="button" class="btn sm" data-c="${diff ? 'hidediff' : 'diff'}">${diff ? 'Hide diff' : 'Show diff'}</button>` +
+        '<button type="button" class="btn sm" data-c="reload">Reload</button><button type="button" class="btn sm danger" data-c="overwrite">Overwrite</button>';
+      function bar(kind, why = st.why) {
+        st.bar = kind;
+        barEl.hidden = !kind;
+        barEl.className = 'code-bar' + (kind ? ' code-bar-' + kind : '');
+        if (kind === 'conflict') { st.why = why; barEl.innerHTML = BARS[st.mode === 'diff' ? 'diff' : why]() + CONFLICT_ACTS(st.mode === 'diff'); } else if (kind) barEl.innerHTML = BARS[kind]();
+      }
+      const paint = () => {
+        const d = !!st.ed?.dirty();
+        root.classList.toggle('dirty', d);
+        root.querySelector('.code-save').disabled = !d || st.ro;
+      };
+      const merge = (mode, original) => { st.mode = mode; st.ed.merge(mode ? original : null); };
+
+      // put text in the editor as one minimal change (selection and scroll kept where the file didn't change)
+      function replace(text) {
+        const v = st.ed.view, c = codeSpan(v.state.doc.toString(), text);
+        if (!c) return;
+        const top = v.scrollDOM.scrollTop;
+        v.dispatch({ changes: c });
+        v.scrollDOM.scrollTop = top;
+      }
+      const took = (disk) => { st.mtime = disk.mtime; st.base = disk.text; st.ed.clean(); paint(); };
+
+      async function save(force) {
+        if (!st.ed || st.ro || st.busy) return;
+        const text = st.ed.text();
+        st.busy = true;
+        try {
+          const r = await fetch(`/api/fs/file?path=${encodeURIComponent(abs)}&mtime=${st.mtime || 0}${force ? '&force=1' : ''}`, { method: 'PUT', credentials: 'same-origin', body: text });
+          const j = await r.json().catch(() => ({}));
+          if (r.status === 409) { st.disk = null; return bar('conflict', 'save'); }
+          if (r.status !== 200) return toast(j.error || `Save failed (${r.status})`, true);
+          st.mtime = j.mtime;
+          st.base = text;
+          st.ed.clean();
+          if (st.mode === 'diff') merge('');
+          if (st.bar === 'conflict') bar('');
+          paint();
+          meta('Saved');
+          setTimeout(() => meta(''), 1500);
+        } finally { st.busy = false; }
+      }
+
+      // the file changed on disk: clean → reload in place; an Edit armed → show it as a merge to accept or reject;
+      // unsaved edits → the conflict bar, never a silent reload
+      async function changed() {
+        const disk = await readFile(abs).catch(() => null);
+        if (!disk || st.closed) return;
+        if (disk.text === st.ed.text()) { st.disk = null; if (st.bar === 'conflict') { if (st.mode === 'diff') merge(''); bar(''); } return took(disk); }
+        if (st.ed.dirty()) {
+          st.disk = disk;
+          if (st.mode === 'diff') st.ed.merge(disk.text);
+          if (st.bar !== 'conflict') bar('conflict', 'disk');
+          return;
+        }
+        if (st.armed) {
+          const at = codeSpan(st.base, disk.text).from;
+          st.old = st.base;
+          st.armed = null;
+          replace(disk.text);
+          took(disk);
+          merge('edit', st.old);
+          st.ed.reveal(st.ed.view.state.doc.lineAt(at).number); // the cursor to the first change: the old selection would hide the colours
+          return bar('edit');
+        }
+        replace(disk.text);
+        took(disk);
+        if (st.bar === 'conflict') bar('');
+      }
+      async function tick() {
+        if (st.closed) return;
+        st.timer = setTimeout(tick, POLL_MS);
+        if (!root.isConnected) { if (++st.gone > 40) close(); return; } // taken off the page without close(): give up after a minute
+        st.gone = 0;
+        if (document.hidden || !root.offsetWidth || st.busy || st.polling) return; // polling: a slow check still running
+        st.polling = true;
+        try {
+          const m = await diskMtime(abs);
+          if (m && m !== st.mtime && m !== st.disk?.mtime) await changed();
+        } finally { st.polling = false; }
+      }
+
+      // ---- the selection toolbar ----
+      const canSend = () => typeof ctx.send === 'function';
+      function anchorOf(v) {
+        const s = v.state.selection.main, doc = v.state.doc, from = doc.lineAt(s.from).number;
+        let to = doc.lineAt(s.to).number;
+        if (to > from && s.to === doc.line(to).from) to--; // whole lines selected: the line after isn't part of it
+        const quote = to - from < SPAN_MAX ? doc.sliceString(doc.line(from).from, doc.line(to).to) : '';
+        return { path: full(abs), from, to, quote };
+      }
+      function selRect(v) {
+        const s = v.state.selection.main, a = v.coordsAtPos(s.from), b = v.coordsAtPos(s.to) || a;
+        return a ? new DOMRect(a.left, a.top, Math.max(1, b.right - a.left), b.bottom - a.top) : root.getBoundingClientRect();
+      }
+      function place() {
+        const v = st.ed.view, r = root.getBoundingClientRect(), a = v.coordsAtPos(v.state.selection.main.from), cm = box.getBoundingClientRect();
+        if (!a || a.bottom < cm.top || a.top > cm.bottom) { selEl.style.visibility = 'hidden'; return; }
+        selEl.style.visibility = '';
+        const above = a.top - r.top - selEl.offsetHeight - 6, below = (v.coordsAtPos(v.state.selection.main.to) || a).bottom - r.top + 6;
+        selEl.style.top = (above >= cm.top - r.top ? above : below) + 'px';
+        selEl.style.left = Math.max(8, Math.min(a.left - r.left, r.width - selEl.offsetWidth - 8)) + 'px';
+      }
+      function selHide() { selEl.hidden = true; st.sel = null; }
+      function selShow(v) {
+        if (st.sel?.input) return; // typing a question: the toolbar stays as it is
+        const s = v.state.selection.main;
+        if (s.empty || !v.hasFocus || !(canSend() || window.BTW)) return selHide();
+        const a = anchorOf(v), dirty = st.ed.dirty();
+        st.sel = { a };
+        selEl.innerHTML = (canSend() ? `<button type="button" data-c="ask">${ic('chat-round-dots')}Ask</button>` +
+          `<button type="button" data-c="edit"${dirty || st.ro ? ' disabled title="Save first: the edit is made on disk"' : ''}>${ic('wand-sparkle')}Edit</button>` : '') +
+          (window.BTW ? `<button type="button" data-c="comment">${ic('comment')}Comment</button>` : '') +
+          `<span class="code-sl">${a.from === a.to ? 'L' + a.from : `L${a.from}–${a.to}`}</span>`;
+        selEl.hidden = false;
+        place();
+      }
+      function selInput(kind) {
+        const a = st.sel.a;
+        st.sel = { a, input: kind, rect: selRect(st.ed.view) };
+        selEl.innerHTML = `<input type="text" spellcheck="false" placeholder="${kind === 'ask' ? 'Ask about' : 'Change'} ${a.from === a.to ? 'line ' + a.from : `lines ${a.from}–${a.to}`}…">` +
+          `<button type="button" data-c="go" title="Send (Enter)">${ic('arrow-up')}</button>`;
+        place();
+        const inp = selEl.querySelector('input');
+        inp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); send(); }
+          if (e.key === 'Escape') { e.preventDefault(); selHide(); st.ed.view.focus(); }
+        });
+        inp.addEventListener('blur', () => setTimeout(() => { if (st.sel?.input && !selEl.contains(document.activeElement)) selHide(); }, 150));
+        inp.focus();
+      }
+      function send() {
+        const s = st.sel, text = selEl.querySelector('input')?.value.trim();
+        if (!s?.input || !text) return;
+        if (s.input === 'edit') { st.armed = s.a; bar('wait'); }
+        window.CODE.ask(s.input, s.a, text, ctx, s.rect);
+        selHide();
+      }
+
+      const act = {
+        save: () => save(false), overwrite: () => save(true),
+        files: () => {
+          const p = full(abs), line = st.ed ? st.ed.view.state.doc.lineAt(st.ed.view.state.selection.main.head).number : opts.line;
+          setView('files');
+          setTimeout(() => { fmOpen(p, { pin: true }); if (line > 1) fmGoLine(p, line); }, 300);
+        },
+        copy: (b) => (typeof copy === 'function' ? copy(full(abs), b) : navigator.clipboard.writeText(full(abs))),
+        close: () => (st.ed?.dirty() ? bar('close') : close()),
+        nobar: () => bar(''), discard: () => close(),
+        saveclose: async () => { await save(false); if (!st.ed?.dirty()) close(); },
+        reload: async () => { const d = await readFile(abs).catch((e) => toast(e.message, true)); if (!d) return; merge(''); replace(d.text); took(d); st.disk = null; bar(''); },
+        diff: async () => { const d = st.disk || await readFile(abs).catch(() => null); if (!d) return; st.disk = d; merge('diff', d.text); bar('conflict'); },
+        hidediff: () => { merge(''); bar('conflict'); },
+        unarm: () => { st.armed = null; bar(''); },
+        accept: () => { merge(''); bar(''); },
+        reject: async () => { // the old content back on disk, with the version check
+          const r = await fetch(`/api/fs/file?path=${encodeURIComponent(abs)}&mtime=${st.mtime}`, { method: 'PUT', credentials: 'same-origin', body: st.old });
+          const j = await r.json().catch(() => ({}));
+          if (r.status === 409) { merge(''); bar(''); return toast('Not rejected: the file changed again on disk', true); } // the poll reloads it
+          if (r.status !== 200) return toast(j.error || `Reject failed (${r.status})`, true);
+          merge('');
+          replace(st.old);
+          took({ text: st.old, mtime: j.mtime });
+          bar('');
+        },
+        ask: () => selInput('ask'), edit: () => selInput('edit'), go: () => send(),
+        comment: () => { const s = st.sel; selHide(); window.CODE.ask('comment', s.a, '', ctx, selRect(st.ed.view)); },
+      };
+      root.addEventListener('mousedown', (e) => { if (e.target.closest('.code-sel button')) e.preventDefault(); }); // the editor keeps focus and selection
+      root.addEventListener('click', (e) => {
+        const b = e.target.closest('[data-c]');
+        if (b && !b.disabled && root.contains(b)) act[b.dataset.c]?.(b);
+      });
+      root.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !selEl.hidden && !st.sel?.input) selHide(); });
+
+      function close() {
+        if (st.closed) return;
+        st.closed = true;
+        clearTimeout(st.timer);
+        st.ed?.destroy();
+        host.innerHTML = '';
+        opts.onClose?.();
+      }
+
+      (async () => {
+        try {
+          const [d] = await Promise.all([readFile(abs), richLib('cm')]);
+          if (st.closed) return;
+          box.innerHTML = '';
+          st.ro ||= d.cut;
+          if (d.cut) meta('first 4 MB, read-only');
+          st.ed = CM.editor(box, { doc: d.text, name: abs, readOnly: st.ro, onChange: paint, onSave: () => save(false), onSelect: selShow });
+          took(d);
+          st.ed.view.scrollDOM.addEventListener('scroll', () => { if (!selEl.hidden) place(); }, { passive: true });
+          if (opts.line) st.ed.reveal(opts.line);
+          st.timer = setTimeout(tick, POLL_MS);
+        } catch (e) {
+          box.innerHTML = `<div class="code-err">${ic('alert-triangle')}<span>${esc(e.message || String(e))}</span></div>`;
+        }
+      })();
+      return { close, dirty: () => !!st.ed?.dirty(), reveal: (n) => st.ed?.reveal(n) };
+    }
+
+    // ask routes a selection action: Ask and Edit go to the chat as a message, Comment opens a btw thread (when the
+    // btw part is on the page). btw-wire replaces this function to start threads instead (DESIGN.md 2.11). at: the
+    // selection's DOMRect, for the popover.
+    function ask(kind, anchor, text, ctx, at) {
+      if (kind === 'comment') return window.BTW?.open({ anchor: { path: anchor.path, kind: 'lines', from: anchor.from, to: anchor.to, quote: anchor.quote }, ctx, at });
+      const msg = (kind === 'edit' ? codeEditPrompt : codeAskPrompt)(anchor, text, ctx?.cwd, home());
+      return ctx?.send?.(msg);
+    }
+
+    window.CODE = { open, ask, lines: codeLines, abs: codeAbs, rel: (p, cwd) => codeRel(p, cwd, home()), lang: codeLang };
+  }
+}

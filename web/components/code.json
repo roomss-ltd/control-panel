@@ -1,0 +1,32 @@
+{
+  "name": "code",
+  "title": "Code",
+  "body": "json",
+  "summary": "A span of a file in the repository, coloured, read live from disk, with Open in editor (editable beside the chat, selection to ask or edit).",
+  "when": [
+    "pointing at the lines you changed or are asking about",
+    "a file the owner may want to edit"
+  ],
+  "avoid": [
+    "a snippet that is not in a file (use a normal fenced code block)"
+  ],
+  "live": false,
+  "wide": false,
+  "chats": ["claude", "jarvis"],
+  "maxBytes": 4096,
+  "schema": {
+    "type": "object",
+    "required": ["path"],
+    "additionalProperties": false,
+    "properties": {
+      "path": {"type": "string", "minLength": 1, "maxLength": 1024},
+      "lines": {"type": "string", "pattern": "^[0-9]+(-[0-9]+)?$", "description": "span to show, e.g. 40-72; default the first 60 lines"},
+      "note": {"type": "string", "maxLength": 600},
+      "open": {"type": "boolean", "default": false, "description": "also open the file in the editor beside the chat"}
+    }
+  },
+  "examples": [
+    {"path": "internal/billing/invoice.go", "lines": "40-72", "note": "The rounding now happens once, after the tax is added."},
+    {"path": "web/app.js", "lines": "12"}
+  ]
+}
