@@ -92,3 +92,36 @@ test('codeSpan is the smallest change between two texts', () => {
     assert.strictEqual(a.slice(0, c.from) + c.insert + a.slice(c.to), b, `${a} → ${b}`);
   }
 });
+
+test('codeFind: where a span\'s lines are now, the nearest place they all are, -1 when they are gone', () => {
+  const want = ['def f():', '    return 1'];
+  const file = ['import x', '', 'def f():', '    return 1', '', 'def g():', '    pass'];
+  assert.strictEqual(C.codeFind(file, want, 2), 2); // unchanged
+  assert.strictEqual(C.codeFind(['# new', '# lines', ...file], want, 2), 4); // lines added above
+  assert.strictEqual(C.codeFind(file.slice(1), want, 2), 1); // a line removed above
+  assert.strictEqual(C.codeFind(['def f():', '    return 2', ...file.slice(4)], want, 2), -1); // the span itself changed
+  const twice = ['def f():', '    return 1', 'x', 'x', 'x', 'x', 'def f():', '    return 1'];
+  assert.strictEqual(C.codeFind(twice, want, 5), 6); // the nearer copy
+  assert.strictEqual(C.codeFind(twice, want, 2), 0);
+  assert.strictEqual(C.codeFind(file, [], 0), -1);
+});
+
+test('codeRef reads inline code naming a file of the repository, with its line or lines', () => {
+  assert.deepStrictEqual(C.codeRef('web/parts/code.js:12'), { path: 'web/parts/code.js', from: 12, to: 12 });
+  assert.deepStrictEqual(C.codeRef(' ./cmd/main.go:40-72 '), { path: 'cmd/main.go', from: 40, to: 72 });
+  assert.deepStrictEqual(C.codeRef('go.mod'), { path: 'go.mod', from: 0, to: 0 });
+  assert.deepStrictEqual(C.codeRef('.github/workflows/ci.yml:3'), { path: '.github/workflows/ci.yml', from: 3, to: 3 });
+  assert.deepStrictEqual(C.codeRef('a.py:9-4'), { path: 'a.py', from: 9, to: 9 });
+  for (const no of ['/etc/hosts', '~/x.py', '../x.js', 'a/../b.js', 'https://x.io/a.js', 'v1.2', 'npm run build', 'f(x.y)', 'Makefile', 'x.py:', 'a b.js', 'web/parts'])
+    assert.strictEqual(C.codeRef(no), null, no);
+});
+
+test('codeHunk: the whole lines that changed, as the merge view marks them', () => {
+  const a = 'def f(p):\n    """Doc."""\n    cut = p / 2\n    return cut\n';
+  const b = 'def f(p):\n    """Doc."""\n    if p < 0:\n        raise ValueError(p)\n    cut = p / 2\n    return cut\n';
+  assert.deepStrictEqual(C.codeHunk(a, b), { from: 3, to: 4 }); // added lines only (codeSpan would start mid-line)
+  assert.deepStrictEqual(C.codeHunk(a, a.replace('p / 2', 'p / 3')), { from: 3, to: 3 });
+  assert.deepStrictEqual(C.codeHunk(b, a), { from: 3, to: 2 }); // removed only: before line 3
+  assert.strictEqual(C.codeHunk(a, a), null);
+  assert.deepStrictEqual(C.codeHunk('x', 'x\ny'), { from: 2, to: 2 });
+});

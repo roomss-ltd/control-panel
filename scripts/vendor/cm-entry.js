@@ -192,9 +192,10 @@ function indentOf(doc) {
   return n ? ' '.repeat(n) : null;
 }
 
-// editor(parent, { doc, name, readOnly, wrap, minimap, detectIndent, onChange(dirty), onSave(), onSelect(view) })
+// editor(parent, { doc, name, readOnly, wrap, minimap, detectIndent, onChange(dirty, changes), onSave(), onSelect(view) })
 //   → { view, text(), set(doc), clean(), dirty(), readOnly(on), wrap(on), reveal(line), merge(original), destroy() }
-// onSelect runs when the selection or the focus changes (the code editor's selection toolbar). merge(original) shows
+// onChange gets the update's ChangeSet too (the code editor maps its threads' lines through it: mapPos). onSelect
+// runs when the selection or the focus changes (the code editor's selection toolbar). merge(original) shows
 // the document against original in a unified merge view (deleted lines above the new ones); merge(null) ends it.
 // detectIndent: Enter and Tab indent the way the file already does (indentOf); opt-in, so Files keeps its own.
 function editor(parent, o) {
@@ -215,7 +216,7 @@ function editor(parent, o) {
         ]),
         o.minimap === false ? [] : minimap,
         EditorView.updateListener.of((u) => {
-          if (u.docChanged) o.onChange?.(!u.state.doc.eq(saved));
+          if (u.docChanged) o.onChange?.(!u.state.doc.eq(saved), u.changes);
           if (u.selectionSet || u.focusChanged) o.onSelect?.(u.view);
         }),
       ],

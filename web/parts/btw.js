@@ -4,13 +4,17 @@
 // in a popover beside what it is about, so a side conversation never touches the main chat. The popover reads as a
 // Figma comment thread: the anchor and Resolve / ⋯ / close on top, then the entries (avatar, name, time, words; no
 // bubbles), "Claude is replying" while a turn runs, and a one-line Reply box at the foot. On a phone it is a bottom
-// sheet. Publishes window.BTW = { open, close, start, list, count, unread, me, ago }:
-//   BTW.open({id | thread, anchor, context, ctx, at, below, onChange, start, text, onClose})
+// sheet. Publishes window.BTW = { open, close, place, start, list, count, unread, me, ago }:
+//   BTW.open({id | thread, anchor, context, ctx, at, below, beside, onChange, start, text, onClose})
 //                                             the popover at a DOMRect: a thread's conversation, or (no id) a new
 //                                             comment on anchor, which Enter starts with context (for the model only);
 //                                             start(words) → thread, when given, starts it instead (the opener makes
 //                                             its mark first), and text is put in the box to begin with.
+//                                             at may be a function, at(thread) → DOMRect, read each time the popover
+//                                             is placed, so it follows what it is about (BTW.place() re-places it).
 //                                             below: an element it never covers when it goes above at.
+//                                             beside: with no room under at, try beside it before above it (code:
+//                                             what is above the lines is code too)
 //                                             onChange(thread) runs each time the popover learns the thread's state
 //                                             (started, replied, resolved, read; state 'deleted' once it is deleted),
 //                                             so a pin or a gutter marker follows without waiting for its own poll;
@@ -20,7 +24,8 @@
 //   BTW.count(thread) → n                     the entries it shows: the owner's messages and Claude's replies
 //   BTW.unread(thread) → bool                 Claude replied since this browser last showed the thread
 //   BTW.me() → initials                       the owner's avatar (a promise; /api/me, asked once)
-//   BTW.close(), BTW.ago(t, now)              close the popover; a time as an entry shows it (btwAgo)
+//   BTW.close(), BTW.place()                  close the popover; place it again (its at() moved: a scroll, an edit)
+//   BTW.ago(t, now)                           a time as an entry shows it (btwAgo)
 // ctx is the chat's ({key, session, pane, send(text)}); without one, the open drawer's, frozen when the popover
 // opens. The popover closes when that drawer closes, shows another pane, or the PIN screen comes up.
 // A link to a thread (⋯ → Copy link) is the panel's address with #btw=<id>: it opens the thread's chat and popover.
@@ -109,7 +114,7 @@
   if (typeof module === 'object' && module.exports) module.exports = { btwEntries, btwEntryHTML, btwAgo, btwInitials, btwCount, btwOutcome };
 
   if (typeof window === 'object') {
-    let P = null; // the open popover: { el, id, thread, items, anchor, context, ctx, at, below, onChange, start, onClose, pending, err, note, sig, dkey, busy, loaded, timer, tick }
+    let P = null; // the open popover: { el, id, thread, items, anchor, context, ctx, at, below, beside, onChange, start, onClose, pending, err, note, sig, dkey, busy, loaded, timer, tick }
     let me = '', meP = null; // the owner's initials, from /api/me (asked once; again after a failure)
     const whoami = () => (meP ||= api('/api/me').then((r) => (me = btwInitials(r.email))).catch(() => { meP = null; return me || 'Y'; }));
 
@@ -258,18 +263,25 @@
     }
 
     const phone = () => matchMedia('(max-width: 640px)').matches;
-    // place: under the anchor's rect, or above it when there is no room, always inside the viewport. Above means under
-    // P.below too (an element it must leave clear, such as the code editor's bar with Accept and Reject); with no room
-    // there either, it sits at the foot of the view. A hidden or removed element measures 0, so it limits nothing.
-    // On a phone it is a bottom sheet (btw.css), placed by its stylesheet.
+    // place: under the anchor's rect, or above it when there is no room, or beside it (right of it, else left; before
+    // above when P.beside), always inside the viewport, and only with no room anywhere at the foot of the view. Above
+    // and beside mean under P.below too (an element it must leave clear, such as the code editor's bar with Accept and
+    // Reject). A hidden or removed element measures 0, so it limits nothing. P.at may be a function (at(thread)): read
+    // each time, so the popover follows what it is about. On a phone it is a bottom sheet (btw.css), placed by its
+    // stylesheet.
     function place() {
+      if (!P) return;
       if (phone()) { P.el.style.left = P.el.style.top = ''; return; }
       const m = 8, w = P.el.offsetWidth, h = P.el.offsetHeight;
-      const r = P.at || { left: (innerWidth - w) / 2, top: innerHeight / 3, bottom: innerHeight / 3 };
-      const lo = (P.below?.getBoundingClientRect().bottom || 0) + m;
-      let y = r.bottom + m;
-      if (y + h > innerHeight - m) y = r.top - h - m >= lo ? r.top - h - m : innerHeight - h - m;
-      P.el.style.left = `${Math.round(Math.min(Math.max(m, r.left), innerWidth - w - m))}px`;
+      const r = (typeof P.at === 'function' ? P.at(P.thread) : P.at) || { left: (innerWidth - w) / 2, right: (innerWidth + w) / 2, top: innerHeight / 3, bottom: innerHeight / 3 };
+      const lo = (P.below?.getBoundingClientRect().bottom || 0) + m, right = r.right + m + w <= innerWidth - m;
+      const at = {
+        below: () => r.bottom + m + h <= innerHeight - m && [r.left, r.bottom + m],
+        above: () => r.top - h - m >= lo && [r.left, r.top - h - m],
+        beside: () => (right || r.left - m - w >= m) && [right ? r.right + m : r.left - m - w, Math.max(lo, r.top)],
+      };
+      const [x, y] = (P.beside ? ['below', 'beside', 'above'] : ['below', 'above', 'beside']).map((k) => at[k]()).find(Boolean) || [r.left, innerHeight - h - m];
+      P.el.style.left = `${Math.round(Math.min(Math.max(m, x), innerWidth - w - m))}px`;
       P.el.style.top = `${Math.round(Math.max(m, Math.min(y, innerHeight - h - m)))}px`; // an anchor below the view too
     }
 
@@ -381,7 +393,7 @@
       try { p.onClose?.(); } catch { /* the opener's problem */ }
     }
 
-    function open({ id, thread, anchor, context, ctx, at, below, onChange, start, text, onClose } = {}) {
+    function open({ id, thread, anchor, context, ctx, at, below, beside, onChange, start, text, onClose } = {}) {
       close();
       const el = Object.assign(document.createElement('div'), { className: 'btw-pop' });
       el.setAttribute('role', 'dialog');
@@ -390,7 +402,7 @@
       const dkey = typeof D === 'object' ? D.key : null;
       const base = !ctx?.key || ctx.key === dkey ? drawerCtx() : {}; // another pane's ctx never borrows the drawer's send
       P = { el, id: id || thread?.id || '', thread: thread || null, items: [], anchor: thread?.anchor || anchor || null, context: context || '',
-        ctx: { ...base, ...ctx }, at, below, onChange, start, onClose, pending: '', err: '', note: '', sig: '', dkey, loaded: false };
+        ctx: { ...base, ...ctx }, at, below, beside, onChange, start, onClose, pending: '', err: '', note: '', sig: '', dkey, loaded: false };
       let n = 0;
       P.tick = setInterval(() => { if (gone()) close(); else if (++n % 30 === 0) paintConv(); }, 1000); // the times move on
       el.addEventListener('click', async (e) => {
@@ -451,6 +463,6 @@
       const ready = setInterval(() => { if (document.getElementById('app')?.hidden === false) { clearInterval(ready); follow(); } }, 500);
     }
 
-    window.BTW = { open, close, start, list, count: btwCount, unread, me: whoami, ago: btwAgo };
+    window.BTW = { open, close, place, start, list, count: btwCount, unread, me: whoami, ago: btwAgo };
   }
 }

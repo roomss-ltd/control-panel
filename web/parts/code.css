@@ -64,3 +64,6 @@
 .code-bt.running::before { background: var(--warn); animation: pulse 1.2s ease-in-out infinite; }
 .code-bt.failed::before { background: var(--bad); }
 .code-bt.resolved::before { background: var(--faint); }
+.code-bt[data-n]::before { content: attr(data-n); width: 0.8125rem; height: 0.8125rem; display: grid; place-items: center; font: 700 0.5625rem/1 system-ui, sans-serif; color: #0a0d10; } /* several threads on the line: their number */
+.md code.code-ref { cursor: pointer; text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent); text-underline-offset: 0.2em; } /* inline code naming a file of the repository (code.js link) */
+.md code.code-ref:hover, .md code.code-ref:focus-visible { text-decoration-style: solid; color: var(--accent); }

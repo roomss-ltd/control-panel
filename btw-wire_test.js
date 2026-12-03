@@ -9,13 +9,17 @@ const C = require('./web/parts/code.js');
 const { asThreadMarks, asBtwFirst } = require('./web/artside.js');
 const B = require('./web/parts/btw.js');
 
-test('codeThreads marks one thread per first line, on this file and pane, newest first', () => {
+test('codeThreads: one marker per first line, on this file and pane, the newest first, with every thread there', () => {
   const th = (id, path, from, key = 's:0', kind = 'lines') => ({ id, key, anchor: { path, kind, from, to: from + 2 } });
   const list = [th('n', '/r/a.py', 3), th('o', '/r/a.py', 3), th('x', '/r/b.py', 3), th('y', '/r/a.py', 9, 's:1'),
     th('m', '/r/a.py', 1, 's:0', 'mark'), th('z', '/r/a.py', 0), th('w', '/r/a.py', 12)];
-  assert.deepStrictEqual(C.codeThreads(list, '/r/a.py', 's:0').map((x) => [x.line, x.t.id]), [[3, 'n'], [12, 'w']]);
-  assert.deepStrictEqual(C.codeThreads(list, '/r/a.py', '').map((x) => x.t.id), ['n', 'y', 'w']);
+  const ids = (gs) => gs.map((g) => [g.line, g.t.id, g.ts.map((t) => t.id).join('')]);
+  assert.deepStrictEqual(ids(C.codeThreads(list, '/r/a.py', 's:0')), [[3, 'n', 'no'], [12, 'w', 'w']]);
+  assert.deepStrictEqual(ids(C.codeThreads(list, '/r/a.py', '')), [[3, 'n', 'no'], [9, 'y', 'y'], [12, 'w', 'w']]);
   assert.deepStrictEqual(C.codeThreads(undefined, '/r/a.py', 's:0'), []);
+  // where the editor has moved their lines (lines added above 3 and 12; w's now on n's line)
+  const moved = { n: 5, o: 5, w: 5 };
+  assert.deepStrictEqual(ids(C.codeThreads(list, '/r/a.py', 's:0', (t) => moved[t.id])), [[5, 'n', 'now']]);
 });
 
 test('codeBtw: the thread shows only the owner\'s words; the fork gets the lines with 20 around them, numbered', () => {

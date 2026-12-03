@@ -83,17 +83,53 @@
     return { from: i, to: a.length - j, insert: b.slice(i, b.length - j) };
   };
 
-  // codeThreads picks the side threads to mark in a file's gutter (threads newest first, as BTW.list gives them): those
-  // on lines of path, from the pane key's chat when one is given, one per first line (the newest).
-  const codeThreads = (threads, path, key) => {
-    const seen = new Set(), out = [];
+  // codeThreads groups the side threads to mark in a file's gutter (threads newest first, as BTW.list gives them): those
+  // on lines of path, from the pane key's chat when one is given, one marker per first line: {line, t: the newest,
+  // ts: all of them, newest first}. lineOf(t) is where the thread's first line is now (the editor maps it through
+  // the changes since), its anchor's by default.
+  const codeThreads = (threads, path, key, lineOf = (t) => t.anchor.from) => {
+    const by = new Map();
     for (const t of Array.isArray(threads) ? threads : []) {
       const a = t?.anchor || {};
-      if (a.kind !== 'lines' || a.path !== path || !(a.from > 0) || (key && t.key !== key) || seen.has(a.from)) continue;
-      seen.add(a.from);
-      out.push({ line: a.from, t });
+      if (a.kind !== 'lines' || a.path !== path || !(a.from > 0) || (key && t.key !== key)) continue;
+      const line = lineOf(t), g = by.get(line);
+      if (g) g.ts.push(t); else by.set(line, { line, t, ts: [t] });
     }
-    return out;
+    return [...by.values()];
+  };
+
+  // codeHunk: the lines of b that differ from a ({from, to}, 1-based, as the merge view marks them: whole lines; to is
+  // from - 1 when lines were only removed, before line from), null when they are the same
+  const codeHunk = (a, b) => {
+    const x = String(a).split('\n'), y = String(b).split('\n');
+    let p = 0, s = 0;
+    while (p < x.length && p < y.length && x[p] === y[p]) p++;
+    if (p === x.length && p === y.length) return null;
+    while (s < x.length - p && s < y.length - p && x[x.length - 1 - s] === y[y.length - 1 - s]) s++;
+    return { from: p + 1, to: y.length - s };
+  };
+
+  // codeFind: where a block of lines (want, non-empty) starts in lines (0-based), the place nearest to at when it is in
+  // more than one; -1 when it is no longer there whole. A cp:code span follows its lines with it (comp-code.js).
+  const codeFind = (lines, want, at) => {
+    let best = -1;
+    for (let i = 0; want.length && i + want.length <= lines.length; i++) {
+      if (best >= 0 && i - at >= Math.abs(best - at)) break; // past the nearest one found
+      let k = 0;
+      while (k < want.length && lines[i + k] === want[k]) k++;
+      if (k === want.length) best = i;
+    }
+    return best;
+  };
+
+  // codeRef reads inline code that names a file of the repository: relative/path.ext, maybe with :N or :N-M after it,
+  // as {path, from, to} (from 0: no line); null for anything else (an absolute or ~/ path, one that climbs out with
+  // .., a URL, words, code). Whether the file is there is the caller's to ask.
+  const codeRef = (text) => {
+    const m = /^(?:\.\/)?((?:[\w.@+-]+\/)*[\w.@+-]*\.(?=[a-z0-9]*[a-z])[a-z0-9]{1,12})(?::(\d+)(?:-(\d+))?)?$/i.exec(String(text).trim());
+    if (!m || /(^|\/)\.\.?(\/|$)/.test(m[1])) return null;
+    const from = m[2] ? Math.max(1, +m[2]) : 0;
+    return { path: m[1], from, to: Math.max(from, m[3] ? +m[3] : from) };
   };
 
   // codeNumbered: lines numbered from n, the ones from..to marked with ">" (the model reads where the selection is
@@ -127,7 +163,7 @@
     return { anchor: { path, kind: 'lines', from, to, label }, text: String(text).trim(), context };
   };
 
-  const pure = { codeLang, codeLines, codeAbs, codeRel, codeFence, codeAskPrompt, codeEditPrompt, codeSpan, codeThreads, codeBtw };
+  const pure = { codeLang, codeLines, codeAbs, codeRel, codeFence, codeAskPrompt, codeEditPrompt, codeSpan, codeThreads, codeBtw, codeFind, codeRef, codeHunk };
   if (typeof module === 'object' && module.exports) module.exports = pure;
 
   if (typeof window === 'object') {
@@ -169,7 +205,7 @@
     function open(host, path, opts = {}) {
       const ctx = opts.ctx || {}, abs = codeAbs(path, ctx.cwd);
       const st = { ed: null, mtime: 0, base: '', enc: (t) => t, ro: !!opts.readOnly, mode: '', armed: null, old: null, disk: null, closed: false, busy: false, polling: false, gone: 0, timer: 0, sel: null, line: opts.line,
-        threads: [], listing: false, lt: 0 };
+        list: [], groups: [], gsig: '', pos: new Map(), next: new Map(), chg: null, at: null, listing: false, lt: 0 };
       host.innerHTML = `<div class="code-ed"><div class="code-h">${ic('document-code')}` +
         `<span class="code-p" title="${esc(full(abs))}">${esc(codeRel(abs, ctx.cwd, home()))}</span><i class="code-dot" title="Unsaved changes"></i><span class="code-m"></span>` +
         `<button type="button" class="btn sm primary code-save" data-c="save" disabled>Save<kbd>⌘S</kbd></button>` +
@@ -208,45 +244,110 @@
         const d = !!st.ed?.dirty();
         root.classList.toggle('dirty', d);
         root.querySelector('.code-save').disabled = !d || st.ro;
-        gutPlace();
+        gutDraw();
       };
 
       // ---- side threads on these lines: a marker over the line numbers at each thread's first line ----
       const btw = btwOK(ctx), gut = btw ? Object.assign(document.createElement('div'), { className: 'code-btw' }) : null;
       const live = { path: full(abs), load: () => gutLoad() };
+      // track: a thread's lines as positions in the editor's text ({from, to}): from its anchor the first time, then
+      // mapped through every change to the text (onChange), so its marker and its popover move with the code. A thread
+      // not started yet (no id: a new comment) is read from its anchor each time.
+      function track(t) {
+        let r = st.pos.get(t.id);
+        if (!r) {
+          const d = st.ed.view.state.doc, ln = (n) => d.line(Math.max(1, Math.min(n, d.lines)));
+          r = { from: ln(t.anchor.from).from, to: ln(Math.max(t.anchor.to || 0, t.anchor.from)).to };
+          if (t.id) st.pos.set(t.id, r);
+        }
+        return r;
+      }
       // gutLoad reads the threads on this file (on open, when one starts or changes, then with the poll)
       async function gutLoad() {
         if (!btw || st.listing || st.closed) return;
         st.listing = true;
         const list = await BTW.list(live.path).catch(() => null);
         st.listing = false;
-        if (!list || st.closed) return;
-        st.threads = codeThreads(list, live.path, ctx.key);
-        gut.innerHTML = st.threads.map(({ line, t }, i) => {
-          const s = t.state in T_SAYS ? t.state : 'idle', say = `${T_SAYS[s]}: ${t.last || 'a side thread'}`.replace(/\s+/g, ' ').slice(0, 160);
-          return `<button type="button" class="code-bt ${s}" data-bt="${i}" title="L${line} · ${esc(say)}" aria-label="Side thread on line ${line}: ${esc(T_SAYS[s])}"></button>`;
-        }).join('');
+        if (!list || st.closed || !st.ed) return;
+        st.list = list;
+        const ids = new Set(list.map((t) => t.id));
+        for (const id of st.pos.keys()) if (!ids.has(id)) st.pos.delete(id); // deleted threads
+        gutDraw();
+      }
+      // gutDraw: one marker per line with threads, coloured by the newest's state, with their number when there are
+      // several; redrawn only when that changed (a keystroke only moves them)
+      function gutDraw() {
+        if (!gut || !st.ed) return;
+        const doc = st.ed.view.state.doc;
+        st.groups = codeThreads(st.list, live.path, ctx.key, (t) => doc.lineAt(Math.min(track(t).from, doc.length)).number);
+        const sig = JSON.stringify(st.groups.map((g) => [g.line, g.ts.map((t) => [t.id, t.state, t.last])]));
+        if (sig !== st.gsig) {
+          st.gsig = sig;
+          gut.innerHTML = st.groups.map(({ line, t, ts }, i) => {
+            const s = t.state in T_SAYS ? t.state : 'idle', n = ts.length, say = `${T_SAYS[s]}: ${t.last || 'a side thread'}`.replace(/\s+/g, ' ').slice(0, 160);
+            const many = n > 1 ? `${n} side threads (a click opens the next)` : '';
+            return `<button type="button" class="code-bt ${s}" data-bt="${i}"${n > 1 ? ` data-n="${n > 9 ? '9+' : n}"` : ''} title="L${line} · ${many ? many + ' · ' : ''}${esc(say)}" ` +
+              `aria-label="${many || 'Side thread'} on line ${line}: ${esc(T_SAYS[s])}"></button>`;
+          }).join('');
+        }
         gutPlace();
       }
       // gutPlace puts each marker beside its line, wherever the editor has scrolled (the layer clips the rest)
       function gutPlace() {
         if (!gut?.firstChild || !st.ed) return;
         const v = st.ed.view, doc = v.state.doc, top = v.documentTop - box.getBoundingClientRect().top;
-        st.threads.forEach(({ line }, i) => {
+        st.groups.forEach(({ line }, i) => {
           const b = v.lineBlockAt(doc.line(Math.min(line, doc.lines)).from), el = gut.children[i];
           el.style.top = `${Math.round(top + b.top)}px`;
           el.style.height = `${Math.round(b.height)}px`;
         });
       }
-      // a marker's thread: its popover under the lines it is about, as when it was started from the selection
+      // linesRect: lines ({from, to}: positions) on screen, across the editor: from the top of the first (with the old
+      // lines the merge view shows above it) to the foot of the last, held inside the editor's view
+      function linesRect({ from, to }) {
+        const v = st.ed.view, n = v.state.doc.length, sd = v.scrollDOM, s = sd.getBoundingClientRect(), e = box.getBoundingClientRect();
+        const y0 = v.documentTop + v.lineBlockAt(Math.min(from, n)).top, y1 = v.documentTop + v.lineBlockAt(Math.min(to, n)).bottom;
+        const top = Math.min(Math.max(y0, s.top), s.top + sd.clientHeight), bot = Math.max(Math.min(y1, s.top + sd.clientHeight), top);
+        return new DOMRect(e.left, top, e.width, bot - top);
+      }
+      // atOf: where a popover from this editor goes (BTW.open's at, read each time it is placed): by its thread's lines,
+      // wherever they have moved; while an edit is under review, by those lines and the whole change, so it never
+      // covers the diff or what it changed. Once the editor is closed or hidden, where it last was.
+      const atOf = (anchor) => (t) => {
+        if (st.closed || !st.ed || !root.offsetWidth) return st.at;
+        const r = track(t?.anchor?.kind === 'lines' ? t : { anchor }), c = st.mode === 'edit' && st.chg;
+        return (st.at = linesRect(c ? { from: Math.min(r.from, c.from), to: Math.max(r.to, c.to) } : r));
+      };
+      // a marker's thread: its popover by the lines it is about; with several on the line, each click the next one
       gut?.addEventListener('click', (e) => {
-        const b = e.target.closest('[data-bt]'), it = b && st.threads[+b.dataset.bt];
-        if (!it || !st.ed) return;
-        const v = st.ed.view, doc = v.state.doc, r = b.getBoundingClientRect();
-        const end = v.lineBlockAt(doc.line(Math.min(Math.max(it.t.anchor.to || 0, it.line), doc.lines)).from);
-        BTW.open({ thread: it.t, ctx, at: new DOMRect(r.left, r.top, r.width, Math.max(r.height, v.documentTop + end.bottom - r.top)), below: barEl, onChange: gutLoad });
+        const b = e.target.closest('[data-bt]'), g = b && st.groups[+b.dataset.bt];
+        if (!g || !st.ed) return;
+        const i = (st.next.get(g.line) || 0) % g.ts.length;
+        st.next.set(g.line, i + 1);
+        BTW.open({ thread: g.ts[i], ctx, at: atOf(g.ts[i].anchor), below: barEl, beside: true, onChange: gutLoad });
       });
-      const merge = (mode, original) => { st.mode = mode; st.ed.merge(mode ? original : null); };
+      // after the editor's layout changed (the merge view came or went): the markers and the popover to the lines
+      const relayout = () => st.ed.view.requestMeasure({ read() {}, write() { gutPlace(); window.BTW?.place(); } });
+      const merge = (mode, original) => { st.mode = mode; st.ed.merge(mode ? original : null); relayout(); };
+      // review: an edit under review's change (from the old text to the editor's), the cursor on its first line (the old
+      // selection would hide the colours), and scrolled to only when it is not all on screen, and only as far as that
+      // takes: no centring, so lines already in view stay where they are. The popover then goes beside it.
+      function review() {
+        const v = st.ed.view, sd = v.scrollDOM, d = v.state.doc, c = codeHunk(st.old.text, d.toString());
+        if (!c) return;
+        const ln = (n) => d.line(Math.max(1, Math.min(n, d.lines)));
+        const r = (st.chg = { from: ln(c.from).from, to: ln(Math.max(c.from, c.to)).to });
+        v.dispatch({ selection: { anchor: r.from } });
+        v.requestMeasure({
+          read() {
+            const s = sd.getBoundingClientRect(), b = s.top + sd.clientHeight, pad = 24;
+            const y0 = v.documentTop + v.lineBlockAt(r.from).top, y1 = v.documentTop + v.lineBlockAt(r.to).bottom;
+            if (y0 >= s.top && y1 <= b) return 0;
+            return y0 < s.top || y1 - y0 > b - s.top - 2 * pad ? y0 - s.top - pad : y1 - b + pad;
+          },
+          write(d) { if (d) sd.scrollTop += d; gutPlace(); window.BTW?.place(); },
+        });
+      }
 
       // put text in the editor as one minimal change (selection and scroll kept where the file didn't change)
       function replace(text) {
@@ -256,7 +357,7 @@
         v.dispatch({ changes: c });
         v.scrollDOM.scrollTop = top;
         // a doc change alone fires no onSelect: the toolbar (or its open box) takes the lines where the selection moved
-        if (st.sel?.input) { st.sel.a = anchorOf(v); st.sel.rect = selRect(v); selLabel(); place(); } else if (st.sel) selShow(v);
+        if (st.sel?.input) { st.sel.a = anchorOf(v); selLabel(); place(); } else if (st.sel) selShow(v);
       }
       const took = (disk) => { st.mtime = disk.mtime; st.base = disk.text; st.enc = disk.enc; st.ed.clean(); paint(); };
 
@@ -293,17 +394,17 @@
           return;
         }
         if (st.armed) {
-          const at = codeSpan(st.base, disk.text).from;
           st.old = { text: st.base, enc: st.enc }; // Reject writes it back as it was, line ends and all
           replace(disk.text);
           took(disk);
           merge('edit', st.old.text);
-          st.ed.reveal(st.ed.view.state.doc.lineAt(at).number); // the cursor to the first change: the old selection would hide the colours
+          review();
           return bar('edit');
         }
         replace(disk.text);
         took(disk);
         if (st.bar === 'conflict') bar('');
+        if (st.mode === 'edit') review(); // the thread edited again: the merge view shows both changes
       }
       async function tick() {
         if (st.closed) return;
@@ -316,7 +417,7 @@
           const m = await diskMtime(abs);
           if (m && m !== st.mtime && m !== st.disk?.mtime) await changed();
         } finally { st.polling = false; }
-        if (btw && (st.threads.some(({ t }) => t.state === 'running') || ++st.lt % 4 === 0)) gutLoad(); // 1.5 s while one runs, else 6 s
+        if (btw && (st.groups.some(({ ts }) => ts.some((t) => t.state === 'running')) || ++st.lt % 4 === 0)) gutLoad(); // 1.5 s while one runs, else 6 s
       }
 
       // ---- the selection toolbar (and ⌘K / ⌘L at the caret: an Edit there inserts code at its line) ----
@@ -328,10 +429,6 @@
         const quote = to - from < SPAN_MAX ? doc.sliceString(doc.line(from).from, doc.line(to).to) : '';
         const a0 = Math.max(1, from - AROUND), b0 = Math.min(doc.lines, to + AROUND); // a side thread's context (codeBtw)
         return { path: full(abs), from, to, quote, caret, around: quote || caret ? { from: a0, text: doc.sliceString(doc.line(a0).from, doc.line(b0).to) } : null };
-      }
-      function selRect(v) {
-        const s = v.state.selection.main, a = v.coordsAtPos(s.from), b = v.coordsAtPos(s.to) || a;
-        return a ? new DOMRect(a.left, a.top, Math.max(1, b.right - a.left), b.bottom - a.top) : root.getBoundingClientRect();
       }
       function place() {
         const v = st.ed.view, r = root.getBoundingClientRect(), a = v.coordsAtPos(v.state.selection.main.from), cm = box.getBoundingClientRect();
@@ -372,7 +469,7 @@
         selEl.querySelector('input').placeholder = `${what} ${a.from === a.to ? 'line ' + a.from : `lines ${a.from}–${a.to}`}…`;
       }
       function selInput(kind) {
-        st.sel = { a: st.sel.a, input: kind, rect: selRect(st.ed.view) };
+        st.sel = { a: st.sel.a, input: kind };
         selEl.innerHTML = `<input type="text" spellcheck="false"><button type="button" data-c="go" title="Send (Enter)">${ic('arrow-up')}</button>`;
         selLabel();
         place();
@@ -392,7 +489,7 @@
           if (st.ed.dirty()) return selHide(); // refused (the conflict bar says why): nothing is asked
         }
         if (s.input === 'edit') { st.armed = s.a; bar('wait'); }
-        window.CODE.ask(s.input, s.a, text, ctx, s.rect, barEl);
+        window.CODE.ask(s.input, s.a, text, ctx, atOf(s.a), barEl);
         selHide();
       }
 
@@ -425,7 +522,7 @@
           bar('');
         },
         ask: () => selInput('ask'), edit: () => selInput('edit'), go: () => send(),
-        comment: () => { const s = st.sel; selHide(); window.CODE.ask('comment', s.a, '', ctx, selRect(st.ed.view), barEl); },
+        comment: () => { const s = st.sel; selHide(); window.CODE.ask('comment', s.a, '', ctx, atOf(s.a), barEl); },
       };
       root.addEventListener('mousedown', (e) => { if (e.target.closest('.code-sel button')) e.preventDefault(); }); // the editor keeps focus and selection
       root.addEventListener('click', (e) => {
@@ -459,10 +556,14 @@
           box.innerHTML = '';
           st.ro ||= d.cut;
           if (d.cut) meta('first 4 MB, read-only');
-          st.ed = CM.editor(box, { doc: d.text, name: abs, readOnly: st.ro, detectIndent: true, onChange: paint, onSave: () => save(false), onSelect: selShow });
+          st.ed = CM.editor(box, { doc: d.text, name: abs, readOnly: st.ro, detectIndent: true, onSave: () => save(false), onSelect: selShow,
+            onChange: (_, ch) => { // the threads' lines move with the text (typing, a reload, an edit)
+              if (ch) for (const r of st.pos.values()) { r.from = ch.mapPos(r.from, 1); r.to = Math.max(r.from, ch.mapPos(r.to, -1)); }
+              paint();
+            } });
           took(d);
           if (gut) { box.append(gut); LIVE.add(live); gutLoad(); }
-          st.ed.view.scrollDOM.addEventListener('scroll', () => { if (!selEl.hidden) place(); gutPlace(); }, { passive: true });
+          st.ed.view.scrollDOM.addEventListener('scroll', () => { if (!selEl.hidden) place(); gutPlace(); window.BTW?.place(); }, { passive: true }); // the popover follows its lines
           if (st.line) st.ed.reveal(st.line);
           if (opts.focus) st.ed.view.focus();
           st.timer = setTimeout(tick, POLL_MS);
@@ -473,9 +574,10 @@
       return { close, dirty: () => !!st.ed?.dirty(), reveal: (n) => (st.ed ? st.ed.reveal(n) : (st.line = n)) }; // before the load: kept for it
     }
 
-    // ask routes a selection action (kind ask, edit or comment; at: the selection's DOMRect, for the popover; bar: the
-    // editor's bar, which the popover never covers). In a Claude pane's chat each is a side thread on the lines
-    // (btw.js): Ask and Edit start it with their message and open its popover, where the answer comes in; Comment
+    // ask routes a selection action (kind ask, edit or comment; at: where the popover goes, BTW.open's: a DOMRect, or
+    // the editor's at(thread), which follows the lines and, once an Edit's change shows, goes beside the whole change;
+    // bar: the editor's bar, which the popover never covers). In a Claude pane's chat each is a side thread on the
+    // lines (btw.js): Ask and Edit start it with their message and open its popover, where the answer comes in; Comment
     // opens the popover to write the first words in. An Edit's change reaches the editor through its armed merge view.
     // Elsewhere (J.A.R.V.I.S, no chat) Ask and Edit go to the chat as a message, as does a thread that can't start.
     function ask(kind, anchor, text, ctx, at, bar) {
@@ -483,16 +585,44 @@
       if (!btwOK(ctx)) return msg && ctx?.send?.(msg);
       const b = codeBtw(kind, anchor, text, ctx.cwd, home());
       const moved = () => { for (const e of LIVE) if (e.path === b.anchor.path) e.load(); }; // the gutters on this file
-      if (kind === 'comment') return BTW.open({ anchor: b.anchor, context: b.context, ctx, at, below: bar, onChange: moved });
-      // An Edit's popover goes above the lines and under the bar: its change grows down from the lines' top (the
-      // merge view's old lines), so one under them would cover the diff. A rect from their top to the foot of the view
-      // leaves BTW's placing only that room (or, with none, the foot of the view).
-      const near = kind === 'edit' && at ? new DOMRect(at.left, at.top, at.width, innerHeight) : at;
+      // beside: with no room under the lines, the popover goes beside them before above them (over other code)
+      if (kind === 'comment') return BTW.open({ anchor: b.anchor, context: b.context, ctx, at, below: bar, beside: true, onChange: moved });
       return BTW.start(b.anchor, b.text, ctx, b.context).then(
-        (t) => { moved(); BTW.open({ thread: t, ctx, at: near, below: bar, onChange: moved }); },
+        (t) => { moved(); BTW.open({ thread: t, ctx, at, below: bar, beside: true, onChange: moved }); },
         (e) => { toast(`No side thread (${e.message}): sent to the chat`); ctx.send?.(msg); });
     }
 
-    window.CODE = { open, ask, lines: codeLines, abs: codeAbs, rel: (p, cwd) => codeRel(p, cwd, home()) };
+    // link: inline code in a chat with a repository (ctx.cwd) that names one of its files (codeRef) opens the editor at
+    // that line, through the registry's file: target (cpOpenFile). Whether the file is there is asked once per path
+    // (HEAD; a no is asked again after a minute, as the agent may have made it since) and never waited for: the span
+    // becomes a link when the answer comes. The registry's enhance calls it after each paint.
+    const HAS = new Map(); // full path → {p: Promise<boolean>, ok, t}
+    function link(root, ctx) {
+      if (!ctx?.cwd || !root?.querySelectorAll) return;
+      for (const c of root.querySelectorAll('.md code')) {
+        if (c.dataset.cpcOpen !== undefined || c.closest('pre, a, button, [data-openfile]')) continue;
+        const ref = codeRef(c.textContent);
+        if (!ref) continue;
+        const p = full(codeAbs(ref.path, ctx.cwd));
+        let h = HAS.get(p);
+        if (!h || (h.ok === false && Date.now() - h.t > 60000)) {
+          if (HAS.size > 500) HAS.clear(); // ponytail: a long session's answers start over
+          const n = (h = { t: Date.now(), ok: undefined });
+          n.p = fetch(raw(p), { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' }).then((r) => r.ok, () => false).then((ok) => (n.ok = ok));
+          HAS.set(p, n);
+        }
+        h.p.then((ok) => {
+          if (!ok || !c.isConnected) return;
+          c.dataset.cpcOpen = `file:${p}${ref.from ? `#L${ref.from}${ref.to > ref.from ? '-' + ref.to : ''}` : ''}`;
+          c.classList.add('code-ref');
+          c.title = `Open ${ref.path}${ref.from ? ` at line ${ref.from}` : ''} in the editor`;
+          c.tabIndex = 0;
+          c.setAttribute('role', 'link');
+        });
+      }
+    }
+    addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches?.('code.code-ref')) e.target.click(); }); // as a link opens
+
+    window.CODE = { open, ask, link, find: codeFind, lines: codeLines, abs: codeAbs, rel: (p, cwd) => codeRel(p, cwd, home()) };
   }
 }
