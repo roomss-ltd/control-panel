@@ -27,7 +27,8 @@ The parts only use the registry's action attributes; no element carries a `data-
   - `pane:…`, `file:…`, `page:…` and `control:…`;
   - the bare page names `res`, `ci`, `term`, `files`, `browser` and `ai`;
   - `url:` followed by `https://…`, `http://…` or `/hermes/…` (a button's or action's `url` is checked as
-    `url:<url>`).
+    `url:<url>`). A `/hermes/` url may not contain `..` or an encoded dot (`%2e`): the browser would resolve
+    `/hermes/../api/…` to any route of the panel.
 
   Anything else (`javascript:`, `data:`, `//host`, a `url:` with any other scheme) draws a **disabled** button with
   no `data-cpc-*` attribute at all: a refused `url` or `open` never falls through to `send`. The `sec` page target
@@ -43,11 +44,13 @@ The parts only use the registry's action attributes; no element carries a `data-
 ## Where the specs differ from DESIGN.md §2.10
 
 - `buttons` `open` and `asset` `actions[].open` take the pattern
-  `^(pane:|file:|page:|control:|url:(https?://|/hermes/)|(res|ci|term|files|browser|ai)$)`. §2.10's buttons
-  pattern accepted any `url:` payload, and the asset `open` had no pattern.
-- `asset` `actions[].url` takes `^(https?://|/hermes/)`, the same as a button's `url` (§2.10 had none).
-- `asset` `meta[].logo` is a **boolean**, where §2.10 says string: the renderer only ever drew the small diamond
-  for it, never the text, so a string invited a letter that would not show.
+  `^(pane:|file:|page:|control:|url:(https?://|/hermes/(?!.*(\.\.|%2[eE])))|(res|ci|term|files|browser|ai)$)`.
+  §2.10's buttons pattern accepted any `url:` payload, and the asset `open` had no pattern.
+- `buttons` `url` and `asset` `actions[].url` take `^(https?://|/hermes/(?!.*(\.\.|%2[eE])))` (§2.10: no dot-dot
+  rule, and no pattern at all on the asset's `url`).
+- `asset` `meta[].logo` takes a boolean **or** a string, where §2.10 says string: any true value draws the small
+  diamond (the renderer never drew the text), so `true` is the natural spelling, and a string from a model that
+  follows §2.10 still validates.
 
 ## What changed on the way
 
@@ -55,16 +58,22 @@ The parts only use the registry's action attributes; no element carries a `data-
   axes, grid and tooltip (before, the shallow spread dropped them).
 - **`stacked: true`** stacks both axes; `options.scales` can still override one of them.
 - **`datasets[].color`** sets the border colour and the fill: the colour at 20% opacity for line and radar charts,
-  the colour itself for bars and the rest. Hex and `rgb()` colours get the opacity; a named colour is used whole.
+  the colour itself for bars and the rest. Any CSS colour works (hex, `rgb()`, a name, `hsl()`): in the page a
+  canvas normalises it before the opacity is applied.
   Every other dataset key passes through to Chart.js unchanged, and wins over the theme.
 - **Stacked bars** round only the two ends of each stack (Chart.js `borderSkipped: 'middle'`), so a stack reads as
   one bar instead of a pile of pills.
 - **`color` on a pie, doughnut or polarArea is ignored**: the slices keep the palette and their dark separators
   (one colour made one undivided disc). To colour the slices, pass `backgroundColor` as an array; it passes through.
 - **`polarArea`** draws: the old renderer lower-cased the type, which Chart.js does not know.
-- **Narrow chats** (a phone, a split drawer): a card keeps its own fixed width and scrolls sideways instead of being
-  squeezed or centred past the left edge; round and venn charts keep a minimum width; venn leaves side room for its
-  set labels (`web/parts/rich.css`, `vennConfig`).
+- **Narrow chats** (a phone, a split drawer): a card keeps its own fixed width and is scaled down (CSS `zoom`) to
+  the chat's width, refitted when the chat resizes, instead of being squeezed, centred past the left edge or
+  clipped; round and venn charts keep a minimum width; venn leaves side room for its set labels
+  (`web/parts/rich.css`, `cardMount`, `vennConfig`).
+- **Chart legend dots** are 8 px (`boxHeight` with `boxWidth`): without it Chart.js sized them from the font and
+  they ran into their labels.
+- **A Chart.js constructor that throws** (an unknown scale type) no longer leaves its half-built chart in
+  `Chart.instances` with its listeners: `chartMount` destroys it before rejecting.
 - **Failures are visible.** A Mermaid syntax error, a Chart.js error, a chart missing its data, or a card the
   server could not render (any non-2xx from `/api/ai/card`, with the server's message) makes `mount` reject, and the
   registry shows its error card instead of a silent fall-back to a code block.
@@ -87,5 +96,5 @@ The parts only use the registry's action attributes; no element carries a `data-
 
 - The `card` examples render through vm-agent's `render.tsx`, which still fills a left-out optional prop with the
   card's sample value until the vm-agent change lands.
-- `alpha()` only fades hex and `rgb()` colours; a named or `hsl()` colour in `datasets[].color` fills at full
-  strength.
+- Under node (the tests), `alpha()` only fades hex and `rgb()` colours; the page normalises every other colour
+  first.

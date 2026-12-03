@@ -16,7 +16,8 @@
   // target(t): t when it is an open target the registry knows (DESIGN §2.5), else null. Model data reaches
   // data-cpc-open only through here: a url must be http(s) or the panel's own /hermes/, never javascript:, data: or
   // //host. The same rule is each spec's pattern, but a part must stay safe even when handed unvalidated data.
-  const target = (t) => (typeof t === 'string' && /^((pane|file|page|control):|url:(https?:\/\/|\/hermes\/)|(res|ci|term|files|browser|ai)$)/.test(t) ? t : null);
+  // A /hermes/ url carries no dot-dot (nor an encoded one): the browser would resolve /hermes/../api/… to any route.
+  const target = (t) => (typeof t === 'string' && /^((pane|file|page|control):|url:(https?:\/\/|\/hermes\/(?!.*(\.\.|%2[eE])))|(res|ci|term|files|browser|ai)$)/.test(t) ? t : null);
 
   // ---- buttons: [{label, send | open | url, style, icon}] or {title, buttons: [...]} ----
   // send answers for the owner; open is a chat, file or page target; url becomes "url:<url>". "Other", or a button
@@ -211,10 +212,12 @@
     for (const [k, v] of Object.entries(over)) if (k !== '__proto__' && k !== 'constructor' && k !== 'prototype') out[k] = deepMerge(base[k], v);
     return out;
   }
-  // alpha(c, a): the CSS colour c at opacity a. ponytail: only hex and rgb() colours get the opacity; a named or
-  // hsl() colour comes back whole (normalise it through a canvas's fillStyle if models start using them)
+  // alpha(c, a): the CSS colour c at opacity a. In the page any CSS colour (a name, hsl()) is first normalised by a
+  // canvas's fillStyle to '#rrggbb' or 'rgba(…)'; under node only hex and rgb() colours get the opacity.
+  let paint;
   function alpha(c, a) {
-    const s = String(c).trim();
+    let s = String(c).trim();
+    if (!/^(#|rgb)/i.test(s) && typeof document === 'object') { paint ||= document.createElement('canvas').getContext('2d'); paint.fillStyle = s; s = paint.fillStyle; }
     const h3 = /^#([0-9a-f]{3})$/i.exec(s)?.[1], h6 = h3 ? h3.replace(/./g, '$&$&') : /^#([0-9a-f]{6})$/i.exec(s)?.[1];
     if (h6) return '#' + h6 + Math.round(a * 255).toString(16).padStart(2, '0');
     const m = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(s);
@@ -249,7 +252,7 @@
     const theme = {
       maintainAspectRatio: false, responsive: true, animation: { duration: 900, easing: 'easeOutQuart' },
       interaction: { mode: round ? 'nearest' : 'index', intersect: round },
-      plugins: { legend: { position: round ? 'right' : 'bottom', display: datasets.length > 1 || round, labels: { color: '#c9ced6', usePointStyle: true, pointStyle: 'circle', boxWidth: 8, padding: 14 } }, tooltip: TOOLTIP },
+      plugins: { legend: { position: round ? 'right' : 'bottom', display: datasets.length > 1 || round, labels: { color: '#c9ced6', usePointStyle: true, pointStyle: 'circle', boxWidth: 8, boxHeight: 8, padding: 14 } }, tooltip: TOOLTIP },
       scales,
     };
     return { type, data: { labels: spec.labels, datasets }, options: deepMerge(theme, spec.options) };
@@ -273,8 +276,8 @@
     const cfg = type === 'venn' ? vennConfig(spec) : chartConfig(spec); // a bad block throws before the canvas goes in
     put(el, `<figure class="rich rich-chart${type === 'venn' || ROUND.includes(type) ? ' rich-round' : ''}">${spec.title ? `<figcaption>${esc(spec.title)}</figcaption>` : ''}<div class="rich-body rich-canvas"><canvas></canvas></div></figure>`);
     const canvas = el.querySelector('canvas');
-    if (type === 'venn') new ChartVenn.VennDiagramChart(canvas, cfg);
-    else new Chart(canvas, cfg);
+    // a constructor that throws (an unknown scale type) has already put its chart in Chart.instances, listeners and all
+    try { new (type === 'venn' ? ChartVenn.VennDiagramChart : Chart)(canvas, cfg); } catch (e) { Chart.getChart(canvas)?.destroy(); throw e; }
   }
 
   // ---- mermaid: the body is the diagram's source; title is an attribute on the fence ----
@@ -311,6 +314,14 @@
     const r = await api('/api/ai/card', data);
     if (r.status < 200 || r.status > 299 || !r.html) throw new Error(r.error || `the card renderer answered ${r.status}`);
     put(el, `<figure class="rich rich-card"><div class="rich-body rich-mui">${r.html}</div></figure>`); // the server's own markup
+    // A card has its own fixed width (about 400-420 px). In a narrower chat (a phone, a split drawer) it is scaled down
+    // to fit, not clipped: its right-hand values are what the owner reads. Measured unzoomed each time; the observer's
+    // refit waits a frame, because a zoom set inside the callback resizes the figure it watches (a ResizeObserver loop).
+    const c = el.querySelector('.mui-card');
+    if (!c) return;
+    const fit = () => { c.style.zoom = ''; const w = c.offsetWidth, room = c.parentElement.clientWidth; if (w && room) c.style.zoom = Math.min(1, room / w); };
+    fit();
+    new ResizeObserver(() => requestAnimationFrame(fit)).observe(el);
   }
 
   const parts = {

@@ -71,7 +71,17 @@ test('datasets[].color is the border and the fill (20% for line and radar); othe
   const pie = chartConfig({ type: 'pie', datasets: [{ data: [1, 2], color: '#ff0000' }] }).data.datasets[0];
   assert.deepStrictEqual([pie.borderColor, pie.backgroundColor], ['#0a0c0f', [RICH_COLORS[0] + 'dd', RICH_COLORS[1] + 'dd']], 'a round chart ignores color');
   assert.strictEqual(alpha('#abc', 0.2), '#aabbcc33');
-  assert.strictEqual(alpha('teal', 0.2), 'teal');
+  assert.strictEqual(alpha('teal', 0.2), 'teal', 'under node a named colour has nothing to normalise it');
+});
+
+test('in the page a named colour is normalised by a canvas, so radar and line still fill at 20%', () => {
+  const css = { tomato: '#ff6347', 'hsl(0 100% 50% / .5)': 'rgba(255, 0, 0, 0.5)' }; // what a canvas's fillStyle reads back
+  globalThis.document = { createElement: () => ({ getContext: () => { let v = '#000000'; return { set fillStyle(x) { v = css[x] ?? v; }, get fillStyle() { return v; } }; } }) };
+  try {
+    const radar = chartConfig({ type: 'radar', datasets: [{ data: [1, 2], color: 'tomato' }] }).data.datasets[0];
+    assert.deepStrictEqual([radar.borderColor, radar.backgroundColor], ['tomato', '#ff634733']);
+    assert.strictEqual(alpha('hsl(0 100% 50% / .5)', 0.2), 'rgba(255, 0, 0, 0.2)');
+  } finally { delete globalThis.document; }
 });
 
 test('a chart without datasets (venn fields on a line) throws for the error card', () => {
@@ -149,6 +159,16 @@ test('model data never injects an attribute or a javascript: target (buttons and
   // the targets the registry opens still get through
   const ok = PARTS.get('buttons').render([{ label: 'h', url: '/hermes/x' }, { label: 'p', open: 'ci' }, { label: 'f', open: 'file:~/a.go#L1-2' }, { label: 'u', open: 'url:https://example.com' }], {});
   for (const t of ['url:/hermes/x', 'ci', 'file:~/a.go#L1-2', 'url:https://example.com']) assert.ok(ok.includes(`data-cpc-open="${t}"`), t);
+  // /hermes/ never climbs out to another route, written plainly or encoded
+  const up = PARTS.get('buttons').render([{ label: 'a', url: '/hermes/../api/x' }, { label: 'b', open: 'url:/hermes/a/..' }, { label: 'c', url: '/hermes/%2E%2e/api' }], {});
+  assert.doesNotMatch(up, /data-cpc/);
+  for (const n of ['buttons', 'asset']) {
+    const json = JSON.stringify(spec(n).schema);
+    for (const p of json.match(/"pattern":"(\\.|[^"])*"/g).map((m) => JSON.parse(m.slice(10))).filter((p) => p.includes('hermes'))) {
+      const re = new RegExp(p), u = p.includes('url:') ? 'url:' : '';
+      assert.ok(re.test(u + '/hermes/x/y.html') && !re.test(u + '/hermes/../api') && !re.test(u + '/hermes/%2e%2e/api'), `${n}: ${p}`);
+    }
+  }
   const a = PARTS.get('asset').render({ name: 'n', actions: [{ label: 'w', url: 'https://example.com' }, { label: 'p', open: 'pane:s:1' }] }, {});
   assert.match(a, /data-cpc-open="url:https:\/\/example.com"/);
   assert.match(a, /data-cpc-open="pane:s:1"/);

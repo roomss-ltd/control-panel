@@ -47,8 +47,11 @@
                   "type": "boolean"
                 },
                 "logo": {
-                  "type": "boolean",
-                  "description": "draws a small diamond before the text"
+                  "type": [
+                    "boolean",
+                    "string"
+                  ],
+                  "description": "any true value (true, or a letter) draws a small diamond before the text"
                 }
               }
             }
@@ -78,12 +81,12 @@
             },
             "open": {
               "type": "string",
-              "pattern": "^(pane:|file:|page:|control:|url:(https?://|/hermes/)|(res|ci|term|files|browser|ai)$)",
+              "pattern": "^(pane:|file:|page:|control:|url:(https?://|/hermes/(?!.*(\\.\\.|%2[eE])))|(res|ci|term|files|browser|ai)$)",
               "description": "pane:<session>:<pane>, file:<path>[#L<from>-<to>], page:<res|ci|term|files|browser|ai>, control:<tab>"
             },
             "url": {
               "type": "string",
-              "pattern": "^(https?://|/hermes/)",
+              "pattern": "^(https?://|/hermes/(?!.*(\\.\\.|%2[eE])))",
               "description": "a link, opened in a new tab"
             }
           }

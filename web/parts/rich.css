@@ -4,9 +4,9 @@
    Inter where it is installed, else the panel's own Geist. */
 .rich-mui [style*="font-family"] { font-family: Inter, "Geist", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif !important; }
 
-/* Narrow chats (a phone, a split drawer). A card keeps its own fixed width and its body scrolls: the flex row used
-   to squeeze it (a legend wrapped one letter per line) or centre it past the left edge, where no scroll reaches.
-   A pie, doughnut, polar or venn chart keeps room for its labels the same way, scrolling inside its figure. */
+/* Narrow chats (a phone, a split drawer). A card keeps its own fixed width, so the flex row cannot squeeze it (a legend
+   wrapped one letter per line) or centre it past the left edge; cardMount then scales it down to the chat's width.
+   A pie, doughnut, polar or venn chart keeps room for its labels, scrolling inside its figure. */
 .rich-card .rich-body, .rich-mermaid .rich-body { justify-content: safe center; }
 .rich-card .mui-card { flex: none; }
 .rich-chart.rich-round { overflow-x: auto; }
