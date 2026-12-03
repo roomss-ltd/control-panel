@@ -9,11 +9,18 @@
   const DIR = '~/.cache/control-panel/snaps';
   const raw = (p) => '/api/fs/raw?path=' + encodeURIComponent(p);
   // The height reporter. It goes after a leading <!DOCTYPE …> (a script before it would put the page in quirks mode),
-  // else first. It measures the body (its margins too), not the viewport, so a short snap gets a short frame.
-  const REPORTER = '<script>(()=>{const h=()=>{const b=document.body,d=document.documentElement;if(!b)return d.scrollHeight;' +
-    'const s=getComputedStyle(b);return Math.ceil(Math.max(b.getBoundingClientRect().bottom+scrollY+parseFloat(s.marginBottom),b.scrollHeight))},' +
-    "p=()=>parent.postMessage({type:'cp-snap',h:h()},'*'),o=new ResizeObserver(p);o.observe(document.documentElement);" +
-    "addEventListener('DOMContentLoaded',()=>{o.observe(document.body);p()});addEventListener('load',p)})()</script>";
+  // else first. It measures the content: the lowest of the body's children (with their own bottom margin) and loose
+  // text, fixed ones skipped, then the body's padding, border and margin under it. Never the body's own box: a body
+  // sized to the frame (min-height:100vh, height:100%, the usual centred preview) would grow with every report up to
+  // the cap. Content that still follows the frame (a 100vh wrapper inside a body margin, a space-between column)
+  // shows as a report that grew by exactly as much as the frame did, and is not sent: the frame stays where it was.
+  const REPORTER = '<script>(()=>{const r=document.createRange(),h=()=>{const b=document.body;let m=0;if(!b)return 0;' +
+    "for(const n of b.childNodes){const c=n.nodeType===1&&getComputedStyle(n);if(c&&c.position!=='fixed')m=Math.max(m,n.getBoundingClientRect().bottom+parseFloat(c.marginBottom));" +
+    'else if(n.nodeType===3&&n.data.trim()){r.selectNodeContents(n);m=Math.max(m,r.getBoundingClientRect().bottom)}}' +
+    'const s=getComputedStyle(b);return Math.ceil(m+scrollY+parseFloat(s.paddingBottom)+parseFloat(s.borderBottomWidth)+parseFloat(s.marginBottom))};' +
+    "let v0=0,h0=0;const p=()=>{const v=innerHeight,x=h();if(v0&&v!==v0&&x-h0===v-v0)return;v0=v;h0=x;parent.postMessage({type:'cp-snap',h:x},'*')}," +
+    'o=new ResizeObserver(p);o.observe(document.documentElement);' +
+    "addEventListener('DOMContentLoaded',()=>{o.observe(document.body);for(const c of document.body.children)o.observe(c);p()});addEventListener('load',p)})()</script>";
   const snapDoc = (body) => {
     const m = /^\s*<!doctype[^>]*>/i.exec(body);
     return m ? m[0] + REPORTER + body.slice(m[0].length) : REPORTER + body;

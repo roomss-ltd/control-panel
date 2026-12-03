@@ -31,8 +31,14 @@ blocks, specs in `web/components/`, renderers in `web/parts/`).
 - **Frame.** `<iframe sandbox="allow-scripts allow-popups" src="/api/fs/raw?path=…">`: the Files sandbox CSP applies
   (inline `<style>` and `<script>`, `https:` libraries, fonts and images; `connect-src 'none'`; no access to the
   panel). A `srcdoc` or `blob:` frame would inherit the panel's own CSP, which blocks inline scripts.
-- **Height.** A small script put in the stored file posts `{type:'cp-snap', h}` from a `ResizeObserver` (the body's
-  height with its margins). It goes right after a leading `<!DOCTYPE …>` so a full document keeps standards mode
+- **Height.** A small script put in the stored file posts `{type:'cp-snap', h}` from a `ResizeObserver`. It measures
+  the content, not the body's box: the lowest of the body's children (with their bottom margin) and loose text (`position:fixed` ones
+  skipped),
+  plus the body's bottom padding, border and margin. A body sized to the frame (`min-height:100vh`, `height:100%`:
+  the usual centred design preview) therefore settles at its content's height instead of growing with each report.
+  Content that still follows the frame (a `100vh` wrapper inside a body margin, a `space-between` column) is caught
+  as a report that grew by exactly as much as the frame did; that report is not sent, so the frame stays put. It goes
+  right after a leading `<!DOCTYPE …>` so a full document keeps standards mode
   (`document.compatMode === 'CSS1Compat'`), or first in a fragment. The panel takes the message only from that
   frame's own window and sets the height, up to 1200 px; `height=` fixes it instead (120–2000).
 - **Header.** The title, **Open beside chat** (the artefact panel, comments on, through `artSide(path, title,
@@ -48,12 +54,16 @@ blocks, specs in `web/components/`, renderers in `web/parts/`).
   note, the path, a preview at 25 % (`pointer-events:none`) and **Open**. The page's folder listing gives its time
   and whether it has a marks file, so a page without marks costs no failing request.
 - **Open** puts the page beside the chat (`artSide`, with `ctx.side`: the pane in a Claude chat, Main in
-  J.A.R.V.I.S). A path that is not HTML goes to `window.cpOpenFile` when it exists, else the Files page.
+  J.A.R.V.I.S). A path that is not HTML goes through the registry's `ctx.open('file:<path>')`: `window.cpOpenFile`
+  when it exists, else the Files page.
 - **Auto-open**: once per path (remembered in this browser, `localStorage` `cpcArtOpened`, the last 200), when the
-  message is under a minute old and its chat is on screen. "The message's time" is the Claude chat item's time; in
-  J.A.R.V.I.S, where the figure carries no time, it is the page's own modification time. `"open": false` turns it
-  off.
-- Relative paths are resolved against the chat's repository (`CPC.abs`).
+  message is under a minute old and its chat is on screen. "The message's time" is the item behind the message:
+  in the Claude chat the item its Copy button names (`[data-copyi]`), in J.A.R.V.I.S the item its answer's Copy
+  button names (`[data-aicopy]`, looked up in `AI.items`); J.A.R.V.I.S's turn still being written counts as now.
+  Only a card outside both chats (a test harness) falls back to the page's modification time. `"open": false` turns
+  it off.
+- Relative paths are resolved against the chat's repository (`CPC.abs`). In J.A.R.V.I.S there is none, so a relative
+  path stays relative: the card says "not an absolute path" and asks the server nothing.
 
 ## The artefact panel: replies, safe saves, live comments, Ask
 
@@ -84,8 +94,11 @@ pane}` or `{kind:'main'}` (the old `thread` kind is gone with the threads). Leav
   reload. A missing marks file is not polled: only the owner's saves create one, and a polled 404 would be logged
   as an error every tick.
 - **Saves never overwrite.** The panel keeps `base`: the marks as last loaded or saved, with that file's
-  `X-Mtime`. A save writes with `mtime=<base X-Mtime>` (`0` when there is no file yet), never `force=1`. On a 409 it
-  fetches the file, merges with `mergeMarks(base, local, disk)` and tries once more. Loads and saves run one at a
+  `X-Mtime`. A save writes with `mtime=<base X-Mtime>` (`0` when there is no file yet), never `force=1`. Before the
+  write it asks for the file's version (a `HEAD`, or the folder's listing while there is no file) and, when the file
+  changed, fetches and merges it first, so the write itself meets a 409 (logged by the browser as a console error)
+  only when the agent writes in that same instant. On a 409 it fetches the file, merges with
+  `mergeMarks(base, local, disk)` and tries once more. Loads and saves run one at a
   time. Marks the page sends are merged the same way against what the page last showed, so a reply that came in
   while the page was saving is kept.
 

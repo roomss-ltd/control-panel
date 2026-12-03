@@ -169,9 +169,10 @@ async function asReply(id, text) {
 // ---- the marks file: loads and saves one at a time (AS.q), each a three-way merge against AS.base ----
 const asQ = (fn) => (AS.q = AS.q.then(fn).catch(() => {}));
 // Is there a marks file? Asked of its folder's listing, not by fetching it: the browser logs a 404 as an error, and a
-// page without marks yet is normal. null: the folder can't be read.
+// page without marks yet is normal. null: the folder can't be read (a relative path has none the panel can read).
 async function asListed(file) {
   const i = file.lastIndexOf('/');
+  if (!/^~?\//.test(file)) return null;
   const r = await fetch('/api/fs/list?path=' + encodeURIComponent(file.slice(0, i) || '/'), { credentials: 'same-origin', cache: 'no-store' }).catch(() => null);
   const j = r?.ok ? await r.json().catch(() => null) : null;
   return j ? j.entries.some((e) => e.name === file.slice(i + 1) && !e.dir) : null;
@@ -190,11 +191,14 @@ async function asPull() {
   AS.cmt = r?.ok ? r.headers.get('X-Mtime') || '0' : '0';
   return true;
 }
-// write the marks against the version we last saw (mtime=), never force: when the agent wrote the file meanwhile
-// (409), merge its copy in and try once more
+// write the marks against the version we last saw (mtime=), never force. The file's version is asked first (a HEAD;
+// the folder's listing while there is no file) and a newer one merged in, so the PUT meets a 409, which the browser
+// logs as an error, only when the agent writes in that same instant; then its copy is merged in and it tries once more.
 function asSave() {
   return asQ(async () => {
-    const path = AS.path;
+    const path = AS.path, before = JSON.stringify(AS.marks);
+    const mt = AS.cmt === '0' ? '' : await fetch(asRaw(path + '.comments.json'), { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' }).then((r) => (r.ok ? r.headers.get('X-Mtime') || '' : '')).catch(() => '');
+    if (mt !== AS.cmt) await asPull();
     for (let i = 0; i < 2 && path === AS.path; i++) {
       const body = JSON.stringify({ page: path, saved_at: new Date().toISOString(), comments: AS.marks }, null, 2);
       if (body.length > 2 << 20) return toast('Marks go up to 2 MB', true);
@@ -203,7 +207,7 @@ function asSave() {
       if (r?.status === 200) {
         AS.cmt = String((await r.json().catch(() => ({}))).mtime || '0');
         AS.base = JSON.parse(body).comments; // what is on disk now, whatever changed in AS.marks meanwhile
-        if (i) asShow(); // merged with the agent's copy: the page shows both
+        if (JSON.stringify(AS.marks) !== before) asShow(); // merged with the agent's copy: the page shows both
         return;
       }
       if (r?.status !== 409 || !(await asPull())) break;
