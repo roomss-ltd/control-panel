@@ -1,0 +1,27 @@
+{
+  "name": "artifact",
+  "aliases": ["artifact"],
+  "title": "Artefact",
+  "body": "json",
+  "schema": {"type": "object", "required": ["path"], "additionalProperties": false, "properties": {
+    "path": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "the HTML page: absolute, ~/..., or relative to the repository"},
+    "title": {"type": "string", "maxLength": 120},
+    "by": {"type": "string", "maxLength": 60},
+    "note": {"type": "string", "maxLength": 600},
+    "open": {"type": "boolean", "default": true, "description": "open it beside the chat when it first arrives"}}},
+  "summary": "A page or document handed over for review: it opens beside the chat, where the owner can highlight, pin, draw and comment, and you answer on the page.",
+  "when": [
+    "a report, plan, mock-up or explainer that deserves a careful read",
+    "anything the owner should mark up",
+    "after you get comments: answer each one by appending {\"by\":\"agent\",\"text\":\"...\",\"at\":\"<ISO time>\"} to that mark's replies in <page>.comments.json, keeping every other field"
+  ],
+  "avoid": [
+    "a quick look (use snap)",
+    "a non-HTML file (use file)"
+  ],
+  "maxBytes": 4096,
+  "examples": [
+    {"path": "~/reports/pricing-plan.html", "title": "Pricing plan, draft 2", "by": "Claude", "note": "Three tiers with the trade-offs under each. Mark anything that reads wrong."},
+    {"path": "docs/onboarding-flow.html", "title": "Onboarding flow", "open": false}
+  ]
+}

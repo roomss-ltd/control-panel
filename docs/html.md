@@ -1,0 +1,110 @@
+# HTML in the chat: snaps, artefacts and the artefact panel
+
+Two components let an agent hand the owner HTML, and the artefact panel beside the chat is where the owner marks a
+page up and the agent answers on it. Both components follow the component protocol (fenced ```` ```cp:<name> ````
+blocks, specs in `web/components/`, renderers in `web/parts/`).
+
+| File | What it is |
+|---|---|
+| `web/components/snap.json`, `web/parts/comp-snap.js` | `cp:snap`: raw HTML drawn in the chat |
+| `web/components/artifact.json`, `web/parts/comp-artifact.js` | `cp:artifact` (bare `artifact` in J.A.R.V.I.S): a card for a page to review |
+| `web/artside.js` | the artefact panel beside the chat: tools, saves, the live watch, sending marks to the chat |
+| `web/review.js` | the layer inside the page (`/api/fs/raw?review=1`): pins, highlights, drawings, replies, Ask |
+| `web/parts/html.css` | the two cards' styles |
+| `html_test.js` | `node --test html_test.js`: the three-way merge and the snap's doctype handling |
+
+## Snap
+
+````
+```cp:snap title="Two button styles" height=320
+<style>…</style><button>…</button>
+```
+````
+
+- **Storage.** The body is stored once, content-addressed, at `~/.cache/control-panel/snaps/<h>.html`, where `<h>` is
+  the first 16 hex characters of the body's SHA-256. It goes through the existing `PUT /api/fs/file` with `mtime=0`
+  (create only) and `nolink=1`. The folders are made a level at a time with `POST /api/fs/mkdir`.
+- **No probes that fail.** What is already stored is read from `GET /api/fs/list` of each folder (once per page
+  load), not from a `HEAD` of the file: the browser logs every 404 or 409 as a console error. A file that appears
+  meanwhile (another tab) answers the PUT with 409, which is taken as success. Every copy of one snap on a page shares
+  one promise, so one body is written at most once.
+- **Frame.** `<iframe sandbox="allow-scripts allow-popups" src="/api/fs/raw?path=…">`: the Files sandbox CSP applies
+  (inline `<style>` and `<script>`, `https:` libraries, fonts and images; `connect-src 'none'`; no access to the
+  panel). A `srcdoc` or `blob:` frame would inherit the panel's own CSP, which blocks inline scripts.
+- **Height.** A small script put in the stored file posts `{type:'cp-snap', h}` from a `ResizeObserver` (the body's
+  height with its margins). It goes right after a leading `<!DOCTYPE …>` so a full document keeps standards mode
+  (`document.compatMode === 'CSS1Compat'`), or first in a fragment. The panel takes the message only from that
+  frame's own window and sets the height, up to 1200 px; `height=` fixes it instead (120–2000).
+- **Header.** The title, **Open beside chat** (the artefact panel, comments on, through `artSide(path, title,
+  ctx.side)`), **Copy HTML** and **Full screen** (an overlay with the same frame; Esc closes it).
+
+## Artefact card
+
+```cp:artifact
+{"path": "~/reports/pricing-plan.html", "title": "Pricing plan, draft 2", "by": "Claude", "note": "Mark anything that reads wrong."}
+```
+
+- The card shows the title, `by`, "updated N min ago", the comment count (the marks in `<page>.comments.json`), the
+  note, the path, a preview at 25 % (`pointer-events:none`) and **Open**. The page's folder listing gives its time
+  and whether it has a marks file, so a page without marks costs no failing request.
+- **Open** puts the page beside the chat (`artSide`, with `ctx.side`: the pane in a Claude chat, Main in
+  J.A.R.V.I.S). A path that is not HTML goes to `window.cpOpenFile` when it exists, else the Files page.
+- **Auto-open**: once per path (remembered in this browser, `localStorage` `cpcArtOpened`, the last 200), when the
+  message is under a minute old and its chat is on screen. "The message's time" is the Claude chat item's time; in
+  J.A.R.V.I.S, where the figure carries no time, it is the page's own modification time. `"open": false` turns it
+  off.
+- Relative paths are resolved against the chat's repository (`CPC.abs`).
+
+## The artefact panel: replies, safe saves, live comments, Ask
+
+`artSide(path, title, ctx)` opens a page beside the chat it belongs to. `ctx` is `{kind:'pane', key, session,
+pane}` or `{kind:'main'}` (the old `thread` kind is gone with the threads). Leave that chat and the panel closes.
+
+**Marks** (`<page>.comments.json`, `{page, saved_at, comments:[mark]}`):
+
+```
+{id, kind: pin|hl|pen|arrow|box|text, at, x, y, pts?, target, quote?, text, label?, done?, ask?, thread?,
+ replies?: [{by: 'owner'|'agent', text, at}]}
+```
+
+`thread` is unused in this version (comment threads use it later).
+
+- **Replies.** A pin's pop lists the mark's replies (as text, never HTML) and has a reply box. An owner reply is
+  appended to the mark, saved, and sent to the chat as `[Reply on the artefact "…"]`, quoting the mark. Pins carry a
+  badge with the number of replies; a resolved mark with replies keeps its pin.
+- **Asking the agent to answer on the page.** Every message the panel sends ends with: answer each comment by
+  appending `{"by":"agent","text":"…","at":"<ISO time>"}` to that mark's `replies` in `<page>.comments.json`,
+  keeping every other field.
+- **Ask.** Select text with no tool in hand: the bar offers Comment, **Ask** and Copy. Ask is one click: a
+  highlight mark with the quote, `ask: true` and the text "Explain this passage.", saved and sent at once. The
+  message tells the agent it is a question to answer on the page.
+- **Live comments.** Every 1.5 s the panel HEADs the page (a changed page reloads at the same scroll) and, while the
+  marks file exists, the marks file. A change is fetched, merged and handed to the page
+  (`{type:'cp-comments', op:'loaded'}`), so an agent's reply shows in an open pop within about 1.5 s, without a
+  reload. A missing marks file is not polled: only the owner's saves create one, and a polled 404 would be logged
+  as an error every tick.
+- **Saves never overwrite.** The panel keeps `base`: the marks as last loaded or saved, with that file's
+  `X-Mtime`. A save writes with `mtime=<base X-Mtime>` (`0` when there is no file yet), never `force=1`. On a 409 it
+  fetches the file, merges with `mergeMarks(base, local, disk)` and tries once more. Loads and saves run one at a
+  time. Marks the page sends are merged the same way against what the page last showed, so a reply that came in
+  while the page was saving is kept.
+
+### `mergeMarks(base, local, disk)`
+
+Pure, in `web/artside.js`, exported for node. Marks are keyed by `id`.
+
+| Case | Result |
+|---|---|
+| on both sides | each field from the side that changed it since `base` (local when both did); `replies` = the union keyed by `(by, at, text)`, sorted by time |
+| on one side, not in `base` | added there: kept |
+| in `base`, missing on one side, unchanged on the other | deleted: dropped |
+| in `base`, missing on one side, changed on the other (an edit, new replies) | kept, as changed |
+
+## Limits
+
+- An agent that creates a marks file for a page that had none is not picked up until the panel opens again: only
+  an existing marks file is watched.
+- Two edits of the same field on both sides keep the local one; the disk side's edit of that field is lost (replies
+  are never lost: they are a union).
+- Snaps are never deleted by the panel; `~/.cache/control-panel/snaps` can be cleared by hand at any time (a snap
+  whose file is gone is written again when it is shown after the next page load).
