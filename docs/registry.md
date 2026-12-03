@@ -175,7 +175,8 @@ At start-up `catalog.go` writes `<state folder>/skills/cp-components/SKILL.md` (
 log's folder), only when its text changed: a fixed preamble (how to write a block, live components, which
 component for what), then one section per spec offered to the Claude chat with its summary, "Use when", "Avoid",
 its **Fields** (generated from the schema, or from `attrs` for html and text bodies: the top-level fields and one
-level into objects and arrays of objects; each form of a `oneOf`, named by its `const`) and its first example as
+level into objects and arrays of objects; each form of a `oneOf`, named by its `const`; each field's limits from
+`minItems`, `maxItems` and `maxLength`, such as "2-3 items" or "up to 160 characters") and its first example as
 the block to send.
 
 On a real panel it then makes `~/.claude/skills/cp-components` a symlink to that folder, so every Claude session on

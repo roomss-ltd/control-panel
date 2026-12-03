@@ -77,16 +77,16 @@ func TestCpcSkill(t *testing.T) {
 		"\n### Demo: cp:demo\nA made-up list of named values, for the registry's own tests.\n",
 		"\nUse when:\n- testing the registry\n- trying the protocol\n",
 		"\nAvoid:\n- anything real\n",
-		// Fields: top level in the spec's order, one level into an array of objects ($ref) and an object
-		"\nFields:\n- title (string, required) — shown above the list\n- items (array of objects, required)\n  - items[].label (string, required) — what the row is called\n  - items[].value (number or string)\n  - items[].state (one of ok, warn, bad)\n- options (object)\n  - options.compact (boolean)\n",
+		// Fields: top level in the spec's order, one level into an array of objects ($ref) and an object; the limits
+		"\nFields:\n- title (string, required, up to 80 characters) — shown above the list\n- items (array of objects, required, 1-20 items)\n  - items[].label (string, required, up to 40 characters) — what the row is called\n  - items[].value (number or string)\n  - items[].state (one of ok, warn, bad)\n- options (object)\n  - options.compact (boolean)\n",
 		"\nExample:\n```cp:demo\n{\n  \"title\": \"Queue\",\n",
 		// a oneOf names each form by its const
 		"\nWhen kind is \"a\":\n- kind (\"a\", required)\n- props (object, required)\n  - props.title (string, required)\n",
 		"\nWhen kind is \"b\":\n",
-		"  - props.rows (array of numbers, required)\n",
+		"  - props.rows (array of numbers, required, at least 1 item)\n",
 		// an html body: its attributes, and an example whose body holds ``` (even indented) gets a longer fence
 		"\n### Note: cp:note\n",
-		"- the body is raw HTML\n- attributes on the opening line:\n  - title (string)\n  - height (integer) — fixed height in px\n",
+		"- the body is raw HTML\n- attributes on the opening line:\n  - title (string, up to 120 characters)\n  - height (integer) — fixed height in px\n",
 		"\n````cp:note title=\"Hello world\" height=300\n<h1>Hello</h1>\n  ```\nnot a fence end\n````\n",
 	} {
 		if !strings.Contains(skill, want) {
