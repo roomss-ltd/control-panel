@@ -235,7 +235,9 @@
     // anywhere while the panel shows: in it, on the page around it, or in the chat box (where a Mac's Option+] and
     // Option+[ quotes are not typed then); never in another field or a dialog. On a tab, the arrows, Home, End and
     // Delete, as in any tab list. The artefact's page is a frame whose keys never reach us: its review layer
-    // (review.js) passes those two on as {cpSideTab: 1 | -1}, which can only move to the next or previous tab.
+    // (review.js) passes those two on as {cpSideTab: 1 | -1}, which can only move to the next or previous tab, and
+    // only while the frame holds the focus (as a real key in it implies): the page's own scripts can post it too,
+    // and must never take the focus from the chat box or anywhere else.
     document.addEventListener('keydown', (e) => {
       const t = e.target;
       if (!el || el.hidden || !el.contains(t) && ($('dialog[open]') || typingIn(t) && t.id !== 'dr-text')) return;
@@ -243,7 +245,7 @@
     }, true); // ahead of the viewers' and the editor's own keys
     addEventListener('message', (e) => {
       const d = e.data?.cpSideTab, f = el && !el.hidden && $('.st-art .as-f', el), set = sets.get(shown);
-      if (!f || e.source !== f.contentWindow || (d !== 1 && d !== -1) || !set?.tabs.length || active()?.kind !== 'art') return;
+      if (!f || e.source !== f.contentWindow || document.activeElement !== f || (d !== 1 && d !== -1) || !set?.tabs.length || active()?.kind !== 'art') return;
       go(stStep(set, d), true);
     });
     function onKey(e) {

@@ -28,7 +28,8 @@ read.
 - **HTML pages** open as an artefact tab in the same panel (`artSide`), where you can mark them up. A page shown
   (beside the chat, in Files, or in a browser tab) brings in the pictures, audio, video, fonts and stylesheets it
   names by a path in its own folder or below, `<img src="chart.png">`, as data: URLs (`fsInlineAssets` in `fs.go`,
-  up to 2 MB each), since from `/api/fs/raw` a relative URL leads nowhere. Other files, and anything above the
+  up to 2 MB each), since from `/api/fs/raw` a relative URL leads nowhere. A page directly in a Files root (home,
+  `/tmp`) gets only the files named right beside it, never a subfolder's. Other files, and anything above the
   page's folder, stay out: a page cannot read secrets that way. A page read or downloaded comes as it is.
 - **A split-view tile** has no side panel: a file opens in the tile's own preview pane, with the same viewers, and
   an HTML page stays there too (sandboxed), so the page's comment relay keeps working. Esc, the close button and

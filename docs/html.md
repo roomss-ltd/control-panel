@@ -51,9 +51,10 @@ blocks, specs in `web/components/`, renderers in `web/parts/`).
 {"path": "~/reports/pricing-plan.html", "title": "Pricing plan, draft 2", "by": "Claude", "note": "Mark anything that reads wrong."}
 ```
 
-- The card shows the title, `by`, "updated N min ago", the comment count (the marks in `<page>.comments.json`), the
-  note, the path, a preview at 25 % (`pointer-events:none`) and **Open**. The page's folder listing gives its time
-  and whether it has a marks file, so a page without marks costs no failing request.
+- The card shows the file-type badge (HTML), the title, `by`, "updated N min ago", the comment count (the marks in
+  `<page>.comments.json`), **Open**, a **Download** button (left out when the page is not found), the note, the path
+  as `~/...` (the full path on hover), and a preview at 25 % (`pointer-events:none`). The page's folder listing gives
+  its time and whether it has a marks file, so a page without marks costs no failing request.
 - **Open** puts the page beside the chat (`artSide`, with `ctx.side`: the pane in a Claude chat, where it opens
   as a tab of the side panel; Main in J.A.R.V.I.S). A path that is not HTML goes through the registry's `ctx.open('file:<path>')`: `window.cpOpenFile`
   when it exists, else the Files page.
