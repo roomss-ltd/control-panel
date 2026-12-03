@@ -2936,6 +2936,9 @@ body.art-open .drawer { right: var(--art-w); }
 /* artside's asAsk: the whole text that would go, scrollable */
 .as-ask { margin: 0 0.625rem 0.5rem; border: 1px solid rgba(109, 124, 255, .35); border-radius: 0.75rem; align-items: flex-start; }
 .as-ask .pv-ask-t span { white-space: pre-wrap; max-height: 9rem; overflow: auto; overflow-wrap: anywhere; }
+/* artside's asPop: btw.css's popover for a mark without a side thread; the marked text under its header, the agent's avatar */
+.as-pop-q { display: -webkit-box; margin: 0.5rem 0.875rem 0; padding-left: 0.625rem; border-left: 2px solid var(--au-violet); color: var(--muted); font-size: 0.75rem; font-style: italic; overflow: hidden; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.as-pop .btw-av.as-ag { background: var(--surface-3); color: var(--text); }
 .as-it { display: flex; gap: 0.625rem; padding: 0.5rem; border: 0; border-radius: 0.5rem; background: none; color: var(--text); text-align: left; cursor: pointer; }
 .as-it:hover { background: var(--surface-3); }
 .as-it.done { opacity: .5; }

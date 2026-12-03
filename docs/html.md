@@ -9,7 +9,7 @@ blocks, specs in `web/components/`, renderers in `web/parts/`).
 | `web/components/snap.json`, `web/parts/comp-snap.js` | `cp:snap`: raw HTML drawn in the chat |
 | `web/components/artifact.json`, `web/parts/comp-artifact.js` | `cp:artifact` (bare `artifact` in J.A.R.V.I.S): a card for a page to review |
 | `web/artside.js` | the artefact panel beside the chat: tools, saves, the live watch, sending marks to the chat |
-| `web/review.js` | the layer inside the page (`/api/fs/raw?review=1`): pins, highlights, drawings, replies, Ask |
+| `web/review.js` | the layer inside the page (`/api/fs/raw?review=1`): draws pins, highlights and drawings, and proposes a new comment's place; never its words |
 | `web/parts/html.css` | the two cards' styles |
 | `html_test.js` | `node --test html_test.js`: the three-way merge and the snap's doctype handling |
 
@@ -86,19 +86,28 @@ around it at any width; a highlight follows its quote. A mark whose element is g
 
 `thread` holds the id of the mark's btw side thread, in a Claude pane ([btw.md](btw.md) § Where threads start).
 
-- **Replies.** A pin's pop lists the mark's replies (as text, never HTML) and has a reply box. An owner reply is
+- **Writing a comment.** The page is an agent's HTML, and its scripts share `review.js`'s frame, so the page only
+  proposes where (`{op:'anchor'}`: a click with the pin or text tool, a selection, a drawing) and which mark to
+  open (`{op:'open', id, rect}`). The panel cleans the place (`asAnchor`) and opens its own popover there, empty;
+  the owner's words, typed in the panel, make the mark. In a Claude pane it is a side thread ([btw.md](btw.md));
+  in J.A.R.V.I.S or a pane without Claude it is `asPop`, and Enter makes the mark and sends it to the chat at once.
+  The most a page can do is open an empty popover.
+- **Replies.** A mark's popover lists its replies (as text, never HTML) and has a reply box. An owner reply is
   appended to the mark, saved, and sent to the chat as `[Reply on the artefact "…"]`, quoting the mark. Pins carry a
   badge with the number of replies; a resolved mark with replies keeps its pin.
+- **The header's Send** sends the open marks without a thread (one whose send failed, one the agent wrote into the
+  marks file) only after a bar over the page shows exactly the text that would go; its Send waits a moment after
+  the bar appears or changes, and sends only if the text is still the one shown.
 - **Asking the agent to answer on the page.** Every message the panel sends ends with: answer each comment by
   appending `{"by":"agent","text":"…","at":"<ISO time>"}` to that mark's `replies` in `<page>.comments.json`,
   keeping every other field.
-- **Ask.** Select text with no tool in hand: the bar offers Comment, **Ask** and Copy. Ask is one click: a
-  highlight mark with the quote, `ask: true` and the text "Explain this passage.". In J.A.R.V.I.S it is saved and
-  sent at once, and the message tells the agent it is a question to answer on the page; in a Claude pane it starts
-  a side thread instead ([btw.md](btw.md)).
+- **Ask.** Select text with no tool in hand: the bar offers Comment, **Ask** and Copy. Ask opens the comment's
+  popover with "Explain this passage." in its box; Enter sends it as a highlight mark with the quote and
+  `ask: true` (kept only when those words are sent as they are). In J.A.R.V.I.S the message tells the agent it is
+  a question to answer on the page; in a Claude pane it starts a side thread instead ([btw.md](btw.md)).
 - **Live comments.** Every 1.5 s the panel HEADs the page (a changed page reloads at the same scroll) and, while the
   marks file exists, the marks file. A change is fetched, merged and handed to the page
-  (`{type:'cp-comments', op:'loaded'}`), so an agent's reply shows in an open pop within about 1.5 s, without a
+  (`{type:'cp-comments', op:'loaded'}`), so an agent's reply shows in an open popover within about 1.5 s, without a
   reload. A missing marks file is not polled: only the owner's saves create one, and a polled 404 would be logged
   as an error every tick.
 - **Saves never overwrite.** The panel keeps `base`: the marks as last loaded or saved, with that file's
@@ -107,8 +116,7 @@ around it at any width; a highlight follows its quote. A mark whose element is g
   changed, fetches and merges it first, so the write itself meets a 409 (logged by the browser as a console error)
   only when the agent writes in that same instant. On a 409 it fetches the file, merges with
   `mergeMarks(base, local, disk)` and tries once more. Loads and saves run one at a
-  time. Marks the page sends are merged the same way against what the page last showed, so a reply that came in
-  while the page was saving is kept.
+  time. The page never sends marks: every change to them is made in the panel.
 
 ### `mergeMarks(base, local, disk)`
 
