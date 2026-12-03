@@ -61,6 +61,8 @@
     const d = ST.data;
     chip.hidden = !d;
     sheet.hidden = !(d?.found && ST.open);
+    // the stack went down or its container was recreated under a new id: stop following a log nobody sees
+    if (ST.logs && (sheet.hidden || !d.containers.some((c) => c.id === ST.logs.id))) closeLogs();
     if (!d) return;
     let cls, html, tip;
     if (d.err) [cls, html, tip] = ['off', 'docker off', 'Docker could not be reached: ' + d.err];
@@ -112,13 +114,31 @@
   }
 
   // openPort: the panel's Browser runs on this machine, where localhost is the stack (a new tab would ask the laptop's
-  // own localhost). The Browser takes a URL once its socket is up, so wait for that; without the Browser, a new tab.
+  // own localhost). Right after the panel starts, the Browser drops a new tab asked for while Chromium starts, and a
+  // state sent before the new tab is listed selects another tab. So wait until Chromium is up (BR.starting stays true
+  // until a state says so), then select the created tab again once it is listed. Without the Browser, a new tab.
   const openPort = (port) => {
     const url = 'http://localhost:' + port;
     if (typeof brOpen !== 'function' || typeof BR === 'undefined') return window.open(url, '_blank', 'noopener');
     setView('browser');
-    const t0 = Date.now();
-    const go = () => (BR.ws?.readyState === 1 ? brOpen(url, true) : Date.now() - t0 < 8000 && setTimeout(go, 150));
+    const t0 = Date.now(), late = () => Date.now() - t0 > 15000; // a cold Chromium start takes a few seconds
+    const go = () => {
+      const ws = BR.ws;
+      if (ws?.readyState !== 1 || BR.starting) return late() || setTimeout(go, 150);
+      const created = (e) => {
+        const m = typeof e.data === 'string' ? JSON.parse(e.data) : null;
+        if (m?.t !== 'created') return;
+        ws.removeEventListener('message', created);
+        const pick = () => {
+          if (!brTabOf(m.tab)) return late() || setTimeout(pick, 150);
+          if (BR.tab !== m.tab) { BR.tab = m.tab; BR.mode = 'windows'; brSave(); brRender(); brWatch(); } // as browser.js does on 'created'
+        };
+        pick();
+      };
+      ws.addEventListener('message', created);
+      setTimeout(() => ws.removeEventListener('message', created), 15000);
+      brOpen(url, true);
+    };
     go();
   };
 
@@ -134,7 +154,7 @@
   });
   sheet.addEventListener('keydown', (e) => {
     const row = e.target.closest('tr[data-stk-id]');
-    if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openLogs(row.dataset.stkId); }
+    if (row && !e.target.closest('a') && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openLogs(row.dataset.stkId); } // a port link keeps its own Enter
     if (e.key !== 'Escape') return;
     e.stopPropagation(); // Escape here folds the sheet a step at a time instead of closing the whole chat
     const q = $('.stk-q', logsEl);

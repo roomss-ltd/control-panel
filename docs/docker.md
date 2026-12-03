@@ -21,7 +21,8 @@ is a read-only, local view in the spirit of a Kubernetes dashboard. Code: `docke
     panel's Browser, which runs on the same machine as the stack (⌘- or Ctrl-click opens a new tab instead);
   - click a row (or Enter on it) for that container's **logs**: the last 200 lines, then new lines every 2 s while
     **Follow** is on; stderr lines are tinted red; a filter box; a copy button (copies the lines shown). Colour codes
-    are stripped. Escape clears the filter, then closes the logs, then folds the sheet.
+    are stripped. Escape clears the filter, then closes the logs, then folds the sheet. The logs close by themselves
+    when their container goes (the stack taken down, or the container recreated under a new id).
   - Whether the sheet is open is remembered per folder in the browser (`localStorage`, `stack.open:<folder>`).
 - The panel never starts, stops, restarts or execs into a container. Use the terminal for that.
 

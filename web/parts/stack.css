@@ -70,3 +70,11 @@
 .stk-ln time { color: var(--faint); margin-right: 0.75rem; }
 .stk-ln.err { color: #fca5a5; background: rgba(248, 113, 113, .07); }
 .stk-lempty { padding: 0.625rem 0.75rem; color: var(--faint); font-family: "Geist", ui-sans-serif, system-ui, sans-serif; }
+
+/* a phone: the chip joins the header's second row (with no order it would sit between back and title and squeeze the
+   title), and the open sheet leaves the chat or terminal most of the screen */
+@media (max-width: 899px) {
+  .dr-head .stk-chip { order: 5; }
+  .stk-sheet { max-height: 45vh; }
+  .stk-lb { max-height: 12rem; }
+}
