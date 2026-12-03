@@ -85,3 +85,12 @@ body.nav-mini .nav-btn[aria-current="page"], body.nav-mini .nav-btn.fanned { bac
 @media (hover: hover) { .nav-btn:not([aria-current]):hover .nav-mk .i { transform: scale(1.12); } }
 body.nav-mini .nav-btn.fanned .nav-mk .i { transform: scale(1.12); }
 @media (prefers-reduced-motion: reduce) { .nav-mk .i { transition: none; } }
+
+@media (min-width: 900px) {
+  /* the rail's chats, grouped by session: one small header and a hairline per session, each chat one line */
+  .nav-q .nq-grp { display: grid; gap: 0.3125rem; }
+  .nav-q .nq-grp + .nq-grp { margin-top: 0.25rem; padding-top: 0.4375rem; border-top: 1px solid rgba(255, 255, 255, .06); }
+  .nav-q .nq-sess { padding: 0 0.5rem; font-size: 0.5625rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+    color: var(--faint); opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav-q .nq-grp .nq-t > .orbc { grid-row: auto; }
+}

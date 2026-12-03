@@ -400,19 +400,32 @@ var NQ = { panes: [] }; // var: setNavMini may ask before this line has run (it'
 // nqTerms(limit): the chats as rows, in the Terminals page's urgency order (TURG: blocked, input, … idle) and the
 // latest first within each; each wears the orb that page shows for it. With a limit (the collapsed rail's fan, a
 // hover menu) that many, then a row that opens Terminals for the rest. Synchronous: the fan builds from it on hover.
-function nqTerms(limit = Infinity) {
-  const xs = NQ.panes.map((x) => ({ x, st: termState(x.p) }))
+function nqSorted() {
+  return NQ.panes.map((x) => ({ x, st: termState(x.p) }))
     .sort((a, b) => TURG.indexOf(a.st) - TURG.indexOf(b.st) || (b.x.p.since || 0) - (a.x.p.since || 0));
-  const rows = xs.slice(0, limit).map(({ x, st }) => {
-    // the tab's name, as the chat's header, Terminals and search call it; the agent's own title goes in the tooltip
-    const label = x.label, a = x.p.agent, title = a?.title && a.title !== label ? a.title : '';
-    const tip = [label, title, x.session,ORB_STATES[st]?.label || st, a && (a.add || a.del) ? `+${a.add || 0} −${a.del || 0} lines` : ''].filter(Boolean).join(' · ');
-    return `<button type="button" class="nav-qi nq-t" data-k="${esc(x.key)}" data-nq-pane="${esc(x.key)}" title="${esc(tip)}">${orbHTML(st, 14, esc(tip))}<span>${esc(label)}</span><em>${esc(x.session)}</em></button>`;
-  });
+}
+// one chat's row; withSession: its session under its name (the fan), else the rail's group header says it
+function nqRow({ x, st }, withSession) {
+  // the tab's name, as the chat's header, Terminals and search call it; the agent's own title goes in the tooltip
+  const label = x.label, a = x.p.agent, title = a?.title && a.title !== label ? a.title : '';
+  const tip = [label, title, x.session, ORB_STATES[st]?.label || st, a && (a.add || a.del) ? `+${a.add || 0} −${a.del || 0} lines` : ''].filter(Boolean).join(' · ');
+  return `<button type="button" class="nav-qi nq-t" data-k="${esc(x.key)}" data-nq-pane="${esc(x.key)}" title="${esc(tip)}">${orbHTML(st, 14, esc(tip))}<span>${esc(label)}</span>${withSession ? `<em>${esc(x.session)}</em>` : ''}</button>`;
+}
+function nqTerms(limit = Infinity) {
+  const xs = nqSorted();
+  const rows = xs.slice(0, limit).map((it) => nqRow(it, true));
   if (xs.length > limit) rows.push(`<button type="button" class="nav-qi nq-more" data-nq-more title="Every chat, on Terminals"><span>+${xs.length - limit} more</span></button>`);
   return rows;
 }
-function navDraw() { morph($('#nav-q-term'), nqTerms().join('')); } // the rail lists them all: .nav-list scrolls
+// the rail: the chats grouped under their session, one delimiter per session (sessions in the order of their most
+// urgent chat), each row just its name
+function nqRail() {
+  const groups = new Map();
+  for (const it of nqSorted()) { if (!groups.has(it.x.session)) groups.set(it.x.session, []); groups.get(it.x.session).push(it); }
+  return [...groups].map(([sn, its]) => `<div class="nq-grp" role="group" aria-label="${esc(sn)}" data-k="g:${esc(sn)}">` +
+    `<div class="nq-sess" title="${esc(sn)}">${esc(sn)}</div>${its.map((it) => nqRow(it, false)).join('')}</div>`).join('');
+}
+function navDraw() { morph($('#nav-q-term'), nqRail()); } // the rail lists them all: .nav-list scrolls
 // the chats, from the Terminals page's own list (live there; elsewhere fetched at most every 8 s)
 async function navQuick() {
   NQ.panes = (await allPanes(8000)).filter((x) => termKind(x.p) === 'agent');
