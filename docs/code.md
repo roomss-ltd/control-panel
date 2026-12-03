@@ -22,13 +22,16 @@ colours. There is no Format action (it would need a formatter per language on th
 ## `CODE.open(host, path, {line, ctx, readOnly, onClose})`
 
 Returns `{close(), dirty(), reveal(line)}`. `path` may be absolute, `~/…`, or relative to `ctx.cwd` (the pane's
-repository). The editor fills `host`, which should give it a height.
+repository). The editor fills `host`, which should give it a height. The editor has its own header with a close
+button that empties `host`; a host with a header of its own (the files task's viewer) passes `onClose` to take that
+down too.
 
 - **Reading.** Through `GET /api/fs/raw`, keeping its `X-Mtime` as the version. A file over 4 MB opens read-only on
   its first 4 MB. A binary file shows a message instead.
 - **Header.** The path relative to the repository, a dot while there are unsaved changes, Save (⌘S), Open in
   Files (at the cursor's line), Copy path, and close. Closing with unsaved changes asks: Save and close, Discard
-  or Cancel.
+  or Cancel. Open in Files saves unsaved changes first (Files reads the disk), and stays put if the save is
+  refused; then it closes the editor and opens the Files page.
 - **Saving.** `PUT /api/fs/file?path=&mtime=` with the version it read. If the file changed on disk since, the
   server answers 409 and the conflict bar offers Show diff (the disk's version against the owner's, in the merge
   view), Reload (take the disk's) and Overwrite (`force=1`).
@@ -38,9 +41,11 @@ repository). The editor fills `host`, which should give it a height.
   and keeps the owner's text.
 - **Reviewing an edit.** After the owner sends an Edit, the editor waits for the file to change. The change then
   shows as a unified merge view (`@codemirror/merge`): red is what the file was, green what it is now. Accept
-  keeps it; Reject writes the old text back with the version check.
+  keeps it; Reject writes the old text back with the version check. Saving while the edit is under review ends
+  the review: the saved text is the owner's answer, and Reject would undo their own lines too.
 - **Display.** Tabs and indentation as in the file (Enter and Tab indent the way the file does: tabs, or its
-  2, 4 or 8 spaces), no soft wrap, line numbers, folding, search (⌘F), bracket matching, and the minimap: the file
+  2, 4 or 8 spaces; this is `CM.editor`'s opt-in `detectIndent`, so the Files editor indents as before), no soft
+  wrap, line numbers, folding, search (⌘F), bracket matching, and the minimap: the file
   in miniature down the right edge, hidden when the editor is narrower than 520 px.
 - **Languages.** Those the Files editor had, plus C and C++ (`c h cpp cc hpp`), Java, PHP, Kotlin (`kt kts`),
   Scala, C# (`cs`) and Swift.
@@ -68,8 +73,10 @@ Selecting text shows a small toolbar at the selection, naming the lines (`L41–
 
 Ask and Edit show only when the editor has a chat to send to (`ctx.send`). Every action goes through one function,
 `CODE.ask(kind, anchor, text, ctx, at)`, with `kind` `ask`, `edit` or `comment`, `anchor` `{path, from, to, quote}`
-(whole lines) and `at` the selection's `DOMRect`. The btw-wire task replaces only this function to turn Ask and
-Edit into btw threads; the editor still arms the merge view for an Edit, whoever carries it out.
+(whole lines) and `at` the selection's `DOMRect`. `at` is an addition to DESIGN.md §2.11's four arguments: it is
+where `BTW.open` puts the comment's popover, so a replacement should keep passing it on. The btw-wire task replaces
+only this function to turn Ask and Edit into btw threads; the editor still arms the merge view for an Edit,
+whoever carries it out.
 
 ## `cp:code`
 
@@ -88,6 +95,10 @@ The card reads the file from disk, shows the span with the chat's code colours a
 and reads it again when the file changes while the card is on screen (every 2 s, only while visible). **Open in
 editor** opens the file at the span's first line beside the chat (`cpOpenFile`, from the files task), or in an
 overlay when that is not on the page. A file that cannot be read becomes the registry's error card.
+
+The spec's examples name files in an agent's repository (`internal/billing/invoice.go`), as a real block would, so
+`CPC.gallery` shows them as "no file at …" error cards wherever those files don't exist: that is by design, not a
+broken example. A broken example fails validation instead (a schema error, not a missing file).
 
 ## Limits
 

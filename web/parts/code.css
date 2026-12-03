@@ -42,6 +42,11 @@
 .cpcc-open .i { width: 0.8125rem; height: 0.8125rem; }
 .cpcc-note { padding: 0.5rem 0.875rem; border-bottom: 1px solid var(--border); font-size: 0.8125rem; line-height: 1.45; color: var(--muted); }
 .cpcc pre { max-height: 28rem; overflow: auto; tab-size: 4; } /* as the editor shows tabs */
+/* the line numbers sit in the code's left padding, out of the text: inline (as in .cb) they would push the first
+   tab stop, so one tab would indent by a third of a tab. em here is the code's, as in the number's width. */
+.cpcc code { display: block; padding-left: calc(3.2em + 0.875rem); }
+.cpcc .cl { position: relative; }
+.cpcc .cl::before { position: absolute; left: calc(-3.2em - 0.875rem); }
 .cpcc-gone { padding: 0.5rem 0.875rem; font-size: 0.75rem; color: var(--warn); }
 
 /* the editor as an overlay, when nothing beside the chat can host it */

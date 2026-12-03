@@ -160,8 +160,8 @@
           st.mtime = j.mtime;
           st.base = text;
           st.ed.clean();
-          if (st.mode === 'diff') merge('');
-          if (st.bar === 'conflict') bar('');
+          if (st.mode) merge(''); // the diff, or an edit under review: what was saved is the owner's answer to it
+          if (st.bar === 'conflict' || st.bar === 'edit') bar(''); // so Reject can't undo the owner's own saved lines
           paint();
           meta('Saved');
           setTimeout(() => meta(''), 1500);
@@ -266,8 +266,10 @@
 
       const act = {
         save: () => save(false), overwrite: () => save(true),
-        files: () => {
+        files: async () => { // Files reads the disk: unsaved edits are saved first (a refused save stays here, with its bar)
+          if (st.ed?.dirty()) { await save(false); if (st.ed?.dirty()) return; }
           const p = full(abs), line = st.ed ? st.ed.view.state.doc.lineAt(st.ed.view.state.selection.main.head).number : opts.line;
+          close(); // before the page changes: the host's overlay goes and the poll stops
           setView('files');
           setTimeout(() => { fmOpen(p, { pin: true }); if (line > 1) fmGoLine(p, line); }, 300);
         },
@@ -316,7 +318,7 @@
           box.innerHTML = '';
           st.ro ||= d.cut;
           if (d.cut) meta('first 4 MB, read-only');
-          st.ed = CM.editor(box, { doc: d.text, name: abs, readOnly: st.ro, onChange: paint, onSave: () => save(false), onSelect: selShow });
+          st.ed = CM.editor(box, { doc: d.text, name: abs, readOnly: st.ro, detectIndent: true, onChange: paint, onSave: () => save(false), onSelect: selShow });
           took(d);
           st.ed.view.scrollDOM.addEventListener('scroll', () => { if (!selEl.hidden) place(); }, { passive: true });
           if (opts.line) st.ed.reveal(opts.line);
