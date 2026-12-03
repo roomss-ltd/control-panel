@@ -43,6 +43,7 @@
 .btw-ed .i { flex: none; width: 0.875rem; height: 0.875rem; }
 .btw-ed code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 0.7188rem "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
 .btw-ed b { font-weight: 550; font-size: 0.7188rem; }
+.btw-ed i { font-style: normal; white-space: nowrap; }
 .btw-ed .add { color: var(--ok); }
 .btw-ed .del, .btw-ed.bad { color: var(--bad); }
 .btw-typing { display: flex; align-items: center; gap: 0.625rem; padding: 0.375rem 0.875rem 0.75rem; color: var(--muted); font-size: 0.8125rem; }
