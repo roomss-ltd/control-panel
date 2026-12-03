@@ -6,6 +6,9 @@
 // A mark: {id, kind, at, x, y, pts?, target, quote?, text, label?, done?, ask?, thread?, replies?: [{by: 'owner' |
 // 'agent', text, at}]}. The agent answers on the page by appending to a mark's replies; they come in live
 // (op 'loaded') and show in the pin's pop, where you can reply in turn ({op:'save', reply: <mark id>, text}).
+// A mark with a thread is a side thread with the chat's Claude (artside.js, btw.js): its pin shows the thread's state
+// (op 'threads': {states: {<mark id>: 'running' | 'replied' | 'failed' | 'resolved'}}), and a click on it asks the
+// panel to open the thread's popover over the pin ({op:'open', id, rect}) instead of the pop here.
 // Everything lives in a shadow root, so the page's own CSS can't reach it and it can't reach the page's.
 (() => {
   if (window.parent === window || window.__cpReview) return;
@@ -24,6 +27,9 @@ svg.on{pointer-events:auto;cursor:crosshair}
 .pin.done{background:#737373}
 .pin i{position:absolute;right:-9px;top:-7px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:#1c1c1c;color:#fff;box-shadow:0 0 0 1.5px #fff;font:700 10px/15px ui-sans-serif,system-ui,sans-serif;font-style:normal;text-align:center}
 .pin.flash{animation:f 1s 2}@keyframes f{50%{transform:scale(1.4)}}
+.pin b{position:absolute;right:-5px;top:-5px;width:11px;height:11px;border-radius:50%;box-shadow:0 0 0 2px #fff}
+.pin b.running{background:#fbbf24;animation:p 1.2s ease-in-out infinite}@keyframes p{50%{opacity:.35}}
+.pin b.replied{background:#34d399}.pin b.failed{background:#f87171}.pin b.resolved{display:none}
 .pop{position:absolute;width:290px;padding:10px;border-radius:12px;background:#1c1c1c;color:#e5e5e5;box-shadow:0 0 0 1px rgba(255,255,255,.12),0 16px 40px rgba(0,0,0,.6);display:flex;flex-direction:column;gap:8px}
 .pop small{color:#a3a3a3;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .pop q{color:#d8ccff;font-style:italic;overflow:hidden;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
@@ -46,7 +52,8 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
   const $ = (s) => root.querySelector(s);
   const svg = $('.ink');
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  let marks = [], tool = '', pop = null, popId = '', cur = null;
+  let marks = [], tool = '', pop = null, popId = '', cur = null, threads = {};
+  const T_SAYS = { running: 'Claude is on it', replied: 'Claude replied', failed: 'The thread failed', resolved: 'Resolved' };
   const docW = () => Math.max(document.documentElement.scrollWidth, 1);
   const docH = () => Math.max(document.documentElement.scrollHeight, 1);
   const X = (fx) => fx * docW(); // x is kept as a fraction of the page's width (it reflows), y in px
@@ -118,8 +125,9 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     svg.setAttribute('width', docW()); svg.setAttribute('height', docH());
     svg.innerHTML = marks.filter((m) => !m.done).map(shape).join('') + (cur ? shape(cur) : '');
     $('.pins').innerHTML = marks.map((m, i) => {
-      const [x, y] = anchor(m), n = Array.isArray(m.replies) ? m.replies.length : 0;
-      return m.done && m.kind !== 'pin' && !n ? '' : `<div class="pin${m.done ? ' done' : ''}" data-i="${i}" style="left:${x}px;top:${y}px">${i + 1}${n ? `<i title="${n} ${n === 1 ? 'reply' : 'replies'}">${n}</i>` : ''}</div>`;
+      const [x, y] = anchor(m), n = Array.isArray(m.replies) ? m.replies.length : 0, t = m.thread ? threads[m.id] : '';
+      const badge = t ? `<b class="${esc(t)}" title="${esc(T_SAYS[t] || '')}"></b>` : n ? `<i title="${n} ${n === 1 ? 'reply' : 'replies'}">${n}</i>` : '';
+      return m.done && m.kind !== 'pin' && !n && !m.thread ? '' : `<div class="pin${m.done ? ' done' : ''}" data-i="${i}" style="left:${x}px;top:${y}px">${i + 1}${badge}</div>`;
     }).join('');
     paintHighlights();
   }
@@ -167,6 +175,7 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     const m = marks[i];
     if (!m) return;
     const [x, y] = anchor(m);
+    if (m.thread) return openThread(m, y);
     scrollTo({ top: Math.max(0, y - innerHeight / 3), behavior: 'smooth' });
     const p = openPop(x, y, `<small>${esc(m.target)}</small>${m.quote ? `<q>${esc(m.quote)}</q>` : ''}<p>${esc(m.text || '(a drawing)')}</p><div class="reps"></div><textarea class="re" placeholder="Reply"></textarea><div class="row"><button type="button" data-p="rm">Delete</button><button type="button" data-p="done">${m.done ? 'Reopen' : 'Resolve'}</button><button type="button" class="go" data-p="re">Reply</button></div>`);
     popId = m.id;
@@ -187,6 +196,17 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
       if (b.dataset.p === 're') return reply();
       if (b.dataset.p === 'rm') marks.splice(j, 1); else marks[j].done = !marks[j].done;
       close(); save();
+    });
+  }
+  // a threaded mark: its pin brought into view at once, then the panel opens the thread's popover at the pin's rect
+  function openThread(m, y) {
+    close();
+    const pinOf = () => $(`.pin[data-i="${marks.indexOf(m)}"]`);
+    const r0 = pinOf()?.getBoundingClientRect();
+    if (!r0 || r0.top < 0 || r0.bottom > innerHeight) scrollTo({ top: Math.max(0, y - innerHeight / 3) });
+    requestAnimationFrame(() => {
+      const r = pinOf()?.getBoundingClientRect();
+      if (r) post({ op: 'open', id: m.id, rect: { x: r.left, y: r.top, width: r.width, height: r.height } });
     });
   }
   const newMark = (kind, e) => ({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), kind, at: new Date().toISOString(), x: e.pageX / docW(), y: e.pageY, text: '' });
@@ -293,6 +313,7 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
       close();
     }
     if (m.op === 'show') { const i = marks.findIndex((x) => x.id === m.id); if (i >= 0) { show(i); root.querySelector(`.pin[data-i="${i}"]`)?.classList.add('flash'); } }
+    if (m.op === 'threads') { threads = m.states && typeof m.states === 'object' ? m.states : {}; draw(); }
   });
   (document.body || document.documentElement).append(host);
   draw();

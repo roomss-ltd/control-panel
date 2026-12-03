@@ -3,14 +3,25 @@
 // (lines of code, a mark on a page, a quote) runs in a fork of the pane's Claude session; its replies come back here,
 // in a popover beside what it is about, so a side conversation never touches the main chat. Publishes
 // window.BTW = { open, start, list }:
-//   BTW.open({id | thread, anchor, ctx, at})  the popover at a DOMRect: a thread's conversation, or (no id) a new
-//                                             comment on anchor; Enter starts the thread
+//   BTW.open({id | thread, anchor, ctx, at, below, onChange})
+//                                             the popover at a DOMRect: a thread's conversation, or (no id) a new
+//                                             comment on anchor; Enter starts the thread. below: an element it never
+//                                             covers when it goes above at. onChange(thread) runs each time the
+//                                             popover learns the thread's state (a pin or a gutter marker follows it
+//                                             without waiting for its own poll)
 //   BTW.start(anchor, text, ctx) → thread     POST /api/btw
 //   BTW.list(path) → [thread]                 GET /api/btw/list, newest first
 // ctx is the chat's ({key, session, pane, send(text)}); without one, the open drawer's, frozen when the popover
 // opens. The popover closes when that drawer closes, shows another pane, or the PIN screen comes up.
 {
-  let P = null; // the open popover: { el, id, thread, items, anchor, ctx, at, pending, timer, tick, sig, dkey }
+  let P = null; // the open popover: { el, id, thread, items, anchor, ctx, at, below, onChange, pending, timer, tick, sig, dkey }
+
+  // got: the server's latest copy of p's thread; the opener hears of it (onChange) when its state moved
+  function got(p, t) {
+    const was = p.thread;
+    p.thread = t;
+    if (t && (!was || was.state !== t.state || was.turns !== t.turns)) try { p.onChange?.(t); } catch { /* the opener's problem */ }
+  }
 
   // a client id per POST (btw.go's btwIDRe): a retried request is then done once
   const cid = () => Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
@@ -125,12 +136,15 @@
     place();
   }
 
-  // place: under the anchor's rect, or above it when there is no room, always inside the viewport
+  // place: under the anchor's rect, or above it when there is no room, always inside the viewport. Above means under
+  // P.below too (an element it must leave clear, such as the code editor's bar with Accept and Reject); with no room
+  // there either, it sits at the foot of the view. A hidden or removed element measures 0, so it limits nothing.
   function place() {
     const m = 8, w = P.el.offsetWidth, h = P.el.offsetHeight;
     const r = P.at || { left: (innerWidth - w) / 2, top: innerHeight / 3, bottom: innerHeight / 3 };
+    const lo = (P.below?.getBoundingClientRect().bottom || 0) + m;
     let y = r.bottom + m;
-    if (y + h > innerHeight - m) y = r.top - h - m >= m ? r.top - h - m : innerHeight - h - m;
+    if (y + h > innerHeight - m) y = r.top - h - m >= lo ? r.top - h - m : innerHeight - h - m;
     P.el.style.left = `${Math.round(Math.min(Math.max(m, r.left), innerWidth - w - m))}px`;
     P.el.style.top = `${Math.round(Math.max(m, Math.min(y, innerHeight - h - m)))}px`; // an anchor below the view too
   }
@@ -147,7 +161,7 @@
         if (r.status === 200) {
           const sig = JSON.stringify(r.items);
           const was = p.thread?.state;
-          p.thread = r.thread;
+          got(p, r.thread);
           p.anchor ||= r.thread.anchor; // opened by id: the header learns what the thread is about
           p.err = '';
           if (r.thread.state !== 'running') p.pending = '';
@@ -168,8 +182,8 @@
     paintConv();
     paintStatus();
     try {
-      if (p.id) p.thread = (await post('/api/btw/reply', { id: p.id, text })).thread;
-      else { p.thread = await start(p.anchor, text, p.ctx); p.id = p.thread.id; }
+      if (p.id) got(p, (await post('/api/btw/reply', { id: p.id, text })).thread);
+      else { got(p, await start(p.anchor, text, p.ctx)); p.id = p.thread.id; }
     } catch (e) {
       p.err = e.message;
       p.pending = '';
@@ -185,15 +199,19 @@
     try { return (await post(path, body)).thread; } catch (e) { if (P) { P.err = e.message; paintStatus(); } }
   }
 
-  // sendMain hands the thread to the main chat: the comment and the latest reply, as the owner's message
-  function sendMain() {
+  // sendMain hands the thread to the main chat: the comment and the latest reply, as the owner's message. ctx.send
+  // answering false (or a promise of false, or throwing) means it did not go, and the status says so.
+  async function sendMain() {
     if (gone()) return close();
     if (!canSend()) return;
-    const first = P.items.find((it) => it.k === 'user')?.text || '';
-    const last = P.thread?.last || [...P.items].reverse().find((it) => it.k === 'text')?.text || '';
-    P.ctx.send(`From a side thread on ${where(P.anchor)}:\n\n> ${first.replace(/\n/g, '\n> ')}\n\n${last}`);
-    P.err = '';
-    P.el.querySelector('.btw-status').textContent = 'Sent to the main chat.';
+    const p = P, first = p.items.find((it) => it.k === 'user')?.text || '';
+    const last = p.thread?.last || [...p.items].reverse().find((it) => it.k === 'text')?.text || '';
+    const text = `From a side thread on ${where(p.anchor)}:\n\n> ${first.replace(/\n/g, '\n> ')}\n\n${last}`;
+    let ok;
+    try { ok = await p.ctx.send(text); } catch { ok = false; }
+    if (P !== p) return;
+    p.err = ok === false ? 'Not sent to the main chat: try again' : '';
+    if (ok === false) paintStatus(); else p.el.querySelector('.btw-status').textContent = 'Sent to the main chat.';
   }
 
   function close() {
@@ -204,7 +222,7 @@
     P = null;
   }
 
-  function open({ id, thread, anchor, ctx, at } = {}) {
+  function open({ id, thread, anchor, ctx, at, below, onChange } = {}) {
     close();
     const el = Object.assign(document.createElement('div'), { className: 'btw-pop' });
     el.setAttribute('role', 'dialog');
@@ -213,15 +231,15 @@
     const dkey = typeof D === 'object' ? D.key : null;
     const base = !ctx?.key || ctx.key === dkey ? drawerCtx() : {}; // another pane's ctx never borrows the drawer's send
     P = { el, id: id || thread?.id || '', thread: thread || null, items: [], anchor: thread?.anchor || anchor || null,
-      ctx: { ...base, ...ctx }, at, pending: '', err: '', sig: '', dkey };
+      ctx: { ...base, ...ctx }, at, below, onChange, pending: '', err: '', sig: '', dkey };
     P.tick = setInterval(() => { if (gone()) close(); else if (P.thread?.state === 'running') paintStatus(); }, 1000);
     el.addEventListener('click', async (e) => {
       const b = e.target.closest('button');
       if (!b || !P) return;
       if (b.classList.contains('btw-x')) close();
-      else if (b.classList.contains('btw-resolve')) { if (await act('/api/btw/resolve', { id: P.id })) close(); }
+      else if (b.classList.contains('btw-resolve')) { const t = await act('/api/btw/resolve', { id: P.id }); if (t && P) { got(P, t); close(); } }
       else if (b.classList.contains('btw-main')) sendMain();
-      else if (b.classList.contains('btw-retry')) { const t = await act('/api/btw/reply', { id: P.id, retry: true }); if (t && P) { P.thread = t; paintStatus(); poll(); } }
+      else if (b.classList.contains('btw-retry')) { const t = await act('/api/btw/reply', { id: P.id, retry: true }); if (t && P) { got(P, t); paintStatus(); poll(); } }
     });
     el.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') { e.stopPropagation(); close(); return; }

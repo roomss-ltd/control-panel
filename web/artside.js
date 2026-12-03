@@ -6,9 +6,16 @@
 // 1.5 s): it reloads the page the moment the agent rewrites it, at the same scroll, and merges the agent's replies
 // in live. Saves are three-way merges (mergeMarks), never a blind overwrite of what the agent wrote meanwhile.
 // It belongs to the chat it was opened from: switch to another chat and it closes.
+// In a Claude pane's chat (btw.js on the page) a mark is a side thread instead (asBtw): each new mark, and the
+// selection's Ask, starts a fork of that pane's Claude on it, whose answers come back in a popover at the pin, so a
+// question or a small change never goes through the main chat. The mark keeps the thread's id ("thread"), its pin
+// shows the thread's state, and resolving the thread resolves the mark. J.A.R.V.I.S (Main) keeps the chat route.
 // AS.base: the marks as last loaded from or saved to disk, and AS.cmt that file's X-Mtime ('0': no file yet);
 // AS.shown: the marks the page last showed us (or we last gave it); AS.q: loads and saves, one at a time.
-const AS = { here: 0, path: '', title: '', ctx: null, marks: [], base: [], cmt: '0', shown: [], q: Promise.resolve(), watching: false, tool: '', mtime: '', y: 0, busy: false, timer: 0, pending: false, sending: false, again: false };
+// btw: AS.threads, the side threads on this page by id (BTW.list); AS.tstate, each threaded mark's pin state as last
+// seen; AS.starting, the marks whose thread is being started.
+const AS = { here: 0, path: '', title: '', ctx: null, marks: [], base: [], cmt: '0', shown: [], q: Promise.resolve(), watching: false, tool: '', mtime: '', y: 0, busy: false, timer: 0, pending: false, sending: false, again: false,
+  threads: {}, tstate: {}, tsig: '', starting: new Set(), listing: false, tick: 0 };
 const asRaw = (p, review) => '/api/fs/raw?path=' + encodeURIComponent(p) + (review ? '&review=1' : '');
 const AS_TOOLS = [['pin', 'comment', 'Comment: click anywhere on the page'], ['hl', 'pen', 'Highlight: select text, say what to change'],
   ['pen', 'brush', 'Draw'], ['arrow', 'arrow-up-right', 'Arrow'], ['box', 'br-rect', 'Box'], ['text', 'text', 'Text on the page']];
@@ -23,7 +30,8 @@ function artSide(path, title, ctx) {
     asGrip($('.as-grip', el));
   }
   asSize(store.get('artW', ''), '');
-  Object.assign(AS, { path, title: title || path.split('/').pop(), ctx, marks: [], base: [], cmt: '0', shown: [], q: Promise.resolve(), watching: false, tool: '', y: 0, busy: false, pending: false, mtime: '' });
+  Object.assign(AS, { path, title: title || path.split('/').pop(), ctx, marks: [], base: [], cmt: '0', shown: [], q: Promise.resolve(), watching: false, tool: '', y: 0, busy: false, pending: false, mtime: '',
+    threads: {}, tstate: {}, tsig: '', starting: new Set(), listing: false, tick: 0 });
   el.hidden = false;
   document.body.classList.add('art-open');
   asHead();
@@ -43,18 +51,22 @@ function artSideClose() {
   document.body.classList.remove('art-open');
 }
 const asTo = () => AS.ctx?.kind === 'pane' ? (findPane(AS.ctx.session, AS.ctx.pane)?.tb?.name || AS.ctx.key) : 'Main JARVIS';
-const asOpen = () => AS.marks.filter((m) => !m.done);
+// marks are side threads: a pane's chat whose pane runs Claude (only Claude sessions fork), with btw.js on the page
+const asBtw = () => AS.ctx?.kind === 'pane' && !!window.BTW && findPane(AS.ctx.session, AS.ctx.pane)?.p.kind === 'claude';
+// the marks still to send: open, and not a side thread's (that went to its thread; its popover's "Send to main chat"
+// sends it on), nor one whose thread is starting (it goes to the chat only if that fails)
+const asOpen = () => AS.marks.filter((m) => !m.done && !m.thread && !AS.starting.has(m.id));
 function asHead() {
-  const el = $('#art-side'), n = asOpen().length, max = document.body.classList.contains('art-max');
+  const el = $('#art-side'), n = asOpen().length, max = document.body.classList.contains('art-max'), open = AS.marks.filter((m) => !m.done).length;
   $('.as-strip span', el).textContent = AS.title;
-  $('.as-h', el).innerHTML = `${ic('pen-tool')}<div class="as-t"><b title="${esc(AS.path)}">${esc(AS.title)}</b><span>Comments go straight to ${esc(asTo())}</span></div>` +
+  $('.as-h', el).innerHTML = `${ic('pen-tool')}<div class="as-t"><b title="${esc(AS.path)}">${esc(AS.title)}</b><span>${asBtw() ? 'Each comment is a side thread with' : 'Comments go straight to'} ${esc(asTo())}</span></div>` +
     `<span class="as-new"${AS.pending ? '' : ' hidden'}><button type="button" class="btn sm" data-as="reload">${ic('refresh')}New version</button></span>` +
     `<button type="button" class="icon-btn ghost sm" data-as="min" title="Hide: the chat takes the screen" aria-label="Hide the artefact">${ic('angle-right')}</button>` +
     `<button type="button" class="icon-btn ghost sm" data-as="max" title="${max ? 'Back beside the chat' : 'Full screen'}" aria-label="${max ? 'Back beside the chat' : 'Full screen'}">${ic(max ? 'minimize' : 'maximize')}</button>` +
     `<a class="icon-btn ghost sm" href="${esc(asRaw(AS.path))}" target="_blank" rel="noopener" title="Open in a tab" aria-label="Open in a tab">${ic('arrow-up-right')}</a>` +
     `<button type="button" class="icon-btn ghost sm" data-as="close" title="Close" aria-label="Close">${IC.x}</button>`;
   $('.as-tools', el).innerHTML = AS_TOOLS.map(([k, i, l]) => `<button type="button" data-tool="${k}" title="${l}" aria-label="${l}" aria-pressed="${AS.tool === k}">${ic(i)}</button>`).join('') +
-    `<span class="as-sep"></span><button type="button" class="as-cnt" data-as="list" aria-pressed="${!$('.as-list', el).hidden}" title="Your marks">${n} open</button>` +
+    `<span class="as-sep"></span><button type="button" class="as-cnt" data-as="list" aria-pressed="${!$('.as-list', el).hidden}" title="Your marks">${open} open</button>` +
     (n && !AS.sending ? `<span class="spacer"></span><button type="button" class="as-send" data-as="send">${ic('direct-send')}<span>Send ${n}</span></button>` : '');
 }
 function asList() {
@@ -120,14 +132,18 @@ const asShow = (extra) => { AS.shown = asCopy(AS.marks); asPost({ op: 'loaded', 
 const asReplyHow = () => `Answer each comment on the page: append {"by":"agent","text":"…","at":"<ISO time>"} to that mark's "replies" in ${AS.path}.comments.json (keep every other field).`;
 
 // what the agent gets: the file to change in place, and each open mark with where it is
+const asWhat = (m) => ({ pin: 'Comment', hl: 'Highlighted text', pen: 'Drawing', arrow: 'Arrow', box: 'Box', text: 'Text added' }[m.kind] || 'Comment');
 function asText(open) {
   const lines = open.map((m) => {
     const n = AS.marks.indexOf(m) + 1;
-    const what = { pin: 'Comment', hl: 'Highlighted text', pen: 'Drawing', arrow: 'Arrow', box: 'Box', text: 'Text added' }[m.kind] || 'Comment';
+    const what = asWhat(m);
     const ask = m.ask ? ' (a question: answer it on the page, the file needs no change for it)' : '';
     return `${n}. ${m.text || '(no words: see the mark)'}${ask}\n   ${what}: ${m.target || ''}${m.quote ? `\n   the text: "${m.quote}"` : ''}`;
   });
-  return `[Changes to the artefact "${AS.title}"]\nFile: ${AS.path}\nMake these changes in that file, in place: it's open beside my chat and reloads the moment it changes.\n\n${lines.join('\n')}\n\n${asReplyHow()}\n(Every mark, with its position on the page: ${AS.path}.comments.json)`;
+  // a side thread's mark (its popover's "Send to main chat") is answered in the chat: its pin opens the thread, which
+  // never shows replies written to the mark
+  const how = open.some((m) => !m.thread) ? asReplyHow() : 'Answer here in the chat, not in the marks file: the page shows this mark\'s side thread, not replies written to the mark.';
+  return `[Changes to the artefact "${AS.title}"]\nFile: ${AS.path}\nMake these changes in that file, in place: it's open beside my chat and reloads the moment it changes.\n\n${lines.join('\n')}\n\n${how}\n(Every mark, with its position on the page: ${AS.path}.comments.json)`;
 }
 // what the agent gets when you answer it on a pin: the mark it is about, and your reply
 function asReplyText(m, text) {
@@ -140,23 +156,29 @@ async function asDeliver(text) {
   if (c?.kind === 'pane') { queueSend(c.key, c.session, c.pane, text, []); return true; }
   return c?.kind === 'main' && typeof aiSend === 'function' && !!(await aiSend(text).catch(() => false));
 }
-// every mark goes to the chat the moment it's saved; one that couldn't be sent stays open and Send retries it
-async function asSend() {
-  if (AS.sending) return (AS.again = true);
-  const open = asOpen();
-  if (!open.length || !AS.ctx) return;
+// every mark goes to the chat the moment it's saved; one that couldn't be sent stays open and Send retries it.
+// only: just those marks, by id (a thread's "Send to main chat", a mark whose thread couldn't start), extra after them.
+// true: they went.
+async function asSend(only, extra) {
+  if (AS.sending) {
+    if (only) toast('Still sending the last marks: try again in a moment', true); else AS.again = true;
+    return false;
+  }
+  const open = only ? AS.marks.filter((m) => only.includes(m.id)) : asOpen();
+  if (!open.length || !AS.ctx) return false;
   AS.sending = true;
-  const text = asText(open), to = asTo();
+  const text = asText(open) + (extra ? '\n\n' + extra : ''), to = asTo();
   let ok = false;
   try { ok = await asDeliver(text); } finally { AS.sending = false; }
-  if (!ok) { AS.again = false; asHead(); return toast(`Couldn't reach ${to}: press Send to try again`, true); }
-  const ids = new Set(open.map((m) => m.id));
-  for (const m of AS.marks) if (ids.has(m.id)) m.done = true; // sent: they grey out; the agent's new version comes in on its own
+  if (!ok) { AS.again = false; asHead(); toast(`Couldn't reach ${to}: press Send to try again`, true); return false; }
+  const sent = new Set(open.map((m) => m.id));
+  for (const m of AS.marks) if (sent.has(m.id)) m.done = true; // sent: they grey out; the agent's new version comes in on its own
   await asSave();
   asShow();
   asHead();
   toast(`Sent to ${to}`);
   if (AS.again) { AS.again = false; asSend(); }
+  return true;
 }
 // your reply on a pin goes to the chat on its own (the mark itself went when it was made)
 async function asReply(id, text) {
@@ -164,6 +186,81 @@ async function asReply(id, text) {
   if (!m || !text) return;
   if (!(await asDeliver(asReplyText(m, text)))) return toast(`Couldn't reach ${asTo()}: your reply is saved on the page`, true);
   toast(`Sent to ${asTo()}`);
+}
+
+// ---- side threads (btw.js), in a Claude pane's chat ----
+// the thread's path: ~/ spelt out, so a page opened either way finds its threads (BTW.list matches the path exactly)
+const asFull = (p) => (window.cpHome && /^~(\/|$)/.test(p) ? window.cpHome + p.slice(1) : p);
+// a thread's first words: the comment, then what the mark is on and where to find it (the thread's anchor names the
+// page and any quote; a drawing's shape and place are only in the marks file)
+const asBtwText = (m) => `${m.text || '(no words: see the mark)'}${m.ask ? ' (a question: answer it, the page needs no change for it)' : ''}\n\n${asWhat(m)} on the page: ${m.target || 'the page'}\n(The mark, with its position: id ${m.id} in ${asFull(AS.path)}.comments.json)`;
+// the popover's chat: this pane's, its "Send to main chat" sending the mark as Send does, the thread's answer after it
+// (a promise of whether it went, which the popover shows)
+const asBtwCtx = (id) => ({ key: AS.ctx?.key, session: AS.ctx?.session, pane: AS.ctx?.pane, send: (t) => asSend([id], t) });
+
+// someone is writing in a box: the page's own pop (AS.busy), the chat, another thread's popover. A new thread's popover
+// would close the first and take the focus from the others, so then it waits for a click on its pin.
+const asTyping = () => AS.busy || typingIn(document.activeElement);
+// fresh: new marks (already in AS.starting, so no Send takes them meanwhile). Each starts its side thread, then the
+// thread's popover opens at its pin (the answer comes in there). A mark whose thread can't start (say the pane's
+// Claude has no session yet) goes to the chat instead, as before.
+async function asThreads(fresh) {
+  const path = AS.path;
+  for (const m of fresh) {
+    const anchor = { path: asFull(path), kind: 'mark', markId: m.id, ...(m.quote ? { quote: m.quote } : {}) };
+    const t = await BTW.start(anchor, asBtwText(m), asBtwCtx(m.id)).catch((e) => { toast(`No side thread (${e.message}): sending it to the chat`); return null; });
+    AS.starting.delete(m.id);
+    if (path !== AS.path) return;
+    if (!t) { await asSend([m.id]); asHead(); continue; } // not sent either: the header's Send has it
+    AS.threads[t.id] = t;
+    const mk = AS.marks.find((x) => x.id === m.id);
+    if (!mk) continue; // deleted while it started: the thread runs on, on no mark
+    mk.thread = t.id; // saved with the marks (merge-safe), so the pin finds its thread again
+    await asSave();
+    asShow();
+    asPins();
+    asHead();
+    if (!asTyping()) asPost({ op: 'show', id: m.id }); // review.js answers with 'open' and the pin's rect
+  }
+}
+// a threaded pin was clicked (review.js 'open', with the pin's rect in the page's viewport): its popover there
+function asOpenThread(id, r) {
+  const m = AS.marks.find((x) => x.id === id), f = asFrame();
+  if (!m?.thread || !f || !window.BTW) return;
+  const o = f.getBoundingClientRect(), n = (v) => (Number.isFinite(+v) ? +v : 0);
+  BTW.open({ id: m.thread, thread: AS.threads[m.thread], ctx: asBtwCtx(m.id), onChange: asThreadSeen,
+    at: new DOMRect(o.left + n(r?.x), o.top + n(r?.y), n(r?.width), n(r?.height)) });
+}
+// the popover learnt a thread's state: its pin follows at once
+function asThreadSeen(t) {
+  if (!AS.path || t?.anchor?.path !== asFull(AS.path)) return;
+  AS.threads[t.id] = t;
+  asPins();
+}
+// the threads on this page: with the page's watch, every 6 s, and every 1.5 s while one of them runs
+async function asThreadPoll() {
+  const path = AS.path, running = Object.values(AS.threads).some((t) => t.state === 'running');
+  if (AS.listing || !window.BTW || !(asBtw() || AS.marks.some((m) => m.thread)) || (!running && AS.tick++ % 4)) return;
+  AS.listing = true;
+  const list = await BTW.list(asFull(path)).catch(() => null);
+  AS.listing = false;
+  if (!list || path !== AS.path) return;
+  for (const t of list) AS.threads[t.id] = t;
+  asPins();
+}
+// the pins show their threads' states; a thread resolved since we last looked resolves its mark, one reopened by a
+// reply reopens it. force: the page reloaded and needs the states again.
+function asPins(force) {
+  const { states, done } = asThreadMarks(AS.marks, AS.threads, AS.tstate);
+  AS.tstate = states;
+  if (Object.keys(done).length) {
+    for (const m of AS.marks) if (m.id in done) m.done = done[m.id];
+    asSave();
+    asShow();
+    asHead();
+  }
+  const sig = JSON.stringify(states);
+  if (force || sig !== AS.tsig) { AS.tsig = sig; asPost({ op: 'threads', states }); }
 }
 
 // ---- the marks file: loads and saves one at a time (AS.q), each a three-way merge against AS.base ----
@@ -221,6 +318,7 @@ function asLoad() {
     await asPull();
     asShow({ y: AS.y });
     asPost({ op: 'tool', tool: AS.tool });
+    asPins(true);
     asHead();
   });
 }
@@ -244,6 +342,7 @@ function asWatchMarks() {
 async function asWatch() {
   if (!AS.path || document.hidden) return;
   asWatchMarks();
+  asThreadPoll();
   const path = AS.path;
   const r = await fetch(asRaw(path), { method: 'HEAD', credentials: 'same-origin' }).catch(() => null);
   const mt = r?.ok ? r.headers.get('X-Mtime') : '';
@@ -304,7 +403,25 @@ function mergeMarks(base, local, disk) {
   return out;
 }
 
-if (typeof module === 'object') module.exports = { mergeMarks };
+// asThreadMarks(marks, threads, seen) is what side threads say about their marks: states, each threaded mark's pin
+// state by mark id (running, replied, failed or resolved; threads by id), and done, the marks whose done flag follows
+// their thread: true for a thread resolved since seen (the states as last looked at), false for one that a reply
+// reopened. Pure.
+function asThreadMarks(marks, threads, seen) {
+  const states = {}, done = {};
+  for (const m of Array.isArray(marks) ? marks : []) {
+    const t = m?.thread && threads?.[m.thread];
+    if (!t) continue;
+    const s = t.state === 'idle' ? 'replied' : t.state, was = seen?.[m.id]; // idle: a turn answered
+    states[m.id] = s;
+    if (s === was) continue;
+    if (s === 'resolved' && !m.done) done[m.id] = true;
+    else if (was === 'resolved' && m.done) done[m.id] = false;
+  }
+  return { states, done };
+}
+
+if (typeof module === 'object') module.exports = { mergeMarks, asThreadMarks };
 else {
   addEventListener('message', async (e) => {
     const f = asFrame(), m = e.data;
@@ -312,11 +429,17 @@ else {
     if (m.op === 'load') return asLoad();
     if (m.op === 'save') {
       asFromPage(m.comments);
+      const reply = typeof m.reply === 'string', btw = !reply && asBtw();
+      // side threads: the new marks are starting from now, before the header counts what Send would send
+      const fresh = btw ? AS.marks.filter((x) => !x.done && !x.thread && !AS.starting.has(x.id)) : [];
+      for (const x of fresh) AS.starting.add(x.id);
       asHead();
       if (!$('#art-side .as-list').hidden) asList();
       await asSave();
-      return typeof m.reply === 'string' ? asReply(m.reply, String(m.text || '').trim()) : asSend(); // a reply on a pin: just that
+      if (reply) return asReply(m.reply, String(m.text || '').trim()); // a reply on a pin: just that
+      return btw ? asThreads(fresh) : asSend();
     }
+    if (m.op === 'open') return asOpenThread(m.id, m.rect);
     if (m.op === 'busy') { AS.busy = !!m.busy; if (!AS.busy && AS.pending) asReload(); return; }
     if (m.op === 'scrolled') AS.y = +m.y || 0;
   });
