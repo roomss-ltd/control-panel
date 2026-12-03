@@ -247,10 +247,11 @@ let RICH_LOCAL;
     return (h >>> 0).toString(36) + s.length.toString(36);
   }
   // keys: each figure's cache key, `${id}:${n}` with n the figures with the same id before it (two copies of one
-  // source each keep their own node)
-  function keys(ids) {
+  // source each keep their own node), under the chat's scope (a pane's key, or 'jarvis'), so the same block in two
+  // panes never shares a node mounted with the other pane's ctx
+  function keys(ids, scope = '') {
     const seen = new Map();
-    return ids.map((id) => { const n = seen.get(id) || 0; seen.set(id, n + 1); return id + ':' + n; });
+    return ids.map((id) => { const n = seen.get(id) || 0; seen.set(id, n + 1); return (scope ? scope + '|' : '') + id + ':' + n; });
   }
   // dataOf: a block's data as its part gets it ({body, ...attrs} for an html or text body), and what's wrong with it
   function dataOf(spec, body, head) {
@@ -300,6 +301,7 @@ let RICH_LOCAL;
   // cpcMd: text as HTML, its components drawn. opts.partial: still streaming (an open fence is a wait card);
   // opts.files (J.A.R.V.I.S): Telegram's <details> blocks fold, and the VM's files become cards and images.
   function cpcMd(text, ctx = {}, opts = {}) {
+    text = String(text ?? '').replace(/[\uE000-\uE003]/g, '\uFFFD'); // the model can't forge a token (one inside an href would put a figure there)
     const { text: t, blocks } = fences(text, ctx.chat);
     const slots = blocks.map((b) => figure(b, ctx, opts));
     const refs = [];
@@ -335,11 +337,14 @@ let RICH_LOCAL;
       if (sc.scrollHeight - sc.scrollTop - sc.clientHeight - (h - was) <= 80) sc.scrollTop = sc.scrollHeight;
     }
   }) : null;
+  // remember: keeps a mounted node; over the cap, the least recently used nodes no longer in the page are dropped
+  // and unmounted (one still on screen is never stopped, even if that leaves the cache over the cap)
   function remember(key, fig) {
     CACHE.delete(key);
     CACHE.set(key, fig);
-    while (CACHE.size > CACHE_MAX) {
-      const [k, node] = CACHE.entries().next().value;
+    for (const [k, node] of CACHE) {
+      if (CACHE.size <= CACHE_MAX) break;
+      if (node.isConnected) continue;
       CACHE.delete(k);
       RO?.unobserve(node);
       try { PARTS.get(node.dataset.cpc)?.unmount?.(node); } catch { /* a part's cleanup can't stop the others' */ }
@@ -358,7 +363,7 @@ let RICH_LOCAL;
     if (!root) return;
     root.__cpcCtx = ctx;
     const figs = [...root.querySelectorAll('figure.cpc[data-cpc-id]')];
-    const ks = keys(figs.map((f) => f.dataset.cpcId));
+    const ks = keys(figs.map((f) => f.dataset.cpcId), ctx?.key || ctx?.chat || '');
     figs.forEach((fig, i) => {
       if (fig.hasAttribute('data-cpc-done')) return;
       const hit = CACHE.get(ks[i]);
@@ -369,7 +374,7 @@ let RICH_LOCAL;
   async function mount(fig, key, ctx) {
     const name = fig.dataset.cpc, spec = SPECS.get(name), impl = PARTS.get(name);
     if (!spec || !impl) return; // its part isn't here (yet): the placeholder stays, and a later enhance mounts it
-    const src = fig.querySelector(':scope > template.cpc-src')?.content.textContent ?? '';
+    const tpl = fig.querySelector(':scope > template.cpc-src'), src = tpl?.content.textContent ?? '';
     const r = dataOf(spec, src, fig.dataset.cpcA || '');
     if (r.errs.length) return fail(fig, key, r.errs, src, ctx);
     fig.setAttribute('data-cpc-done', '');
@@ -382,6 +387,7 @@ let RICH_LOCAL;
         fig.classList.add('cpc-busy');
         await impl.mount(fig, r.data, ctx);
       }
+      if (tpl && tpl.parentNode !== fig) fig.append(tpl); // the figure keeps its source (data-cpc-copy, a part's redraw)
       RO?.observe(fig);
     } catch (e) { fail(fig, key, one(errText(e)), src, ctx); } finally { fig.classList.remove('cpc-busy'); }
   }
@@ -393,25 +399,48 @@ let RICH_LOCAL;
     if (p.startsWith('/') || !ctx.cwd) return p;
     return ctx.cwd.replace(/\/+$/, '') + '/' + p.replace(/^\.\//, '');
   }
-  // open: pane:<session>:<pane>, file:<path>[#L<from>[-<to>]], page:<name> (or the bare page name), url:<https://…>
-  function open(target, ctx) {
-    const t = String(target ?? ''), i = t.indexOf(':'), kind = i < 0 ? '' : t.slice(0, i), rest = t.slice(i + 1);
-    if (i < 0) { if (PAGES.test(t)) setView(t); return; }
-    if (kind === 'pane') return jumpGo({ key: rest });
-    if (kind === 'page') { if (PAGES.test(rest)) setView(rest); return; }
-    if (kind === 'url') { if (/^(https?:\/\/|\/hermes\/)/.test(rest)) W.open(rest, '_blank', 'noopener'); return; }
-    if (kind !== 'file') return;
-    const m = /^(.*?)(?:#L(\d+)(?:-(\d+))?)?$/.exec(rest), path = abs(m[1], ctx), line = m[2] ? +m[2] : 0;
-    if (typeof W.cpOpenFile === 'function') return W.cpOpenFile(path, { line, to: m[3] ? +m[3] : line, ctx });
-    setView('files');
-    setTimeout(() => fmOpen(path, { pin: true }), 300); // files.js builds the page first
+  // safeUrl: the URL a url: target may open, '' if none: http(s) anywhere, or a path on this panel under /hermes/,
+  // judged on the parsed URL (javascript:, data: and //host are refused; /hermes/../api, %2e%2e or a backslash can't
+  // climb out of /hermes/)
+  function safeUrl(r) {
+    if (/^https?:\/\//i.test(r)) { try { return new URL(r).href; } catch { return ''; } }
+    if (!r.startsWith('/hermes/') || /\.\.|\\|%2e|%2f|%5c/i.test(r)) return '';
+    try {
+      const u = new URL(r, W.location.origin);
+      return u.origin === W.location.origin && u.pathname.startsWith('/hermes/') ? u.href : '';
+    } catch { return ''; }
+  }
+  const CONTROLS = /^(overview|memory|skills|tools|mcp|jobs|logs)$/;
+  // OPEN: every open target there is, each a check that returns the action or nothing. open() is the last line of
+  // defence: a part may hand it model data unchecked, so a target not listed here, or failing its check, does nothing.
+  const OPEN = {
+    pane: (r) => r.includes(':') && (() => jumpGo({ key: r })),
+    file: (r, ctx) => r && (() => {
+      const m = /^(.*?)(?:#L(\d+)(?:-(\d+))?)?$/.exec(r), path = abs(m[1], ctx), line = m[2] ? +m[2] : 0;
+      if (typeof W.cpOpenFile === 'function') return W.cpOpenFile(path, { line, to: m[3] ? +m[3] : line, ctx });
+      setView('files');
+      setTimeout(() => fmOpen(path, { pin: true }), 300); // files.js builds the page first
+    }),
+    page: (r) => PAGES.test(r) && (() => setView(r)),
+    control: (r, ctx) => ctx.chat === 'jarvis' && CONTROLS.test(r) && (() => aiGo('control:' + r)),
+    url: (r) => { const u = safeUrl(r); return u && (() => W.open(u, '_blank', 'noopener')); },
+  };
+  const REFUSED = new Set(); // targets already logged
+  // open: pane:<session>:<pane>, file:<path>[#L<from>[-<to>]], page:<name> (or the bare page name),
+  // control:<tab> (J.A.R.V.I.S), url:<https://…> or url:/hermes/…; anything else is refused and logged once
+  function open(target, ctx = {}) {
+    const t = String(target ?? ''), i = t.indexOf(':');
+    const [kind, rest] = i < 0 ? ['page', t] : [t.slice(0, i), t.slice(i + 1)];
+    const go = Object.hasOwn(OPEN, kind) && OPEN[kind](rest, ctx);
+    if (go) return go();
+    if (!REFUSED.has(t)) { REFUSED.add(t); console.warn('components: refused open target', t.slice(0, 200)); }
   }
   // claudeCtx: the open pane chat's (app.js D)
   function claudeCtx() {
     const { key, session, pane } = D;
     const f = findPane(session, pane);
     const ctx = {
-      chat: 'claude', key, session, pane, cwd: f?.p.git?.root || f?.p.cwd || '',
+      chat: 'claude', key, session, pane, cwd: f?.p.git?.root || abs(f?.p.agent?.cwd || ''), // agent.cwd is ~/… form
       send: (text) => { queueSend(key, session, pane, text, []); renderBody(true); },
       open: (t) => open(t, ctx),
       focus: () => document.getElementById('dr-text')?.focus(),
@@ -424,7 +453,7 @@ let RICH_LOCAL;
     const ctx = {
       chat: 'jarvis', cwd: '', reply,
       send: (text) => aiSend(text),
-      open: (t) => (String(t).startsWith('control:') ? aiGo(t) : open(t, ctx)),
+      open: (t) => open(t, ctx),
       focus: () => document.getElementById('ai-text')?.focus(),
       side: { kind: 'main' },
     };
@@ -445,18 +474,20 @@ let RICH_LOCAL;
     else ctx.focus();
   });
 
+  // example: one of a spec's examples as the block a model would send (the gallery, the tests); its fence outgrows
+  // every backtick run in the body that the extractor would take for a close (up to 3 spaces in)
+  function example(s, ex) {
+    const body = s.body === 'json' ? JSON.stringify(ex, null, 2) : String(ex?.body ?? '');
+    const head = s.body === 'json' ? '' : Object.entries(ex?.attrs || {}).map(([k, v]) => ` ${k}="${String(v).replace(/["\\]/g, '\\$&')}"`).join('');
+    const tick = '`'.repeat(Math.max(3, ...[...body.matchAll(/^ {0,3}(`{3,})/gm)].map((x) => x[1].length + 1)));
+    return `${tick}cp:${s.name}${head}\n${body}\n${tick}\n`;
+  }
   // gallery: every spec's examples, then one deliberately broken body per json spec, drawn into root (QA)
   function gallery(root, ctx) {
     const specs = [...SPECS.values()].sort((a, b) => a.name.localeCompare(b.name));
-    const fence = (s, ex) => {
-      const body = s.body === 'json' ? JSON.stringify(ex, null, 2) : String(ex?.body ?? '');
-      const head = s.body === 'json' ? '' : Object.entries(ex?.attrs || {}).map(([k, v]) => ` ${k}="${String(v).replace(/["\\]/g, '\\$&')}"`).join('');
-      const tick = '`'.repeat(Math.max(3, ...(body.match(/^`{3,}/gm) || []).map((x) => x.length + 1)));
-      return `${tick}cp:${s.name}${head}\n${body}\n${tick}\n\n`;
-    };
     let src = '';
-    for (const s of specs) src += `### ${s.title || s.name} · cp:${s.name}\n\n` + (s.examples || []).map((ex) => fence(s, ex)).join('');
-    src += '### Broken on purpose\n\n' + specs.filter((s) => s.body === 'json').map((s) => fence(s, 'broken')).join('');
+    for (const s of specs) src += `### ${s.title || s.name} · cp:${s.name}\n\n` + (s.examples || []).map((ex) => example(s, ex) + '\n').join('');
+    src += '### Broken on purpose\n\n' + specs.filter((s) => s.body === 'json').map((s) => example(s, 'broken') + '\n').join('');
     root.innerHTML = `<div class="md">${cpcMd(src, ctx, {})}</div>`;
     enhance(root, ctx);
   }
@@ -471,5 +502,5 @@ let RICH_LOCAL;
   queued.push = function (...items) { for (const it of items) if (Array.isArray(it)) part(it[0], it[1]); return Array.prototype.push.apply(this, items); };
   W.CPC_PARTS = queued;
 
-  if (typeof module === 'object') module.exports = { CPC, fences, attrs, validate, jsonErrAt, cpcId, keys, richLocalRe, local: () => RICH_LOCAL };
+  if (typeof module === 'object') module.exports = { CPC, fences, attrs, validate, jsonErrAt, cpcId, keys, open, example, richLocalRe, local: () => RICH_LOCAL };
 }

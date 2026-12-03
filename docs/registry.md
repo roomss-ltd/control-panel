@@ -89,16 +89,19 @@ anything else (`components_test.js` fails on any other keyword):
    so a placeholder can be mounted whatever was cached, and a copy that is never mounted, such as the Terminals
    peek, reads as the label instead of raw JSON. `id` is a short hash of the name, the opening line and the body.
 2. **DOM stage** (`CPC.enhance(root, ctx)`). Every figure not yet done is mounted: `impl.mount(fig, data, ctx)`
-   into the emptied figure (or, with `render`, into its HTML). The mounted figure is kept under `id:n`, where `n`
-   counts the earlier figures with the same id under `root`, so two copies of one source keep their own nodes. When
-   the chat repaints, a kept node that is no longer in the page takes the new placeholder's place instead of drawing
-   again. At most 300 nodes are kept; an evicted one gets `impl.unmount?.(node)`. A figure that grows (a chart
-   drawn, a diagram laid out) keeps a chat that was at the bottom at the bottom.
+   into the emptied figure (or, with `render`, into its HTML); afterwards the figure gets its `<template>` back. The
+   mounted figure is kept under `<chat>|id:n`, where `<chat>` is the pane's key (or `jarvis`) and `n` counts the
+   earlier figures with the same id under `root`, so two copies of one source keep their own nodes and the same
+   block in two panes never shares one. When the chat repaints, a kept node that is no longer in the page takes the
+   new placeholder's place instead of drawing again. At most 300 nodes are kept: over that, the least recently used
+   nodes that are no longer in the page are dropped and get `impl.unmount?.(node)`; a node still on screen is never
+   stopped. A figure that grows (a chart drawn, a diagram laid out) keeps a chat that was at the bottom at the
+   bottom.
 3. **Failures** show one error card, whatever the cause: invalid JSON (with its line, column and position), a body
    over `maxBytes`, schema errors, an unknown `cp:` name, a `render` or `mount` that throws or rejects, and a fence
    never closed. The card shows up to three `path: message` lines and the source behind "Show source". In the Claude
    chat it has **Ask Claude to fix**, which sends `The cp:<name> block above didn't draw: <errors>. Send it again,
-   corrected.` to the pane.
+   corrected.` to the pane (hidden in the Terminals peek, which is never enhanced and has no pane to send to).
 4. **Streaming.** With `opts.partial` (the J.A.R.V.I.S live turn), a fence still open at the end of the text is a
    wait card ("Drawing the chart…", with its byte count). A finished text with an open fence is an error card.
    Claude Code writes each text block whole, and `transcript.go` keeps a text item that holds a fence whole up to
@@ -135,7 +138,7 @@ only called with valid data. Actions use attributes that one global click handle
 |---|---|---|
 | `chat` | `'claude'` | `'jarvis'` |
 | `key`, `session`, `pane` | the open pane | — |
-| `cwd` | the pane's git root, else its folder | `''` |
+| `cwd` | the pane's git root, else its folder (`agent.cwd`, `~` expanded) | `''` |
 | `reply` | — | what the owner said next |
 | `send(text)` | queued to the pane like a typed message | `aiSend(text)` |
 | `open(target)` | the targets below | the same; `control:` goes to `aiGo` |
@@ -143,9 +146,15 @@ only called with valid data. Actions use attributes that one global click handle
 | `side` | `{kind:'pane', key, session, pane}` | `{kind:'main'}` |
 
 Open targets: `pane:<session>:<pane>` (that chat), `file:<path>[#L<from>[-<to>]]` (`window.cpOpenFile` when it
-exists, else the Files page), `page:<res|ci|term|files|browser|ai>` or the bare page name, `control:<tab>`
-(J.A.R.V.I.S only) and `url:<https://…>`. `CPC.abs(path, ctx)` resolves `~/`, absolute and repository-relative
-paths.
+exists, else the Files page), `page:<res|ci|term|files|browser|ai>` or the bare page name,
+`control:<overview|memory|skills|tools|mcp|jobs|logs>` (J.A.R.V.I.S only) and `url:<https://…>`.
+`CPC.abs(path, ctx)` resolves `~/`, absolute and repository-relative paths.
+
+The open dispatcher is the last line of defence, because a part may pass model data through unchecked. It keeps one
+table of these five kinds, each with its own check, and refuses everything else, logging each refused target once
+in the console. A `url:` opens only an `http:` or `https:` URL, or a path on this panel under `/hermes/`, judged on
+the parsed URL: `javascript:`, `data:`, `vbscript:` and `//host` are refused, and so is a `/hermes/` path holding
+`..`, `%2e`, `%2f`, `%5c` or a backslash, so it cannot climb out of `/hermes/`.
 
 Other members: `CPC.load(specs)` adds or replaces specs (tests and screenshots load extra ones), `CPC.part(name,
 impl)`, `CPC.validate(schema, value)`, `CPC.errorCard(name, errors, src, ctx)`, and `CPC.gallery(root, ctx)`,
@@ -175,8 +184,10 @@ change to the link is audited (`cpc-skill-link`).
 
 - `node --test components_test.js`: every validator keyword, the `oneOf` const-branch reporting, the extractor
   (`cp:` names, aliases per chat, 4-backtick fences, quoted attributes, open fences, bad JSON, schema errors,
-  unknown names), the `id:n` keys, the file links, and **every spec in `web/components/`**: its fields, only
-  supported schema keywords, and each example validating and drawing as a block.
+  unknown names), the `id:n` keys, the file links, the Claude ctx's `cwd`, the open dispatcher's refusals
+  (`url:javascript:`, `url:data:`, `url://host`, `/hermes/../`, unknown kinds), and **every spec in
+  `web/components/`**: its fields, only supported schema keywords, and each example validating and drawing as a
+  block.
 - `go test -run 'TestCpc|TestParts|TestChatKeepsComponentText' .`: the specs script (no session, sorted, malformed
   specs skipped, ETag), the skill text, the install rules on a temporary home, the parts loader and route, and the
   256 KB text rule.

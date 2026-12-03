@@ -9,7 +9,7 @@ const lib = require('./web/lib.js');
 
 globalThis.md = lib.md; // components.js calls lib.js's md and esc at call time, as in the page
 globalThis.esc = lib.esc;
-const { CPC, fences, attrs, validate, jsonErrAt, keys, richLocalRe, local } = require('./web/components.js');
+const { CPC, fences, attrs, validate, jsonErrAt, keys, open, example, richLocalRe, local } = require('./web/components.js');
 
 // the test specs (testdata/cpc), skipping the deliberately malformed ones
 const fixtures = (dir) => fs.readdirSync(dir).filter((f) => f.endsWith('.json')).flatMap((f) => {
@@ -191,8 +191,10 @@ test('parts: render is inlined (done unless it also mounts); mount-only leaves t
   CPC.part('pick', { render: () => '<b class="pk">ok</b>' });
 });
 
-test('id:n keys: two copies of one source each get their own node', () => {
+test('id:n keys: two copies of one source each get their own node, per chat', () => {
   assert.deepStrictEqual(keys(['a', 'b', 'a', 'a']), ['a:0', 'b:0', 'a:1', 'a:2']);
+  assert.deepStrictEqual(keys(['a', 'a'], 's:1'), ['s:1|a:0', 's:1|a:1']); // a pane's key: the same block in two panes never shares a node
+  assert.notDeepStrictEqual(keys(['a'], 's:1'), keys(['a'], 's:2'));
   const h = CPC.md('```cp:demo\n{"title":"Q","items":[{"label":"a"}]}\n```\n\n```cp:demo\n{"title":"Q","items":[{"label":"a"}]}\n```', claude, {});
   const ids = [...h.matchAll(/data-cpc-id="(\w+)"/g)].map((m) => m[1]);
   assert.strictEqual(ids.length, 2);
@@ -225,6 +227,75 @@ test('CPC.abs: ~, absolute, and relative to the chat\'s repository', () => {
   assert.strictEqual(CPC.abs('/etc/hosts', { cwd: '/r' }), '/etc/hosts');
   assert.strictEqual(CPC.abs('./web/app.js', { cwd: '/r/' }), '/r/web/app.js');
   assert.strictEqual(CPC.abs('web/app.js', {}), 'web/app.js');
+});
+
+test('example: the fence outgrows a backtick line the extractor would close on, indented too', () => {
+  const note = { name: 'note', body: 'html' };
+  const b = example(note, { body: '<h1>Hi</h1>\n  ```\nstill body', attrs: { title: 'A "q"' } });
+  assert.strictEqual(b, '````cp:note title="A \\"q\\""\n<h1>Hi</h1>\n  ```\nstill body\n````\n');
+  const { blocks } = fences(b, 'claude');
+  assert.strictEqual(blocks.length, 1);
+  assert.strictEqual(blocks[0].body, '<h1>Hi</h1>\n  ```\nstill body');
+  assert.match(example({ name: 'demo', body: 'json' }, { a: 1 }), /^```cp:demo\n\{\n  "a": 1\n\}\n```\n$/);
+});
+
+test('CPC.md: private-use token characters in the text are never taken for the registry\'s own', () => {
+  const blk = '```cp:demo\n{"title":"Q","items":[{"label":"a"}]}\n```';
+  const h = CPC.md('[a](http://a/\uE0000\uE001) and \uE0020\uE003\n\n' + blk, jarvis, { files: true });
+  assert.strictEqual((h.match(/<figure/g) || []).length, 1);
+  assert.doesNotMatch(h, /href="[^"]*</);
+  assert.doesNotMatch(h, /[\uE000-\uE003]/);
+});
+
+// ---- ctx and the open dispatcher ----
+
+test('claudeCtx: cwd is the pane\'s git root, else its folder (~ expanded), so relative paths resolve', () => {
+  globalThis.cpHome = '/srv/home';
+  globalThis.D = { key: 's:1', session: 's', pane: 1 };
+  const pane = (p) => { globalThis.findPane = () => (p ? { p } : null); return CPC.claudeCtx(); };
+  assert.strictEqual(pane({ git: { root: '/r' }, agent: { cwd: '~/tmp/x' } }).cwd, '/r');
+  const ctx = pane({ agent: { cwd: '~/tmp/x' } }); // a folder that is no repository
+  assert.strictEqual(ctx.cwd, '/srv/home/tmp/x');
+  assert.strictEqual(CPC.abs('reply.md', ctx), '/srv/home/tmp/x/reply.md');
+  assert.strictEqual(pane({ agent: { cwd: '/opt/w' } }).cwd, '/opt/w');
+  assert.strictEqual(pane(null).cwd, '');
+  assert.deepStrictEqual(pane(null).side, { kind: 'pane', key: 's:1', session: 's', pane: 1 });
+});
+
+test('open: refuses every target not on its list; a url only http(s) or this panel\'s /hermes/', () => {
+  const calls = [], warns = [], warn = console.warn;
+  Object.assign(globalThis, {
+    open: (u, ...a) => calls.push(['window.open', u, ...a]),
+    setView: (v) => calls.push(['setView', v]),
+    jumpGo: (o) => calls.push(['jumpGo', o.key]),
+    aiGo: (t) => calls.push(['aiGo', t]),
+    cpOpenFile: (p, o) => calls.push(['cpOpenFile', p, o.line, o.to]),
+    location: { origin: 'https://panel.example.com' },
+  });
+  console.warn = (...a) => warns.push(a.join(' '));
+  try {
+    const refused = ['url:javascript:alert(1)', 'url:data:text/html,<script>alert(1)</script>', 'url://evil.example', 'url:JAVASCRIPT:x',
+      'url:vbscript:msgbox(1)', 'url:/hermes/../api/me', 'url:/hermes/%2e%2e/api/me', 'url:/hermes/..%2fapi', 'url:/hermes\\..\\api', 'url:/api/me',
+      'url:', 'evil:thing', '__proto__:x', 'constructor:x', 'page:nope', 'nope', 'pane:', 'file:', 'control:overview'];
+    for (const t of refused) open(t, claude);
+    CPC.jarvisCtx().open('control:anything'); // J.A.R.V.I.S: only its seven tabs
+    CPC.jarvisCtx().open('thread:1');
+    assert.deepStrictEqual(calls, []);
+    assert.strictEqual(warns.length, refused.length + 2);
+    open('url:javascript:alert(1)', claude);
+    assert.strictEqual(warns.length, refused.length + 2, 'each refused target is logged once');
+    open('url:https://example.com', claude);
+    open('url:/hermes/x?y=1', claude);
+    open('page:ci', claude);
+    open('term', claude);
+    open('pane:work:3', claude);
+    open('file:reply.md#L3-5', { cwd: '/r' });
+    CPC.jarvisCtx().open('control:memory');
+    assert.deepStrictEqual(calls, [
+      ['window.open', 'https://example.com/', '_blank', 'noopener'],
+      ['window.open', 'https://panel.example.com/hermes/x?y=1', '_blank', 'noopener'],
+      ['setView', 'ci'], ['setView', 'term'], ['jumpGo', 'work:3'], ['cpOpenFile', '/r/reply.md', 3, 5], ['aiGo', 'control:memory']]);
+  } finally { console.warn = warn; }
 });
 
 // ---- the gate: every spec in web/components/ ----
@@ -277,10 +348,7 @@ test('web/components: every spec has its fields, a supported schema and valid ex
         assert.deepStrictEqual(s.attrs ? validate(s.attrs, ex.attrs || {}) : [], [], where + ' attrs');
       }
       // and the whole way, as a fenced block in the Claude chat (the extractor, attrs and size cap too)
-      const body = s.body === 'json' ? JSON.stringify(ex, null, 2) : ex.body;
-      const head = s.body === 'json' ? '' : Object.entries(ex.attrs || {}).map(([k, v]) => ` ${k}="${String(v).replace(/["\\]/g, '\\$&')}"`).join('');
-      const tick = '`'.repeat(Math.max(3, ...(body.match(/^`{3,}/gm) || []).map((x) => x.length + 1)));
-      assert.doesNotMatch(CPC.md(`${tick}cp:${s.name}${head}\n${body}\n${tick}`, claude, {}), /cpc-err/, where + ' drawn as a block');
+      assert.doesNotMatch(CPC.md(example(s, ex), claude, {}), /cpc-err/, where + ' drawn as a block');
     });
   }
 });

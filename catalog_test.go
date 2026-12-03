@@ -84,10 +84,10 @@ func TestCpcSkill(t *testing.T) {
 		"\nWhen kind is \"a\":\n- kind (\"a\", required)\n- props (object, required)\n  - props.title (string, required)\n",
 		"\nWhen kind is \"b\":\n",
 		"  - props.rows (array of numbers, required)\n",
-		// an html body: its attributes, and an example whose body holds ``` gets a longer fence
+		// an html body: its attributes, and an example whose body holds ``` (even indented) gets a longer fence
 		"\n### Note: cp:note\n",
 		"- the body is raw HTML\n- attributes on the opening line:\n  - title (string)\n  - height (integer) — fixed height in px\n",
-		"\n````cp:note title=\"Hello world\" height=300\n<h1>Hello</h1>\n```\nnot a fence end\n```\n````\n",
+		"\n````cp:note title=\"Hello world\" height=300\n<h1>Hello</h1>\n  ```\nnot a fence end\n````\n",
 	} {
 		if !strings.Contains(skill, want) {
 			t.Errorf("skill lacks %q", want)

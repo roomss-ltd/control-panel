@@ -33,3 +33,4 @@ figure.cpc-busy:empty { min-height: 3rem; border-radius: 0.75rem; background: li
    chat's container less a margin; the column and the composer keep their width */
 figure.cpc-wide { --cpc-w: max(100%, min(90rem, 100cqw - 3rem)); width: var(--cpc-w); max-width: none; margin-left: calc((100% - var(--cpc-w)) / 2); }
 .tpeek figure.cpc-wide { --cpc-w: 100%; } /* the Terminals peek is a narrow sheet */
+.tpeek .cpc-fix { display: none; } /* the peek is never enhanced: no ctx to send through */

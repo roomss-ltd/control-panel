@@ -541,7 +541,12 @@ func cpcExample(s cpcSpec) string {
 	}
 	tick := 3
 	for _, l := range strings.Split(body, "\n") {
-		if n := len(l) - len(strings.TrimLeft(l, "`")); n >= tick {
+		// the panel closes a fence on a backtick run after up to 3 spaces: such a line needs a longer fence
+		t := strings.TrimLeft(l, " ")
+		if len(l)-len(t) > 3 {
+			continue
+		}
+		if n := len(t) - len(strings.TrimLeft(t, "`")); n >= tick {
 			tick = n + 1
 		}
 	}
