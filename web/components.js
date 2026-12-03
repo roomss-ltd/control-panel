@@ -306,7 +306,10 @@ let RICH_LOCAL;
     const { text: t, blocks } = fences(text, ctx.chat);
     const slots = blocks.map((b) => figure(b, ctx, opts));
     const refs = [];
-    const fill = (h) => h.replace(new RegExp(`(?:<p>)?${B0}(\\d+)${B1}(?:</p>)?`, 'g'), (_, i) => slots[+i] ?? '')
+    // a token md() put inside a tag (a file link nested in a link's URL: [a](https://x/[b](/tmp/f))) is dropped, or
+    // the card's HTML would land in that attribute and its quotes would end it
+    const fill = (h) => h.replace(/<[^>]*>/g, (tag) => tag.replace(/[]\d+[]/g, ''))
+      .replace(new RegExp(`(?:<p>)?${B0}(\\d+)${B1}(?:</p>)?`, 'g'), (_, i) => slots[+i] ?? '')
       .replace(new RegExp(`${F0}(\\d+)${F1}`, 'g'), (_, i) => (refs[+i] ? fileCard(refs[+i]) : ''));
     let s = t;
     if (opts.files) {
