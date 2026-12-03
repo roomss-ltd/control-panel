@@ -30,17 +30,10 @@ Files are grouped by a name prefix; find the cluster, then the file.
 | `browseragents.go`, `browsertrails.go`, `browsercalls.go` | agents' browsers: registry, the `cube-browser` wrapper, recordings, captured API calls |
 | `fs.go`, `fsindex.go`, `fsthumb.go`, `fsxlsx.go` | Files: routes, the name index, thumbnails, in-place xlsx patching |
 | `assistant.go`, `aisession.go`, `aicard.go`, `chapters.go`, `digest.go`, `telegram.go` | the J.A.R.V.I.S view and its Hermes proxy |
-| `threads.go`, `nav.go`, `scout.go`, `notes.go`, `teamdeliver.go` | threads, the sidebar's thread list, the scout, notifications, handing team news to a lead |
-| `feat*.go`, `feature.go`, `featv8*.go` | **features**: see below |
+| `notes.go` | notifications |
+| `todos.go` | each agent's to-do list for the Terminals page (`GET /api/term/todos`) |
 | `stt.go`, `stt_worker.py` | dictation |
-| `web/` | the UI (`app.js` shell and live pages, `terms.js`, `files.js`, `browser.js`, `assistant.js`, `featpage.js`, ...); `web/novnc/` is third-party and must stay as upstream ships it |
-
-**`feat*` and `v8*` are one thing**: the feature page and its data layer (record files, supervisor, proof,
-tickets, session ledger, code delivery, the page's JSON). The `v8` in the names is historical and tests named
-`v8_*_test.go` and `acceptance/v8/` belong to it too. A new route for that page registers itself through
-`v8Register` (`featv8.go`; see `featv8routes_b.go` for the pattern: an `init()` that appends a function taking
-`(s, mux, owner)`) instead of being added to `server.go`. Owner routes must wrap handlers with the `owner`
-argument (it is `withSession`), serve what is cached, and fetch nothing on GET.
+| `web/` | the UI (`app.js` shell and live pages, `terms.js`, `files.js`, `browser.js`, `assistant.js`, ...); `web/novnc/` is third-party and must stay as upstream ships it |
 
 ## Conventions
 
@@ -51,7 +44,7 @@ argument (it is `withSession`), serve what is cached, and fetch nothing on GET.
   Comments say what and why, in plain English for a newcomer, not the history of how the code got there.
 - **Tests next to the code**: `foo.go` is tested by `foo_test.go` in the same package. Use `t.TempDir()` for state
   and the fakes the tests already have (`newTestServer` in `server_test.go` with a fake zellij and a fake Access,
-  `newFsEnv`, `newSupEnv`, `newDeliveryEnv`, ...). A bug fix comes with a test that fails without it.
+  `newFsEnv`, `fakeHermes`, ...). A bug fix comes with a test that fails without it.
   Do not weaken an assertion to make a test pass.
 - **No new dependencies.** Go: standard library only (the websocket, the JWT check and the CDP client are written
   in-tree on purpose). JavaScript: no framework, no bundler in the run path. The libraries in `web/` are vendored
@@ -105,9 +98,8 @@ HOME=$H TMPDIR=$H/tmp ./control-panel -addr 127.0.0.1:17777 -agent-addr 127.0.0.
 | format, vet, build | `go build ./... && go vet ./... && gofmt -l . \| grep -v novnc` |
 | a targeted Go test | `go test -count=1 -run 'TestName\|TestOther' .` |
 | the whole Go suite | `go test .` (a few minutes) |
-| the same without the shared-browser tests | `acceptance/v8/go-test-safe.sh ALL` (or `'<regex>'`); it excludes `TestBrowserLive`, `TestBrowserPatches`, `TestBrowserDevTools`, `TestAgentWatch`, which drive one real Chromium and should not run twice at once |
-| JavaScript helpers | `node --test lib_test.js sheet_test.js` (name the files; a bare `node --test` would also pick up `acceptance/`) |
-| black-box feature-page suites | `acceptance/v8/run.sh [source dir] [output dir]` (private home, ports, zellij and stand-in Hermes; see the script's header) |
+| the same without the shared-browser tests | `scripts/go-test-safe.sh ALL` (or `'<regex>'`); it excludes `TestBrowserLive`, `TestBrowserPatches`, `TestBrowserDevTools`, `TestAgentWatch`, which drive one real Chromium and should not run twice at once |
+| JavaScript helpers | `node --test lib_test.js sheet_test.js` (name the files) |
 | vendored viewer libraries | `cd scripts/vendor && npm install && ./build.sh` |
 
 Do not run tests that start zellij or Chromium against your live session, and do not point a test at the real
@@ -116,8 +108,7 @@ Do not run tests that start zellij or Chromium against your live session, and do
 ## The agent API contract with vm-agent
 
 `agent.go` is the surface the sibling `vm-agent` repository is built on: its MCP server `mcp/vm_mcp.py`, the
-`bin/jarvis` and `bin/feature-doc` helpers and `hermes/scripts/fleet_pings.py` all call `/agent/*` with a bearer
-token. The contract tests live there and run against **this** repository's real handlers:
+`bin/jarvis` helper and `hermes/scripts/fleet_pings.py` all call `/agent/*` with a bearer token. The contract tests live there and run against **this** repository's real handlers:
 
 ```sh
 sh ../vm-agent/mcp/contract/run.sh "$PWD"      # needs go, git and uv; RACE=1 for the race detector, RUN=<regex> to select
@@ -126,12 +117,11 @@ sh ../vm-agent/mcp/contract/run.sh "$PWD"      # needs go, git and uv; RACE=1 fo
 It copies this checkout (uncommitted changes included) into a temp directory, adds vm-agent's `*_test.go` files,
 and runs them with a fake zellij and a fake Hermes. Rules that follow:
 
-- A change to a route's path, method, request field, response field or status code in `agent.go`, or in a feature
-  handler it shares (`featdoc.go`, `featverify.go`, `threads.go`, ...) must keep that suite green; if the change is
-  intended, change vm-agent in the same breath and say so.
-- Decisions that belong to the owner (approving a check, attesting a step, answering a question, releasing a hold,
-  accepting outcomes) are **page routes** (`/api/term/feature/*`), never `/agent/*`. Do not expose them to agents.
-- Agent-side writes are revision-checked (`rev`); keep that, so two writers cannot silently overwrite each other.
+- A change to a route's path, method, request field, response field or status code in `agent.go`, or in a handler
+  it shares with the page (`notesList`, `paneFiles`, `paneInput`, `termNew`, ...), must keep that suite green; if
+  the change is intended, change vm-agent in the same breath and say so.
+- Decisions that belong to the owner are **page routes** (`/api/*`, behind the owner's session), never `/agent/*`.
+  Do not expose them to agents.
 
 ## Do
 
@@ -162,12 +152,11 @@ and runs them with a fake zellij and a fake Hermes. Rules that follow:
 These are in the code today. Know them before you are surprised by them:
 
 - The value of `CP_CLAUDE_CMD` (default `claude`; `claudeCmd` in `panes.go`) and `codex` are typed into new panes;
-  `$CP_CLAUDE_CMD --resume <id>` is typed to resume (`panes.go`, `featsup.go`).
+  `$CP_CLAUDE_CMD --resume <id>` is typed to resume (`panes.go`).
 - The agent-browser wrapper activates only where `/opt/cube/browser/cube-browser.mjs` and
   `/opt/cube/browser-binaries` exist (`browseragents.go`); `killGuard` (`actions.go`) also protects Cube's own
   processes.
 - zellij sessions are found from sockets under `$TMPDIR` (else `/tmp`) `/zellij-<uid>/contract_version_*`
   (`sys.go`).
 - The Hermes dashboard is proxied from the fixed address `127.0.0.1:9119` (`server.go`).
-- Project folders are looked up under `~/repos`, `~/projects` and `~/side-quests`; a feature's record is under
-  `~/jarvis-files/features/<session>/`.
+- Project folders are looked up under `~/repos`, `~/projects` and `~/side-quests`.

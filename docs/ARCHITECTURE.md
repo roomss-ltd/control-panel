@@ -36,7 +36,7 @@ your browser ──HTTPS──▶ Cloudflare Access ──▶ Cloudflare edge �
 └────────────────────────────────────────────────────────────────────────────────────────────────┘
         ▲  127.0.0.1:7778, Authorization: Bearer <token>
         │
-   vm-agent: MCP server mcp/vm_mcp.py, bin/jarvis, bin/feature-doc, hermes/scripts/fleet_pings.py
+   vm-agent: MCP server mcp/vm_mcp.py, bin/jarvis, hermes/scripts/fleet_pings.py
 ```
 
 | Port | Who listens | Flag | Notes |
@@ -49,8 +49,7 @@ your browser ──HTTPS──▶ Cloudflare Access ──▶ Cloudflare edge �
 
 Background goroutines started in `main` (all in the same process):
 `historyLoop` (one hour of cheap totals), `sampleLoop` (the live feed, see below), `tokensLoop` (token
-use from transcripts), `chaptersLoop` (chat summaries, background model), `scoutLoop` (stalled-session
-scout), `limits.run` (the balancer), and the browser's agent watcher (`installAgentWatch` then `agentsScan`).
+use from transcripts), `chaptersLoop` (chat summaries, background model), `limits.run` (the balancer), and the browser's agent watcher (`installAgentWatch` then `agentsScan`).
 
 The only subcommand is `control-panel set-pin`: it asks for a 6 to 32 digit PIN twice without echo and
 writes its PBKDF2 hash to the PIN file. It takes effect at once; no restart.
@@ -130,8 +129,7 @@ gzip when accepted) and gets a frame per tick.
   so its first frame is immediate.
 - One `tick` reads `/proc` (`sys.go`: CPU, memory, pressure, disks, network, process groups), the
   zellij sessions and panes (`terminals.go`), the CI runners (`ci.go`, every 5 s) and the sockets (every
-  10 s, only while a page is open), then runs the bookkeeping (notifications, the feature supervisor,
-  handing news to thread leads) and sends each client the data for **its** view plus a small `badges`
+  10 s, only while a page is open), then runs the bookkeeping (notifications) and sends each client the data for **its** view plus a small `badges`
   object for the sidebar.
 - Only the `res`, `ci` and `term` views carry data in the frame. `ai`, `files` and `browser` get badges
   only and fetch their own data from their own routes.
@@ -239,21 +237,16 @@ write made through it is audited exactly like the page's, with the client shown 
 | `pane/codexmodel` | POST | switch a Codex pane's model |
 | `term/new`, `term/close` | POST | open or close a session, tab or pane |
 | `notes` | GET | the panel's notifications, newest first |
-| `threads` | GET | every thread and its state |
-| `thread/open`, `thread/send`, `thread/update` | POST | open a thread, message its lead, let the lead keep its record |
-| `scout` | POST | run the scout now |
-| `feature`, `feature/team`, `feature/events` | GET | a feature's record, its team, its events |
-| `feature/doc`, `feature/log`, `feature/assign` | POST | write a record file against the revision read, append to `LOG.md`, record who works on which step |
 
 - **Contract with vm-agent.** The consumers are in the sibling `vm-agent` repository: `mcp/vm_mcp.py`
-  (the MCP server Hermes loads), `bin/jarvis`, `bin/feature-doc` and `hermes/scripts/fleet_pings.py`. The
+  (the MCP server Hermes loads), `bin/jarvis` and `hermes/scripts/fleet_pings.py`. The
   contract tests are `vm-agent/mcp/contract/*_test.go`, run by `vm-agent/mcp/contract/run.sh <control-panel
   checkout>`: the script copies this repository to a temp directory, drops the test files in, and runs them
   against the real handlers with a fake zellij and a fake Hermes. Any change to a route, field or status in
-  `agent.go` (or in the feature handlers it shares) has to keep that suite green.
-- **Owner-only decisions stay off this API.** Approving a check, attesting a step, answering an owner
-  question, releasing a hold and accepting a feature's outcomes are page routes behind the login
-  (`/api/term/feature/*`), never `/agent/*`.
+  `agent.go` (or in the page handlers it shares, such as `notesList` and `paneFiles`) has to keep that suite
+  green.
+- **Owner-only decisions stay off this API.** They are page routes behind the login (`/api/*`), never
+  `/agent/*`.
 
 ## The assistant and the Hermes proxy
 
@@ -263,9 +256,9 @@ Hermes agent (the vm-agent repository sets one up):
 - chat turns go to Hermes' API server at `-ai-url`, authenticated with the key in `-ai-key-file`
   (written by vm-agent's `setup.sh`);
 - every channel's conversation (Telegram DMs, the panel's own `panel` session, agent messages) is merged
-  into one chat, each message labelled with its channel; what the page sends goes to the panel session;
-- a thread is a separate Hermes session `thread-<id>` (`threads.go`); the panel sends the lead playbook
-  (`~/.hermes/LEAD.md`) with every thread turn;
+  into one chat, Main, each message labelled with its channel; what the page sends goes to the panel session.
+  Main is the only conversation: Hermes sessions of any other kind (cron runs, other API clients, the
+  `thread-<id>` sessions an earlier version kept) are not read;
 - the page's "Connections" and "control room" panels use Hermes' own dashboard through a reverse proxy
   (`hermesProxy` in assistant.go): `/hermes/` plus the dashboard's absolute asset paths (`/assets/`,
   `/fonts/`, ...) go to `127.0.0.1:9119`, behind the same login. The proxy strips the panel's own
@@ -298,8 +291,8 @@ an `ETag`, so a launch revalidates it with a 304. Consequences:
 - `stt_worker.py` is embedded separately (`//go:embed stt_worker.py`) and written to the state directory when
   dictation first runs.
 - The UI is plain JavaScript with no build step and no framework. `app.js` owns the sidebar, the live view,
-  the pane drawer and the Resources and CI pages; `terms.js`, `files.js`, `browser.js`, `assistant.js` and
-  `featpage.js` are the other pages. Large libraries load the first time a page needs them
+  the pane drawer and the Resources and CI pages; `terms.js`, `files.js`, `browser.js` and `assistant.js` are
+  the other pages. Large libraries load the first time a page needs them
   (`<meta name="lib-...">` in `index.html`).
 
 ## State on disk
@@ -312,12 +305,11 @@ Everything the panel keeps is under the user's home directory. Nothing is stored
 | `~/.config/control-panel/sessions.json` | hashes of live login sessions |
 | `~/.config/control-panel/agent-token` | bearer token for the agent API (`-agent-token-file`) |
 | `~/.config/control-panel/limits.json` | the balancer's rules |
-| `~/.local/state/control-panel/` | the directory of `-audit-file`: `audit.jsonl`, `notes.json`, `tokens.json`, `du.json`, `assistant.json`, `threads.json`, `chapters.json`, `digests.json`, `scout.json`, `featsup.json`, `compact.json`, `client-errors.jsonl`, `files-timings.jsonl`, `uploads/` |
+| `~/.local/state/control-panel/` | the directory of `-audit-file`: `audit.jsonl`, `notes.json`, `tokens.json`, `du.json`, `assistant.json`, `chapters.json`, `digests.json`, `compact.json`, `client-errors.jsonl`, `files-timings.jsonl`, `uploads/` |
 | `~/.local/state/control-panel/browser/` | the owner's Chromium profile, tabs, DevTools files, logs |
 | `~/.local/state/control-panel/agent-browsers/` | agents' browser registry, timelines and recordings (trails) |
 | `~/.local/share/control-panel/browser-bin` | the mirror of Chromium builds used by the agent-browser wrapper |
 | `~/.cache/control-panel/thumbs` | Files thumbnails (30 days unused) |
-| `~/jarvis-files/features/<session>/` | a feature's record: `FEATURE.md`, `PLAN.md`, `TESTS.md`, `LOG.md`, `report.json`. A thread's manager may keep the same files in `~/jarvis-files/threads/<id>/`; the feature's own folder wins, and if both hold documents, writes and completion are refused until one is removed |
 | `~/jarvis-files/uploads` | files attached to a J.A.R.V.I.S chat message |
 | `run/` in the repository (git-ignored) | pid files and logs written by `ensure-panel.sh` |
 
@@ -326,18 +318,16 @@ anything private.
 
 ## Background work and its cost
 
-Most loops only read the machine. Three things start model runs through the `claude` CLI (`claude -p`),
+Most loops only read the machine. Two things start model runs through the `claude` CLI (`claude -p`),
 so they spend tokens on the account that CLI is logged in to:
 
-- `chapters.go` writes one line per stretch of each J.A.R.V.I.S chat (haiku), `digest.go` rewrites agents' messages
+- `chapters.go` writes one line per stretch of the J.A.R.V.I.S chat (haiku), `digest.go` rewrites agents' messages
   readably (haiku). Both run from `chaptersLoop`, a minute after start and then every 4 minutes, and each pass
   handles the stretches and messages that have no summary yet.
-- `featreport.go` writes a feature's report (sonnet), and only when the owner asks for it.
 
-Setting `CP_NO_BACKGROUND_MODELS=1` in the panel's environment turns the first two off (`chaptersLoop` logs
+Setting `CP_NO_BACKGROUND_MODELS=1` in the panel's environment turns them off (`chaptersLoop` logs
 that and returns). Other switches: `CP_NO_AGENT_WATCH` (do not install the agent-browser wrapper),
-`CP_AWS_REPOS` (repositories the CI page asks GitHub about), `CP_FEATURE_QUIET` (a Go duration; shortens the
-supervisor's "team has gone quiet" time, for scratch instances), `BR_DEBUG` (browser protocol logging) and
+`CP_AWS_REPOS` (repositories the CI page asks GitHub about), `BR_DEBUG` (browser protocol logging) and
 `BR_NOCAP` (a debugging switch that turns off the sharp captures `browserpatch.go` takes).
 
 The context compactor (`compact.go`) is on by default: when a Claude's context passes 60% it types `/compact`
