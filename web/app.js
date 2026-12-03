@@ -1394,10 +1394,13 @@ function editEv(it, r, running, fr) {
 const mdChat = new Map();
 let mdChatChars = 0; // what it holds, text and HTML: a phone keeps a few MB at most
 const mdc = (t) => {
-  let h = mdChat.get(t);
+  // a component resolves its relative paths against the chat's repository while it draws (a file card's path, a code
+  // block's file), so the cache is per repository as well as per text
+  const cwd = D.root || '', k = cwd + '\0' + t;
+  let h = mdChat.get(k);
   if (h === undefined) {
     if (mdChatChars > 4e6) { mdChat.clear(); mdChatChars = 0; }
-    mdChat.set(t, (h = CPC.md(t, { chat: 'claude' }, { files: false }))); // components.js: cp: fences drawn, the rest md()
+    mdChat.set(k, (h = CPC.md(t, { chat: 'claude', cwd }, { files: false }))); // components.js: cp: fences drawn, the rest md()
     mdChatChars += t.length + h.length;
   }
   return h;
@@ -1548,6 +1551,8 @@ function paintChat(body, html) {
   chat.chunks = next;
 }
 // A pane's transcript (or a subagent's, via c) as HTML: messages, and each tool call paired with its result.
+// a fenced component block opening a line: ```cp:<name>
+const CPC_FENCE = /^\s*```cp:[a-z]/m;
 function chatHTML(p, c = D) {
   const items = c.items;
   const res = new Map();
@@ -1596,17 +1601,22 @@ function chatHTML(p, c = D) {
     if (t.user >= 0) h += userMsg(items[t.user], fresh(t.user));
     if (t.work.length) {
       const live = (working && n >= openFrom) || (last && t.final < 0); // the turn in progress stays open, as a live trace
-      const body = workHTML(t.work, changed, live ? CHUNK : '');
+      // a message that hands over a component (a cp: fence) is never folded away: it is what the turn produced, so it
+      // stays in the chat, inline, as J.A.R.V.I.S shows its blocks; the fold keeps the tool calls and the plain notes
+      const shown = live ? [] : t.work.filter((i) => items[i].k === 'text' && CPC_FENCE.test(items[i].text || ''));
+      const work = shown.length ? t.work.filter((i) => !shown.includes(i)) : t.work;
+      const body = workHTML(work, changed, live ? CHUNK : '');
       if (live) h += CHUNK + body;
-      else { // a finished turn folds its work away under one line, as in Codex
-        const nt = t.work.filter((i) => items[i].k === 'tool').length;
-        const nm = t.work.filter((i) => items[i].k === 'text').length;
+      else if (work.length) { // a finished turn folds its work away under one line, as in Codex
+        const nt = work.filter((i) => items[i].k === 'tool').length;
+        const nm = work.filter((i) => items[i].k === 'text').length;
         const id = 'turn-' + (t.work.map((i) => items[i].id).find(Boolean) || t.work[0]);
         const took = t.worked >= 0 ? items[t.worked].text : '';
         const label = [nt && plural(nt, 'tool call'), nm && plural(nm, 'message')].filter(Boolean).join(', ');
         h += `<details class="fold"${opened(id)} data-id="${esc(id)}"><summary>${ic('angle-right')}<span>${esc(label || took || 'Thought')}</span>` +
           `${label && took ? `<span class="faint">· ${esc(took)}</span>` : ''}</summary><div class="fold-b">${body}</div></details>`;
       }
+      for (const i of shown) h += textMsg(items[i], i, fresh(i));
     }
     if (t.final >= 0) h += textMsg(items[t.final], t.final, fresh(t.final));
     const made = new Set(); // what this turn hands over, in order

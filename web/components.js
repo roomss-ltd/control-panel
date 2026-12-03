@@ -440,7 +440,7 @@ let RICH_LOCAL;
     const { key, session, pane } = D;
     const f = findPane(session, pane);
     const ctx = {
-      chat: 'claude', key, session, pane, cwd: f?.p.git?.root || abs(f?.p.agent?.cwd || ''), // agent.cwd is ~/… form
+      chat: 'claude', key, session, pane, cwd: f?.p.git?.root || D.root || abs(f?.p.agent?.cwd || ''), // agent.cwd is ~/… form; D.root is set when the chat opens (findPane can miss mid-refresh)
       send: (text) => { queueSend(key, session, pane, text, []); renderBody(true); },
       open: (t) => open(t, ctx),
       focus: () => document.getElementById('dr-text')?.focus(),
