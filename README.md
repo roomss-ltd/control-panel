@@ -12,23 +12,26 @@ assistant that watches over all of it.
   (working, asking you something, finished, stalled, running a server). Open a pane to see its live screen, type
   into it, answer a permission prompt with one tap, or put several agents' chats side by side.
 - **Claude and Codex agent panes** — for each agent: the chat built from its transcript, its own to-do list,
-  subagents and background shells, context-window fill, cost, the files it wrote, the pull requests it opened and
-  where they are deployed, and automatic context compaction. Every chat is one click away in the sidebar.
+  subagents and background shells, context-window fill, cost, a model and effort menu, the files it wrote, the pull
+  requests it opened and where they are deployed, and automatic context compaction. Every chat is one click away in
+  the sidebar.
 - **Components in the chats** — both the agents' chats and J.A.R.V.I.S draw what a model sends as `cp:` blocks:
-  charts, tables, diagrams, HTML snaps, artefacts to mark up beside the chat (comments answered by side threads
-  that share the chat's context), files of any type in a viewer, code spans that open in an editor, live deploy
-  pipelines and replay cards. The panel writes a Claude Code skill, `cp-components`, that teaches the models how.
-  A chat also shows the local Docker stack of its checkout.
+  charts, tables, diagrams, HTML snaps, artefacts to mark up beside the chat, files of any type in a viewer, code
+  spans that open in an editor, live deploy pipelines and replay cards drawn as git branch graphs. Each component
+  is a JSON spec in `web/components/`; from them the panel writes a Claude Code skill, `cp-components`, that teaches
+  every Claude on the machine how to send them. What a chat opens stacks as tabs in a side panel beside it. A
+  comment on an artefact or a code selection becomes a Figma-style comment thread that a fork of the chat's Claude
+  answers. A chat also shows the local Docker stack of its checkout.
 - **Browser** — a Chromium that runs on the VM and streams to your page, so `localhost` is the VM's. Real
   DevTools docked beside it, annotate a page and send it to an agent, a list of the web servers running on the
-  box with one-click **Run** for your projects, and (on a Cube image) agents' own browsers watched live and
-  recorded as replayable **trails**.
+  box with one-click **Run** for your projects, and (with the `vm_browser` agent tool installed) agents' own
+  browsers watched live and recorded as replayable **trails**.
 - **Files** — a file manager for `~` and `/tmp` with viewers and editors for code, Markdown, HTML, CSV and Excel
   (edits patch only the changed cells), PDF, Word and PowerPoint, thumbnails, and a search over every file name
   on the machine as you type.
 - **Resources and CI** — CPU, memory, disks, network, process groups with a *balancer* (cores, priority, pause),
-  and self-hosted GitHub Actions runners at a glance: what each runner is doing, the queue, recent jobs, and the
-  AWS hosts they run on.
+  and self-hosted GitHub Actions runners at a glance, read from GitHub and the AWS CLI: what each runner is doing,
+  the queue, recent jobs, and the AWS hosts they run on (set up in `~/.config/control-panel/ci.json`).
 - **Notifications** — an agent finished or is stuck, a CI job failed, the disk is filling.
 - **J.A.R.V.I.S** — a chat view for an AI assistant (one conversation across the panel and Telegram, tables,
   diagrams, charts, cards) that can run the fleet for you. The assistant itself is the companion repository
@@ -104,9 +107,10 @@ Before you leave it running, read these four things:
    default it starts a plain Claude Code. To run agents without permission prompts (the panel already surfaces on-screen
    questions), put `export CP_CLAUDE_CMD="claude --dangerously-skip-permissions"` in `panel.env`; without it,
    Claude asks for permissions as normal. See [HOSTING.md](docs/HOSTING.md#3-the-agent-launchers).
-4. **The agent half of the Browser is Cube-specific.** Watching and recording agents' browsers needs the
-   `cube-browser` tool that the Cube VM image (the platform this panel was developed on) ships. On any other machine your own Chromium, DevTools and the localhost list
-   still work; the agent timeline and trails stay empty.
+4. **The agent half of the Browser needs `vm_browser`.** Watching and recording agents' browsers needs the
+   `vm_browser` tool (a Playwright browser for agents, installed under `/opt/vm_browser/`, not part of this
+   repository) that the machine this panel was developed on ships. On any other machine your own Chromium,
+   DevTools and the localhost list still work; the agent timeline and trails stay empty.
 
 ## Host it behind Cloudflare
 
@@ -153,9 +157,9 @@ Environment variables the panel reads: `CP_NO_BACKGROUND_MODELS=1` (no backgroun
 `CP_NO_AGENT_WATCH=1` (do not install the agent-browser wrapper), `CP_CLAUDE_CMD` (the command the New session
 dialog's "Claude Multi" types into a new pane to start Claude Code, and with `--resume <session id>` to resume it;
 default `claude`), `DOCKER_HOST` (a `unix://` socket for the chats' Docker stack; default
-`/var/run/docker.sock`), and for debugging `BR_DEBUG` and
-`BR_NOCAP`. `panel.env` is sourced by the run scripts, so `export` them there. Where state lives:
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#state-on-disk).
+`/var/run/docker.sock`), `ZELLIJ_SOCKET_DIR` and `XDG_RUNTIME_DIR` (where zellij keeps its session sockets, read
+as zellij reads them, else under `$TMPDIR`), and for debugging `BR_DEBUG` and `BR_NOCAP`. `panel.env` is sourced
+by the run scripts, so `export` them there. Where state lives: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#state-on-disk).
 
 ## Testing
 
@@ -163,12 +167,12 @@ default `claude`), `DOCKER_HOST` (a `unix://` socket for the chats' Docker stack
 go vet ./... && gofmt -l . | grep -v novnc    # nothing should print
 go test .                                      # the Go suite, a few minutes
 go test -run 'TestPIN|TestLockout' .          # a targeted run
-node --test lib_test.js sheet_test.js components_test.js rich_test.js html_test.js code_test.js replay_test.js btw-wire_test.js
+node --test *_test.js                          # the JavaScript tests
 ```
 
 The Go tests inject fakes for zellij, Hermes, `gh`, `aws`, `claude` and Docker where they need them. Four of them drive a real shared Chromium
 (`TestBrowserLive`, `TestBrowserPatches`, `TestBrowserDevTools`, `TestAgentWatch`); the browser ones skip
-themselves when no Chromium is installed, and `TestAgentWatch` also needs the Cube image's `cube-browser`.
+themselves when no Chromium is installed, and `TestAgentWatch` also needs `vm_browser`.
 `scripts/go-test-safe.sh ALL` (or `'<regex>'`) runs the suite without those four, for a machine where another run
 or a live browser is using that Chromium. The agent-API contract with vm-agent is tested from that repository:
 `mcp/contract/run.sh <this checkout>`.
@@ -188,7 +192,7 @@ or a live browser is using that Chromium. The agent-API contract with vm-agent i
 | `agent.go`, `assistant.go`, `aisession.go`, `aicard.go`, `chapters.go`, `digest.go`, `telegram.go`, `notes.go` | the assistant, notifications, the agent API |
 | `todos.go` | each agent's to-do list for the Terminals page |
 | `stt.go`, `stt_worker.py` | dictation |
-| `web/` | the UI, embedded with `go:embed`; `web/parts/` holds feature scripts every page loads, `web/components/` the component specs; `web/novnc/` is third-party |
+| `web/` | the UI, embedded with `go:embed`; `web/parts/` holds feature scripts every page loads (the component renderers, the side panel, the viewer and code editor, btw threads, the Docker stack, the CI page), `web/components/` the component specs; `web/novnc/` is third-party |
 | `scripts/vendor/` | rebuilds the vendored viewer libraries in `web/`; `scripts/icons.mjs` builds `web/icons.js`; `scripts/go-test-safe.sh` runs the Go tests without the shared-browser ones |
 | `run-panel.sh`, `run-tunnel.sh`, `ensure-panel.sh`, `panel.env.example` | running and hosting |
 | `testdata/`, `*_test.go`, `*_test.js` | tests |

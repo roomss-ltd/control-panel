@@ -20,10 +20,12 @@ The eyes say how J.A.R.V.I.S is (`jarvisMood`, read from the page's own state on
 | blocked (the last turn failed) | red, squinting |
 | error (Hermes can't be reached) | red, square; they look at the sidebar row with a count |
 
-With reduced motion the pulse is off. The sparkle icon shows only if the eyes cannot mount. No sidebar mark has a
-tile (`web/parts/chrome.css`): the current page shows by its icon's colour, and in the expanded sidebar by its row's
-background and bold label too. The collapsed sidebar drops that row background, which there would be a box around
-the bare icon or the eyes.
+With reduced motion the pulse is off. The sparkle icon shows only if the eyes cannot mount.
+
+No sidebar row has a box behind it in any state: not on hover, not for the current page, not in the collapsed
+sidebar's open fan (`web/parts/chrome.css`). The icon itself shows the state. The page you are on shows by its
+icon's accent colour and a soft glow (and, in the expanded sidebar, a bold label); hover brightens the icon and
+grows it a little. Keyboard focus keeps its ring.
 
 ## Every chat in the sidebar
 

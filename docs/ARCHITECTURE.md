@@ -29,7 +29,7 @@ your browser ──HTTPS──▶ Cloudflare Access ──▶ Cloudflare edge �
 │ 127.0.0.1:7777  web listener     s.handler()       Access JWT + PIN session                    │
 │ 127.0.0.1:7778  agent listener   s.agentHandler()  bearer token  (-agent-addr)                 │
 │                                                                                                │
-│ sampler loops: /proc, zellij CLI, ~/.claude, runner logs, gh  ──▶  SSE to pages                │
+│ sampler loops: /proc, zellij CLI, ~/.claude, gh, aws CLI      ──▶  SSE to pages                │
 │ browser.go: pipe ──▶ the owner's Chromium    browseragents.go: websocket ──▶ agents' Chromiums │
 │ vnc.go: unix sockets ──▶ Xtigervnc (optional)                                                  │
 │ assistant.go: HTTP ──▶ 127.0.0.1:8642 (Hermes API)    /hermes/ ──▶ 127.0.0.1:9119 (dashboard)  │
@@ -51,8 +51,10 @@ Background goroutines started in `main` (all in the same process):
 `historyLoop` (one hour of cheap totals), `sampleLoop` (the live feed, see below), `tokensLoop` (token
 use from transcripts), `chaptersLoop` (chat summaries, background model), `limits.run` (the balancer), and the browser's agent watcher (`installAgentWatch` then `agentsScan`).
 
-The only subcommand is `control-panel set-pin`: it asks for a 6 to 32 digit PIN twice without echo and
-writes its PBKDF2 hash to the PIN file. It takes effect at once; no restart.
+There are two subcommands. `control-panel set-pin` asks for a 6 to 32 digit PIN twice without echo and writes its
+PBKDF2 hash to the PIN file; it takes effect at once, no restart. `control-panel btw-hook` is the side threads'
+Claude Code hook: it reads a `UserPromptSubmit` event on stdin and prints the pending digest for that session
+([btw.md](btw.md)).
 
 ## Request path and authentication
 
@@ -114,7 +116,7 @@ directly; the run scripts unset `HTTPS_PROXY` and friends for that reason. `-cf-
   tick and close when it is gone (Lock, expiry). `peekSession` checks without extending the idle time: an
   open stream is not user activity.
 - Audit log: append-only JSON lines (`-audit-file`): logins, PIN failures, lockouts, Access rejects,
-  kills, runner restarts, file operations, terminal typing (once a minute per pane), creates and so on.
+  kills, file operations, terminal typing (once a minute per pane), creates, side threads and so on.
   The client address is `Cf-Connecting-Ip` when present, else the socket address; on the agent listener it
   is the literal `agent`.
 
@@ -133,7 +135,8 @@ gzip when accepted) and gets a frame per tick.
   notifications still catch things that happen while nobody is looking. A new subscriber wakes the loop
   so its first frame is immediate.
 - One `tick` reads `/proc` (`sys.go`: CPU, memory, pressure, disks, network, process groups), the
-  zellij sessions and panes (`terminals.go`), the CI runners (`ci.go`, every 5 s) and the sockets (every
+  zellij sessions and panes (`terminals.go`), the CI page's state (`ci.go`, every 5 s: what the background
+  GitHub and AWS reads last brought) and the sockets (every
   10 s, only while a page is open), then runs the bookkeeping (notifications) and sends each client the data for **its** view plus a small `badges`
   object for the sidebar.
 - Only the `res`, `ci` and `term` views carry data in the frame. `ai`, `files` and `browser` get badges
@@ -173,9 +176,10 @@ zellij is driven only through its CLI (`zellij.go`), always as argv, never throu
   may itself have been started from inside an agent's pane, and a nested `claude` or zellij must not
   think it is a child of that one.
 - **Discovering sessions:** from `/proc`, not from `zellij list-sessions`. A session is live when a
-  process named `zellij` with a parent of 1 owns a socket under
-  `$TMPDIR` (else `/tmp`)`/zellij-<uid>/contract_version_*` (`defaultSockDir`, `zellijSessions` in sys.go).
-  If zellij keeps its sockets somewhere else (a different `TMPDIR`, say), the panel sees no sessions.
+  process named `zellij` with a parent of 1 owns a socket in `contract_version_*` under the directory zellij
+  uses: `$ZELLIJ_SOCKET_DIR`, else `$XDG_RUNTIME_DIR/zellij` (set by every systemd login), else `$TMPDIR` (or
+  `/tmp`)`/zellij-<uid>` (`defaultSockDir`, `zellijSessions` in sys.go). If zellij keeps its sockets somewhere
+  else (it ran with another `XDG_RUNTIME_DIR` or `TMPDIR`, say), the panel sees no sessions.
 - **Structure:** `zellij --session S action list-panes --json --all` gives tabs and panes (ids, titles,
   sizes, geometry, exit status). It is called at most about every 3 s per session, and only while a
   Terminals page is open, because every CLI call makes the zellij server re-broadcast its state to its
@@ -302,8 +306,9 @@ an `ETag`, so a launch revalidates it with a 304. Consequences:
   dictation first runs.
 - The UI is plain JavaScript with no build step and no framework. `app.js` owns the sidebar, the live view,
   the pane drawer and the Resources page; `terms.js`, `files.js`, `browser.js` and `assistant.js` are the other
-  pages, `web/parts/ci.js` the CI page, and `components.js` the registry both chats draw components through. Large libraries load the first time a page needs them
-  (`<meta name="lib-...">` in `index.html`).
+  pages, `web/parts/ci.js` the CI page, `components.js` the registry both chats draw components through, and
+  `web/parts/sidetabs.js` the side panel whose tabs hold what a chat opens beside it. Large libraries load the
+  first time a page needs them (`<meta name="lib-...">` in `index.html`).
 
 ## State on disk
 
@@ -358,12 +363,12 @@ the page can switch it off or change the limits (`POST /api/compact`).
   working.
 - Every action takes argv, never a shell string (`actions.go`): `kill` (SIGTERM, then SIGKILL after 5 s if
   it is still the same process) refuses PID 1, other users' processes, the panel, `cloudflared`, `zellij`
-  and Cube's own processes.
+  and a Cube dev-VM image's own processes (`killGuard`).
 - Files operations are confined to `~` and `/tmp`, and refuse paths the panel itself needs (SSH keys, its own
   folders, Claude's credentials). Delete has no bin.
 - The Docker reads (`docker.go`) are GET only: the panel never starts, stops or execs a container.
 - The balancer (`limits.go`) can only do what an unprivileged user can: CPU affinity, nice, idle IO priority,
   SIGSTOP/SIGCONT. It never touches the panel, `cloudflared` or another user's processes, and it will not
-  pause the processes `killGuard` protects (zellij, Cube's own).
+  pause the processes `killGuard` protects (zellij, a Cube image's own).
 - Expensive reads are cached with a reason: transcripts are tailed from the last size, `du` runs niced and
   rarely, the file-name index is rebuilt every 10 minutes, GitHub lookups (`gh`) are cached for 30 s to 10 min.

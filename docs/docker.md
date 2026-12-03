@@ -65,9 +65,8 @@ page cache the kernel can drop, also as `docker stats` shows it. The pane route'
 
 ## For the owner
 
-The machine the panel runs on has the Compose v2 plugin (`docker compose …`) but no `docker-compose` binary, so a
-project whose scripts call `docker-compose` (for example a `make start-local` target) fails there. A two-line wrapper
-fixes it:
+On a machine with the Compose v2 plugin (`docker compose …`) but no `docker-compose` binary, a project whose scripts
+call `docker-compose` (a `make` target, say) fails. A two-line wrapper fixes it:
 
 ```sh
 printf '#!/bin/sh\nexec docker compose "$@"\n' > ~/.local/bin/docker-compose && chmod +x ~/.local/bin/docker-compose
