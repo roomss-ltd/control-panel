@@ -70,8 +70,13 @@ func TestCpcSkill(t *testing.T) {
 	if !strings.HasPrefix(skill, "---\nname: cp-components\ndescription: The owner reads this chat in the control panel") || !strings.Contains(skill, "\n---\n# Components in the control panel chat\n") {
 		t.Fatalf("frontmatter: %.200q", skill)
 	}
-	// the description (all Claude sees before it loads the skill) keeps charts off an MCP chart tool the panel can't show
-	if desc, _, _ := strings.Cut(strings.SplitN(skill, "\ndescription: ", 2)[1], "\n"); !strings.Contains(desc, "never an MCP chart tool") || strings.Contains(desc, ": ") {
+	// the description is all a session sees until the skill loads: pointing at code must be its first trigger, charts stay
+	// off an MCP chart tool the panel can't show, and it must stay one plain YAML line (no ": " or " #") within the
+	// 1,024 characters a skill description may have
+	desc := strings.SplitN(strings.SplitN(skill, "\ndescription: ", 2)[1], "\n", 2)[0]
+	if !strings.Contains(desc, "where something is in the repository's code") || !strings.Contains(desc, "cp:code") ||
+		strings.Index(desc, "cp:code") > strings.Index(desc, "charts") || !strings.Contains(desc, "never an MCP chart tool") ||
+		strings.Contains(desc, ": ") || strings.Contains(desc, " #") || len(desc) > 1024 {
 		t.Fatalf("description: %q", desc)
 	}
 	if strings.Contains(skill, "ˋ") || !strings.Contains(skill, "Open with ```cp:<name> at the start of a line") {

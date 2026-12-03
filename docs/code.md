@@ -40,7 +40,8 @@ down too. `focus: true` puts the cursor in the editor once the file has loaded (
   view), Reload (take the disk's) and Overwrite (`force=1`).
 - **Live reload.** While the editor is on screen it asks `HEAD /api/fs/raw` for the version every 1.5 s. A clean
   editor takes a new version in place as one minimal change, so the cursor, the selection and the scroll stay
-  where the file did not change. An editor with unsaved changes never reloads silently: it shows the conflict bar
+  where the file did not change; the selection toolbar, and an Ask or Edit box already open, move with the selected
+  lines and name their new numbers. An editor with unsaved changes never reloads silently: it shows the conflict bar
   and keeps the owner's text.
 - **Reviewing an edit.** After the owner sends an Edit, the editor waits for the file to change. The change then
   shows as a unified merge view (`@codemirror/merge`): red is what the file was, green what it is now. Accept

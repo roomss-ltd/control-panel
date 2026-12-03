@@ -254,7 +254,7 @@ func cpcInstall(stateDir, home, skill string, insecure bool) (linked string, err
 // each one and swapped back once.
 var cpcPreamble = strings.ReplaceAll(`---
 name: cp-components
-description: The owner reads this chat in the control panel, which draws rich components inline. To SHOW anything visual - "show me what X could look like", "preview X", "N variants of X", a mock-up, a design, layout or colour study - reply with a cp:snap block, the HTML inline in this chat; to hand over a page for review, a cp:artifact block. Use these instead of publishing to claude.ai or any other external page or link, unless the owner asks for a link. Also charts, tables, diagrams, files of any type, code spans that open in the editor, live deploy pipelines and scenario replay cards - use them whenever an answer is clearer shown than told, when you hand over a file or page, when you ship a branch through stage to main, or when you run a rewind or replay. In the control panel a chart is a cp:chart block from this skill, never an MCP chart tool (easel's chart, for one), because the panel cannot show what such a tool draws.
+description: The owner reads this chat in the control panel, which draws rich components inline. Load this skill before answering where something is in the repository's code (where X is computed) or naming the lines you changed - show each place as a cp:code block, not a plain code fence or a bare path. To SHOW anything visual ("show me what X could look like", "preview X", "N variants of X", a mock-up, a design, layout or colour study) reply with a cp:snap block, the HTML inline here; a page for review is a cp:artifact block - never claude.ai or any outside page unless asked for a link. Also charts, tables, diagrams, files of any type, live deploy pipelines and scenario replay cards - use them whenever an answer is clearer shown than told, when you hand over a file, ship a branch through stage to main, or run a rewind or replay. A chart is a cp:chart block, never an MCP chart tool like easel's, which the panel cannot show.
 ---
 # Components in the control panel chat
 
@@ -295,7 +295,7 @@ to update it.
 | show a quick visual or design in HTML | snap |
 | hand over a page for review and comments | artifact |
 | hand over files (PDF, Word, Excel, audio, images...) | file |
-| point at lines of code | code |
+| point at code: where something is computed or defined, which function does it, lines you changed | code |
 | ask the owner to choose | buttons |
 | ship a branch through stage to main, or show how a past ship went | pipeline |
 | run a rewind case or benchmark, or show a past run's card | replay |

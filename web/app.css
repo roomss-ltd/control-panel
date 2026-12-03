@@ -1435,6 +1435,12 @@ button.nt-go { cursor: pointer; }
 @keyframes nt-in { from { opacity: 0; transform: translateX(1.5rem); } }
 @keyframes nt-out { to { opacity: 0; transform: translateX(1rem); } }
 @media (max-width: 599px) { .ntoasts { top: calc(0.5rem + env(safe-area-inset-top)); } }
+/* a side panel open: top right of the chat beside it, never over the panel's header and bars (an editor's Save, an
+   edit's Accept and Reject); a panel across the whole screen: at its foot */
+@media (min-width: 900px) {
+  body:is(.st-open, .art-open) .ntoasts { right: calc(var(--art-w) + 0.75rem); width: min(22.5rem, calc(100vw - var(--art-w) - 1.5rem)); }
+  body:is(.st-max, .art-max) .ntoasts { right: 0.75rem; top: auto; bottom: 0.75rem; width: min(22.5rem, calc(100vw - 1.5rem)); }
+}
 
 /* ---------- assistant (assistant.js) ---------- */
 .ai-body { flex: 1; display: flex; flex-direction: column; gap: 0.875rem; width: 100%; max-width: 53.75rem; margin: 0 auto; }

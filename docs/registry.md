@@ -180,9 +180,15 @@ level into objects and arrays of objects; each form of a `oneOf`, named by its `
 `minItems`, `maxItems` and `maxLength`, such as "2-3 items" or "up to 160 characters") and its first example as
 the block to send.
 
-The skill's description, which is all Claude sees before it loads the skill, says that in the control panel a chart
-is a `cp:chart` block, never an MCP chart tool: a box with a chart plugin installed (easel's `chart`) otherwise has
-Claude draw there and say "I charted it" next to a chat with no chart in it.
+A session sees only the skill's `description` until it loads the skill, and a session asked "show me where X is
+computed" with a description about charts and pages answered with a plain code fence and never loaded it. So the
+description's first trigger is pointing at code: load the skill before answering where something is in the code, and
+show each place as a `cp:code` block. `TestCpcSkill` keeps it ahead of the rest, and keeps the description one plain
+YAML line (no `: ` or ` #`) of at most 1,024 characters.
+
+The description also says that in the control panel a chart is a `cp:chart` block, never an MCP chart tool: a box
+with a chart plugin installed (easel's `chart`) otherwise has Claude draw there and say "I charted it" next to a chat
+with no chart in it.
 
 On a real panel it then makes `~/.claude/skills/cp-components` a symlink to that folder, so every Claude session on
 the box loads it:
