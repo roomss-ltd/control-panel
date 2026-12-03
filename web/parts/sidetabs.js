@@ -112,7 +112,7 @@
 
     // draw: the shown chat's tabs, and its active tab's body; no tabs, no panel
     function draw() {
-      const set = shown && sets.get(shown), on = !!set?.tabs.length;
+      const set = shown ? sets.get(shown) : null, on = !!set?.tabs?.length; // no chat on screen: shown is ''
       if (!el && !on) return;
       panel().hidden = !on;
       body.classList.toggle('st-open', on);

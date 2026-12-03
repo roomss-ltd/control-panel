@@ -171,10 +171,10 @@ function termSession(s, mine, seen) {
     const rows = seen.filter((x) => x.tb === tb);
     if (!rows.length) continue;
     if (tb.panes.length === 1) { body += termRow(rows[0]); continue; }
-    body += `<div class="tgroup" data-k="g:${tb.id}"><div class="ttab"><span class="tab">#${tb.pos + 1}</span>${renaming(s.name, tb.id) ? renIn(tb.name, 'tab ' + tb.name) : `<b>${esc(tb.name)}</b>${renBtn(s.name, tb.id, 'tab ' + tb.name)}`}<span class="faint">${tb.panes.length} panes in one tab</span>${termMap(tb, s.name, mine)}<span class="spacer"></span>` +
+    body += `<div class="tgroup" data-k="g:${tb.id}"><div class="ttab"><span class="tab">#${tb.pos + 1}</span>${renaming(s.name, tb.id) ? renIn(tb.name, 'tab ' + tb.name) : `<b>${esc(tb.name)}</b>${renBtn(s.name, tb.id, 'tab ' + tb.name)}`}${termMap(tb, s.name, mine, rows)}<span class="faint">${tb.panes.length} panes</span><span class="spacer"></span>` +
       `<button class="icon-btn sm" type="button" data-new="pane" data-session="${esc(s.name)}" data-tab="${tb.id}" data-tabname="${esc(tb.name)}" aria-label="New pane in ${esc(tb.name)}" title="New pane">${ic('plus')}</button>` +
       `<button class="icon-btn sm" type="button" data-menu="tab" data-session="${esc(s.name)}" data-tab="${tb.id}" aria-label="More for tab ${esc(tb.name)}" aria-haspopup="menu">${ic('more-h')}</button></div>` +
-      rows.map((x) => termRow(x)).join('') + '</div>';
+      rows.map((x, i) => termRow(x, i + 1)).join('') + '</div>';
   }
   const hidden = mine.length - seen.length;
   if (!body) body = `<div class="stub">${ic('eye')}<span>${selTab ? `Nothing in #${selTab.pos + 1} ${esc(selTab.name)} matches` : mine.length ? `${plural(hidden, 'pane')} hidden by the filters` : 'No panes.'}</span>${hidden ? '<span class="spacer"></span><button class="btn sm ghost" type="button" data-tclear>Show all</button>' : ''}</div>`;
@@ -189,13 +189,15 @@ function termSession(s, mine, seen) {
     `${s.err ? `<div class="empty err">${esc(s.err)}</div>` : ''}<div class="sfold"${closed && !folding ? ' hidden' : ''}>${strip}<div class="sbody">${body}</div></div></section>`;
 }
 // a tab with several panes: a map of its split, each square opening its pane
-function termMap(tb, sn, mine) {
+// termMap: the tab as a little window, split the way zellij splits it: one flat tile per pane in its real place and
+// size, tinted by its state and numbered like its row below (rows: the group's rows, in their order)
+function termMap(tb, sn, mine, rows = []) {
   const g = tb.panes.filter((p) => p.geo);
   if (g.length < 2) return '';
   const W = Math.max(...g.map((p) => p.geo[0] + p.geo[2])), H = Math.max(...g.map((p) => p.geo[1] + p.geo[3]));
   return `<span class="mm" role="group" aria-label="How #${tb.pos + 1} is split">` + g.map((p) => {
-    const x = mine.find((y) => y.p === p);
-    return `<button type="button" class="mmp o-${x.st}" data-tpeek="${esc(x.key)}" data-geo="${p.geo.join(',')},${W},${H}" title="${esc(x.name)} · ${stLabel(x.st)}" aria-label="Open ${esc(x.name)}">${orb(x.st, 10)}</button>`;
+    const x = mine.find((y) => y.p === p), n = rows.indexOf(x) + 1;
+    return `<button type="button" class="mmp o-${x.st}" data-tpeek="${esc(x.key)}" data-geo="${p.geo.join(',')},${W},${H}" title="${n ? n + ' · ' : ''}${esc(x.name)} · ${stLabel(x.st)}" aria-label="Open ${esc(x.name)}">${n ? `<span>${n}</span>` : ''}</button>`;
   }).join('') + '</span>';
 }
 const ring = (a, x) => { const c = a?.ctx; if (!c?.used) return ''; const pct = Math.min(100, Math.round((c.used / c.window) * 100));
@@ -203,14 +205,14 @@ const ring = (a, x) => { const c = a?.ctx; if (!c?.used) return ''; const pct = 
   if (x && x.p.kind !== 'codex') return `<button type="button" class="ctx-m" data-cpop="${esc(x.s.name)}|${x.p.id}" title="Context ${fmtTok(c.used)} of ${fmtTok(c.window)} · compacts by itself at ${lim}${a.compact?.auto ? ' (its own limit)' : ''}: click to change">` +
     `<svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="bg" cx="10" cy="10" r="7.5" pathLength="100"/><circle class="fg" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="${pct} 100"/></svg>${pct}%${a.compact?.auto || a.compact?.off ? `<em>${a.compact.off ? 'no auto' : '@' + a.compact.auto}</em>` : ''}</button>`;
   return `<span class="ctx-m" title="Context ${fmtTok(c.used)} of ${fmtTok(c.window)}"><svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="bg" cx="10" cy="10" r="7.5" pathLength="100"/><circle class="fg" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="${pct} 100"/></svg>${pct}%</span>`; };
-function termRow(x) {
+function termRow(x, idx = 0) { // idx: its number on the tab's map (a tab of several panes)
   const p = x.p, a = p.agent, subs = a?.subagents || [], open = S.subsOpen.has(x.key) && subs.length > 0, d = termDetail(x);
   const kindTxt = x.kind === 'agent' ? p.kind : x.kind === 'service' ? procName(p.proc) || p.kind : 'shell';
   const prs = (a?.prs || []).slice(0, 2).map((n) => `<span class="prn">#${n}</span>`).join('') + ((a?.prs || []).length > 2 ? `<span class="prn">+${a.prs.length - 2}</span>` : '');
   const alerts = x.kind === 'service' ? (p.errs ? `<span class="alert bad">${ic('alert-triangle')}${plural(p.errs, 'error')}</span>` : '') + (p.warns ? `<span class="alert warn">${ic('alert-triangle')}${plural(p.warns, 'warning')}</span>` : '') : '';
   const ren = x.one && renaming(x.s.name, x.tb.id);
   let h = `<div class="trow s-${x.st}${TV.peek === x.key ? ' sel' : ''}" role="button" tabindex="0" data-k="p:${esc(x.key)}" data-open="${esc(x.key)}" draggable="${!ren}" data-tdrag="pane">` +
-    `${orb(x.st, 22)}<div class="t"><span class="nm">${x.one ? `<span class="tab">#${x.tb.pos + 1}</span>` : ''}${ren ? renIn(x.tb.name, 'tab ' + x.tb.name) : esc(x.name)}</span>${x.one && !ren ? renBtn(x.s.name, x.tb.id, 'tab ' + x.tb.name) : ''}<span class="tx">` +
+    `${orb(x.st, 22)}<div class="t"><span class="nm">${idx ? `<span class="pidx o-${x.st}" title="Tile ${idx} on the tab's map">${idx}</span>` : ''}${x.one ? `<span class="tab">#${x.tb.pos + 1}</span>` : ''}${ren ? renIn(x.tb.name, 'tab ' + x.tb.name) : esc(x.name)}</span>${x.one && !ren ? renBtn(x.s.name, x.tb.id, 'tab ' + x.tb.name) : ''}<span class="tx">` +
     `<span class="kind ${x.kind}">${ic(TKINDS[x.kind][1])}${esc(kindTxt)}</span>${p.git?.branch ? `<span class="brc">${IC.branch}${esc(p.git.branch)}</span>` : ''}` +
     (a && (a.add || a.del) ? `<span class="nq-ln" title="Lines it wrote and removed with its edit tools (and its subagents'), live"><b>+${a.add || 0}</b><s>−${a.del || 0}</s></span>` : '') +
     `${(p.ports || []).map((n) => `<span class="port">:${n}</span>`).join('')}${prs}</span></div>` +
@@ -231,7 +233,7 @@ function termAfter(el) {
   for (const i of $$('[data-flex]', el)) i.style.flex = i.dataset.flex;
   for (const b of $$('.mmp[data-geo]', el)) {
     const [x, y, w, h, W, H] = b.dataset.geo.split(',').map(Number);
-    Object.assign(b.style, { left: (x / W) * 100 + '%', top: (y / H) * 100 + '%', width: `calc(${(w / W) * 100}% - 3px)`, height: `calc(${(h / H) * 100}% - 3px)` });
+    Object.assign(b.style, { left: `calc(${(x / W) * 100}% + 1px)`, top: `calc(${(y / H) * 100}% + 1px)`, width: `calc(${(w / W) * 100}% - 2px)`, height: `calc(${(h / H) * 100}% - 2px)` });
   }
   for (const w of $$('.tstrip-w', el)) fades(w);
   if (TV.peek) renderPeek();
