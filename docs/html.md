@@ -95,11 +95,21 @@ around it at any width; a highlight follows its quote. A mark whose element is g
 `thread` holds the id of the mark's btw side thread, in a Claude pane ([btw.md](btw.md) § Where threads start).
 
 - **Writing a comment.** The page is an agent's HTML, and its scripts share `review.js`'s frame, so the page only
-  proposes where (`{op:'anchor'}`: a click with the pin or text tool, a selection, a drawing) and which mark to
-  open (`{op:'open', id, rect}`). The panel cleans the place (`asAnchor`) and opens its own popover there, empty;
-  the owner's words, typed in the panel, make the mark. In a Claude pane it is a side thread ([btw.md](btw.md));
-  in J.A.R.V.I.S or a pane without Claude it is `asPop`, and Enter makes the mark and sends it to the chat at once.
-  The most a page can do is open an empty popover.
+  proposes where (`{op:'anchor'}`: a click with the pin or text tool, a drawing, or Comment or Ask on a selection's
+  bar) and which mark to open (`{op:'open', id, rect}`). A selection never proposes on its own: on release, whatever
+  the tool (but a drawing one), a bar beside it offers Copy, Comment and Ask; a click elsewhere or Esc drops it.
+  The proposal's `rect` is where the gesture ended (the click; the passage's end, clear of its lines, or of its last
+  line when it fills a third of the view; where the pointer let go of a drawing), not the box of what it is on,
+  which can be a whole table. The panel cleans the place
+  (`asAnchor`), opens its own popover there, empty and focused, and only then tells the page to draw the draft pin
+  (`{op:'draft', draft}`), so a pin never waits for a popover that is not there; the owner's words, typed in the
+  panel, make the mark. In a Claude pane it is a side thread ([btw.md](btw.md)); in J.A.R.V.I.S or a pane without
+  Claude it is `asPop`, and Enter makes the mark and sends it to the chat at once. The most a page can do is open
+  an empty popover, and only while its frame holds the focus: the owner's own press in the page put it there
+  (`review.js` focuses the frame on every real press, drawings and the selection bar included). With the focus
+  anywhere else (the chat box, a popover, a panel button) the proposal is ignored, so a proposal never moves the
+  owner's cursor; a popover whose box holds the owner's words is never replaced. The one exception is the mark the
+  panel's own list asked the page to show.
 - **Replies.** A mark's popover lists its replies (as text, never HTML) and has a reply box. An owner reply is
   appended to the mark, saved, and sent to the chat as `[Reply on the artefact "…"]`, quoting the mark. Pins carry a
   badge with the number of replies; a resolved mark with replies keeps its pin.
@@ -109,7 +119,7 @@ around it at any width; a highlight follows its quote. A mark whose element is g
 - **Asking the agent to answer on the page.** Every message the panel sends ends with: answer each comment by
   appending `{"by":"agent","text":"…","at":"<ISO time>"}` to that mark's `replies` in `<page>.comments.json`,
   keeping every other field.
-- **Ask.** Select text with no tool in hand: the bar offers Comment, **Ask** and Copy. Ask opens the comment's
+- **Ask.** Select text: the bar offers Copy, Comment and **Ask**. Ask opens the comment's
   popover with "Explain this passage." in its box; Enter sends it as a highlight mark with the quote and
   `ask: true` (kept only when those words are sent as they are). In J.A.R.V.I.S the message tells the agent it is
   a question to answer on the page; in a Claude pane it starts a side thread instead ([btw.md](btw.md)).
@@ -138,6 +148,11 @@ Pure, in `web/artside.js`, exported for node. Marks are keyed by `id`.
 | in `base`, missing on one side, changed on the other (an edit, new replies) | kept, as changed |
 
 ## Limits
+
+- A page's own script can take the keyboard: Chromium (151) lets the sandboxed frame call `window.focus()` or a
+  field's `focus()` without a gesture, and neither `inert` on the frame nor `allow="focus-without-user-activation
+  'none'"` stops it. Keys typed then go to the page, and its proposals pass the frame-focus check. The panel can't
+  tell this from the owner's click: it sees no pointer events or `:hover` over a frame running in another process.
 
 - An agent that creates a marks file for a page that had none is not picked up until the panel opens again: only
   an existing marks file is watched.

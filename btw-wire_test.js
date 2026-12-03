@@ -163,3 +163,93 @@ test('threaded marks: pin states, and done following the thread (resolved since 
   assert.deepStrictEqual(next.done, { a: true, b: false });
   assert.deepStrictEqual(asThreadMarks(null, threads, {}), { states: {}, done: {} });
 });
+
+// review.js (the layer in the page) in a few stubbed DOM nodes: a page scrolled 1,200 px down, one cell under the
+// pointer whose box is far from where the gesture ends. What it posts to the panel, and what it draws.
+function reviewPage() {
+  const vm = require('node:vm');
+  const posted = [], doc = {}, win = {}, created = [], made = (el) => (created.push(el), el);
+  const stub = () => { const o = { on: {}, style: {}, classList: { toggle() {} }, setAttribute() {}, setPointerCapture() {}, append() {}, innerHTML: '' }; o.addEventListener = (t, f) => (o.on[t] ||= []).push(f); return o; };
+  const svg = stub(), pins = stub();
+  const body = { tagName: 'BODY', parentElement: null, previousElementSibling: null, append() {} };
+  const cell = { tagName: 'TD', localName: 'td', id: '', className: '', innerText: 'Review the logging control', outerHTML: '<td>Review the logging control number 3</td>',
+    parentElement: body, previousElementSibling: null, closest: () => null, getBoundingClientRect: () => ({ left: 0, top: -900, width: 800, height: 2000 }) };
+  body.children = [cell];
+  Object.assign(doc, { body, head: { append() {} }, documentElement: { scrollWidth: 1000, scrollHeight: 4000, style: {} }, readyState: 'complete',
+    elementFromPoint: () => cell, execCommand: () => true, querySelectorAll: () => [cell], addEventListener: (t, f) => ((doc.on[t] ||= []).push(f)), on: {},
+    createElement: () => made(Object.assign(stub(), { attachShadow: () => ({ set innerHTML(v) {}, querySelector: (s) => ({ '.ink': svg, '.pins': pins }[s]), append() {}, addEventListener() {} }) })) });
+  Object.assign(win, { document: doc, parent: { postMessage: (o) => posted.push(o) }, scrollX: 0, scrollY: 1200, innerHeight: 800, CSS: { escape: (s) => s },
+    addEventListener: (t, f) => ((win.on[t] ||= []).push(f)), on: {}, getSelection: () => sel, setTimeout: (f) => f(), requestAnimationFrame: (f) => f() });
+  // the selection: none, until select() makes one on the cell's text (two lines, the last ending at 520, 330 in the view)
+  let sel = { isCollapsed: true, rangeCount: 0, toString: () => '', removeAllRanges() {} };
+  const line = { left: 100, top: 310, right: 520, bottom: 330, width: 420, height: 20 };
+  // tall: a passage over a third of the view (it starts 600 px above its last line)
+  const select = (tall) => { sel = { isCollapsed: false, rangeCount: 1, anchorNode: { parentElement: cell }, toString: () => 'Review the logging control',
+    getRangeAt: () => ({ getBoundingClientRect: () => ({ ...line, left: 40, right: 700, width: 660, top: line.top - (tall ? 600 : 20), height: tall ? 620 : 40 }), getClientRects: () => [line] }), removeAllRanges: () => { sel = { isCollapsed: true, rangeCount: 0, toString: () => '' }; } }; };
+  win.window = win;
+  vm.runInContext(require('node:fs').readFileSync(require('node:path').join(__dirname, 'web/review.js'), 'utf8'), vm.createContext(win));
+  const panel = (data) => win.on.message.forEach((f) => f({ source: win.parent, data: { type: 'cp-comments', ...data } }));
+  const ev = (x, y) => ({ pageX: x, pageY: y, pointerId: 1, composedPath: () => [], preventDefault() {}, stopPropagation() {} });
+  return { posted, svg, pins, panel, ev, doc, win, select, bar: () => created.find((el) => el.className === 'selbar') };
+}
+
+test('review.js: a new comment is proposed at the point the click or drawing ended, its draft drawn only once the panel answers', () => {
+  const p = reviewPage();
+  let focused = 0;
+  p.win.focus = () => focused++;
+  p.win.on.pointerdown.forEach((f) => f(p.ev(400, 1500))); // the owner's press: the frame takes the focus
+  assert.strictEqual(focused, 1);
+  p.panel({ op: 'tool', tool: 'pin', me: 'OW' });
+  p.doc.on.click.forEach((f) => f(p.ev(400, 1500))); // a pin on a table cell, 300 px down the view
+  const [a] = p.posted.filter((m) => m.op === 'anchor');
+  assert.deepStrictEqual({ ...a.rect }, { x: 400, y: 300, width: 0, height: 0 }); // the click, not the cell's 2,000 px box
+  assert.deepStrictEqual([a.anchor.kind, a.anchor.x, a.anchor.y], ['pin', 0.4, 1500]);
+  assert.ok(!p.pins.innerHTML.includes('draft'), p.pins.innerHTML); // no pin yet: the panel may turn it down
+  p.panel({ op: 'draft', draft: { kind: 'pin', x: 0.4, y: 1500, target: 'td' } }); // its popover is open
+  assert.match(p.pins.innerHTML, /class="pin th draft"[^>]*left:400px;top:1500px[^]*>OW</);
+  p.panel({ op: 'draft' }); // made or dropped
+  assert.ok(!p.pins.innerHTML.includes('draft'));
+
+  // a box: proposed where the pointer let go; the shape stays drawn until the panel answers, which draws it again
+  p.panel({ op: 'tool', tool: 'box' });
+  p.svg.on.pointerdown[0](p.ev(100, 1250));
+  p.svg.on.pointermove[0](p.ev(700, 1700));
+  p.svg.on.pointerup[0](p.ev(700, 1700));
+  const b = p.posted.filter((m) => m.op === 'anchor')[1];
+  assert.deepStrictEqual({ ...b.rect }, { x: 700, y: 500, width: 0, height: 0 });
+  assert.strictEqual(b.anchor.kind, 'box');
+  assert.match(p.svg.innerHTML, /<rect /);
+  assert.ok(!p.pins.innerHTML.includes('draft'));
+  p.panel({ op: 'draft', draft: null }); // turned down: the shape goes
+  assert.ok(!p.svg.innerHTML.includes('<rect'), p.svg.innerHTML);
+});
+
+test('review.js: a selection shows the bar first (Copy, Comment, Ask); only Comment or Ask proposes, and Esc drops it', () => {
+  const press = (p, k) => p.bar().on.click.forEach((f) => f({ pageX: 520, pageY: 1520, target: { closest: () => ({ dataset: { s: k } }) } }));
+  for (const tool of ['', 'hl', 'pin']) {
+    const p = reviewPage(), anchors = () => p.posted.filter((m) => m.op === 'anchor');
+    p.panel({ op: 'tool', tool });
+    const release = () => { p.select(); p.doc.on.mouseup.forEach((f) => f(p.ev(520, 1520))); p.doc.on.click.forEach((f) => f(p.ev(520, 1520))); };
+    release(); // the owner drags over a row's text and lets go: mouseup, then the click that ends the drag
+    assert.deepStrictEqual(anchors(), [], tool); // no popover, no draft pin: the bar is up
+    assert.strictEqual(p.bar().hidden, false, tool);
+    assert.match(p.bar().innerHTML, /data-s="copy">Copy<[^]*data-s="c">Comment<[^]*data-s="ask">Ask</);
+    p.win.on.keydown.forEach((f) => f({ key: 'Escape', target: {} })); // Esc: the bar goes, nothing proposed
+    assert.strictEqual(p.bar().hidden, true);
+    assert.strictEqual(String(p.win.getSelection()), ''); // and the selection with it: a new drag selects again
+    release();
+    press(p, 'c'); // Comment: now the anchor, at the passage's end
+    const [c] = anchors();
+    assert.deepStrictEqual([c.anchor.kind, c.anchor.quote, c.anchor.ask, { ...c.rect }], ['hl', 'Review the logging control', undefined, { x: 520, y: 290, width: 0, height: 40 }], tool); // at its end, clear of its two lines
+    release();
+    press(p, 'ask');
+    assert.strictEqual(anchors()[1].anchor.ask, true);
+    p.select(true); p.doc.on.mouseup.forEach((f) => f(p.ev(520, 1520)));
+    press(p, 'c');
+    assert.deepStrictEqual({ ...anchors()[2].rect }, { x: 520, y: 310, width: 0, height: 20 }); // a passage taller than a third of the view: its last line
+    release();
+    press(p, 'copy');
+    assert.strictEqual(anchors().length, 3); // Copy stays in the page
+    assert.ok(!p.pins.innerHTML.includes('draft'));
+  }
+});

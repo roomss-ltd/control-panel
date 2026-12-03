@@ -85,11 +85,13 @@ Threads start from the two review surfaces beside a **Claude pane's** chat: only
 
 - **The artefact panel** (`web/artside.js`, `web/review.js`). The page is an agent's HTML, and its own scripts run
   in the same frame as `review.js`, so the page never says what a comment says: a click with a tool (pin, text), a
-  selection (the highlight tool, or the selection bar's Comment or **Ask**) or a drawing (pen, arrow, box) only
-  proposes a place, `{type:'cp-comments', op:'anchor', anchor:{kind, x, y, el?, pts?, target, quote?, ask?}, html,
-  rect}`. The page draws it at once as a draft pin with the owner's avatar. `artside.js` cleans every field
-  (`asAnchor`: a known kind, finite numbers in range, strings on one line and capped, nothing else kept) and opens
-  btw.js's popover there, empty, its box focused (Ask: "Explain this passage." in it, the panel's own words). The
+  selection's bar (a selection shows Copy, Comment and **Ask** beside it on release, whatever the tool; only Comment
+  or Ask proposes) or a drawing (pen, arrow, box) only proposes a place, `{type:'cp-comments', op:'anchor',
+  anchor:{kind, x, y, el?, pts?, target, quote?, ask?}, html, rect}`, `rect` being where the gesture ended (the
+  click, the passage's end, the pointer's release), never the box of a whole element.
+  `artside.js` cleans every field (`asAnchor`: a known kind, finite numbers in range, strings on one line and
+  capped, nothing else kept), opens btw.js's popover at that point, empty, its box focused (Ask: "Explain this
+  passage." in it, the panel's own words), and then has the page draw the draft pin with the owner's avatar. The
   owner types; Enter makes the mark with their words, saves it, and starts the thread anchored `{path, kind:"mark",
   markId, quote, label}` (`label`: the mark in words for the popover's header and the marks list, `asLabel`: the
   marked text or the element's words, quoted, then the heading it is under, `“£907.80” · Team plan pricing`; never
@@ -100,9 +102,12 @@ Threads start from the two review surfaces beside a **Claude pane's** chat: only
   and that element's HTML (from `review.js` with the anchor: the nearest element of at least 200 characters below
   the body, cut at 3,000; never saved with the marks) go in the fenced page-content block. A click on a pin makes
   `review.js` post `{op:'open', id, rect}`, and the panel opens that mark's popover at the rect plus the frame's
-  offset. A highlight's rect covers its pin and the whole passage, so the popover opens under (or above) the words
-  it is about, never over them. While the owner types in the panel (a popover, the chat) or a popover's box holds
-  words, what the page proposes is ignored: a page never takes a draft away.
+  offset. A highlight's rect covers its pin and the passage, so the popover opens under (or above) the words it is
+  about, never over them; a passage over a third of the view tall gives the pin alone. What the page proposes opens
+  a popover (which takes the focus) only while the page's frame holds the focus, put there by the owner's own press
+  in the page (`review.js` focuses the frame on each one); with the focus in the chat box, a popover or anywhere
+  else in the panel, or a popover's box holding the owner's words, it is ignored: a page never moves the owner's
+  cursor nor takes a draft away. The panel's own marks list is the exception for the mark it asked to show.
   - The mark keeps the thread's id in `thread`, saved with the other marks (the three-way merge of `mergeMarks`).
   - The pin is Figma's: a white speech bubble (one sharp corner, at the point) holding a disc with the number of
     entries in the thread (the owner's messages and Claude's replies, `said` + `turns`). The disc is filled while a

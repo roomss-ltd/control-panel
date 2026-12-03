@@ -1,13 +1,15 @@
 // Review layer: the panel injects this into an agent's HTML page it shows beside a chat (/api/fs/raw?review=1, fs.go).
 // It runs inside the page's sandbox (no storage, no network) and draws the marks you make with the tools in the
-// panel's header (artside.js): a pin (comment anywhere), a highlight (select text, say what to change), and pen,
+// panel's header (artside.js): a pin (comment anywhere), a highlight (select text, then Comment or Ask in the bar
+// beside it, which also copies), and pen,
 // arrow, box and text drawn over the page. Each mark carries what it points at in words an agent can find in the
 // source. The panel keeps them in "<page>.comments.json" ({type:'cp-comments', op:'load'}, answered 'loaded').
 // The page never says what a comment says: its own scripts share this window and could post anything this layer
 // posts. A click, a selection or a drawing only proposes where a new comment goes ({op:'anchor', anchor: {kind, x,
-// y, el?, pts?, target, quote?, ask?}, html, rect}), drawn at once as a draft pin with the owner's avatar ('tool'
-// brings their initials, me) until the panel says the comment was made or dropped ({op:'draft'}, or 'draft' with the
-// place of the one still being written, when it turned this one down); the owner writes
+// y, el?, pts?, target, quote?, ask?}, html, rect: where the gesture ended}). The panel opens its popover there
+// and tells the page to draw the draft pin with the owner's avatar ({op:'draft', draft: place}; 'tool' brings their
+// initials, me), until it says the comment was made or dropped ({op:'draft'}, or 'draft' with the place of the one
+// still being written, when it turned this one down); the owner writes
 // the words in the panel's own popover, which makes the mark. A click on a pin asks the panel to open that mark's
 // popover there ({op:'open', id, rect}). So the most the page can do is open a popover with nothing in it.
 // A mark: {id, kind, at, x, y, el?, pts?, target, quote?, text, label?, done?, ask?, thread?, replies?: [{by: 'owner' |
@@ -48,9 +50,9 @@ svg.on{pointer-events:auto;cursor:crosshair}
 .pin.th.resolved{transform:scale(.82)}.pin.th.resolved>span{background:#16a34a}.pin.th svg{position:static}
 .pin.th.pulse{animation:pu .9s cubic-bezier(.23,1,.32,1) 1}@keyframes pu{0%{transform:scale(1)}35%{transform:scale(1.3)}100%{transform:scale(1)}}
 .pin.th.draft{cursor:default;animation:pu .5s cubic-bezier(.23,1,.32,1) 1}.pin.th.draft>span{background:${C};font-size:10px;letter-spacing:.02em}
-button{border:0;border-radius:999px;padding:5px 12px;background:#2a2a2a;color:#e5e5e5;cursor:pointer}
-button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
-.selbar{position:absolute;display:flex;gap:4px;padding:4px;border-radius:999px;background:#1c1c1c;box-shadow:0 0 0 1px rgba(255,255,255,.12),0 8px 24px rgba(0,0,0,.5)}
+.selbar{position:absolute;display:flex;gap:2px;padding:3px;border-radius:10px;background:#2c2c2c;box-shadow:0 0 0 1px rgba(255,255,255,.08),0 24px 60px -24px rgba(0,0,0,.9)}
+.selbar button{height:30px;padding:0 10px;border:0;border-radius:7px;background:none;color:#f5f5f5;font-size:12.5px;font-weight:550;cursor:pointer}
+.selbar button:hover{background:rgba(255,255,255,.07)}
 .selbar[hidden]{display:none}
 </style><svg class="ink"></svg><div class="pins"></div>`;
   const $ = (s) => root.querySelector(s);
@@ -219,23 +221,25 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
   }
 
   // rectOf: where the panel puts a mark's popover, in this frame's viewport: its pin's box (a highlight's: the pin and
-  // the whole passage, so the popover sits clear of the words it is about); null when the pin isn't drawn
+  // the passage, so the popover sits clear of the words it is about, unless the passage is over a third of the view
+  // tall: then the pin alone, or the popover would go far from it); null when the pin isn't drawn
   function rectOf(m, pin) {
-    const r = pin?.getBoundingClientRect(), q = m.kind === 'hl' && m.quote ? findText(m.quote)?.getBoundingClientRect() : null;
+    const r = pin?.getBoundingClientRect();
+    let q = m.kind === 'hl' && m.quote ? findText(m.quote)?.getBoundingClientRect() : null;
+    if (q && q.height > innerHeight / 3) q = null;
     if (!r) return null;
     const [x0, y0] = q ? [Math.min(r.left, q.left), Math.min(r.top, q.top)] : [r.left, r.top];
     const [x1, y1] = q ? [Math.max(r.right, q.right), Math.max(r.bottom, q.bottom)] : [r.right, r.bottom];
     return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
   }
-  // a new comment: only where it goes, drawn at once as a draft pin; the owner writes it in the panel's popover. html:
+  // a new comment: only where it goes; the owner writes it in the panel's popover, which opens beside r (in this
+  // frame's viewport): the point the click or the drawing ended at, or the passage (not the box of what it is on,
+  // which can be a whole table). Its draft pin is drawn when the panel says its popover is open ({op:'draft'}). html:
   // the element it is on, as page data for a side thread.
-  function propose(m, html) {
-    draft = { ...m, id: 'draft' };
-    draw();
-    requestAnimationFrame(() => {
-      const { kind, x, y, el, pts, target, quote, ask } = draft || {};
-      if (kind) post({ op: 'anchor', anchor: { kind, x, y, el, pts, target, quote, ask }, html, rect: rectOf(draft, $('.pin[data-i="d"]')) });
-    });
+  const atView = (px, py) => ({ x: px - scrollX, y: py - scrollY, width: 0, height: 0 });
+  function propose(m, html, r) {
+    const { kind, x, y, el, pts, target, quote, ask } = m;
+    post({ op: 'anchor', anchor: { kind, x, y, el, pts, target, quote, ask }, html, rect: { x: r.x, y: r.y, width: r.width, height: r.height } });
   }
   // a mark's pin was clicked (or the panel's list asked for it, op 'show'): its pin brought into view at once, then
   // the panel opens its popover at the pin
@@ -252,33 +256,37 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
   }
   const newMark = (kind, e) => ({ kind, x: e.pageX / docW(), y: e.pageY });
 
-  // pin and text: a click on the page; highlight: a selection; pen, arrow, box: a drag on the drawing layer
+  // pin and text: a click on the page; a selection: the bar (Copy, Comment, Ask); pen, arrow, box: a drag on the
+  // drawing layer
   document.addEventListener('click', (e) => {
     if (e.composedPath().includes(host)) return;
     if (tool !== 'pin' && tool !== 'text') return;
     e.preventDefault(); e.stopPropagation();
+    if (String(getSelection()).trim()) return; // the click that ends a selection: the bar offers Comment, not a pin
     const m = newMark(tool, e), el = elAt(e.pageX, e.pageY);
     pinTo(m, el, e.pageX, e.pageY);
     m.target = describe(el);
     if (tool === 'text') m.pts = [[m.x, m.y]]; // the words to put here are written in the panel's popover
-    propose(m, outer(el));
+    propose(m, outer(el), atView(e.pageX, e.pageY));
   }, true);
-  // a selection: with the highlight tool it's a comment at once; with no tool a bar offers Comment, Ask or Copy (as in
-  // the chats). Ask is a comment whose popover starts with "Explain this passage." (Enter sends it).
+  // a selection, with any tool but a drawing one: a bar beside it offers Copy, Comment and Ask (as in the chats), and
+  // only Comment or Ask proposes a comment; a click elsewhere or Esc drops the bar. Ask is a comment whose popover
+  // starts with "Explain this passage." (Enter sends it).
   const comment = (e, asking) => {
     const sel = getSelection(), q = String(sel || '').replace(/\s+/g, ' ').trim();
     if (!q || !sel.rangeCount) return;
-    const end = lastRect(sel.getRangeAt(0));
+    const range = sel.getRangeAt(0), end = lastRect(range), all = range.getBoundingClientRect();
     const m = newMark('hl', e), el = sel.anchorNode?.parentElement;
-    pinTo(m, el, end.right + scrollX, end.bottom + scrollY);
+    pinTo(m, el, end.right + scrollX, end.bottom + scrollY); // its pin sits at the passage's end
     Object.assign(m, { quote: q.slice(0, 400), target: describe(el) }, asking ? { ask: true } : {});
     sel.removeAllRanges();
-    propose(m, outer(el));
+    const box = all.height > innerHeight / 3 ? end : all; // clear of the words, unless they fill the view: then their last line
+    propose(m, outer(el), { x: end.right, y: box.top, width: 0, height: box.height }); // at the passage's end, where its pin is
   };
   const bar = document.createElement('div');
   bar.className = 'selbar';
   bar.hidden = true;
-  bar.innerHTML = '<button type="button" class="go" data-s="c">Comment</button><button type="button" data-s="ask">Ask</button><button type="button" data-s="copy">Copy</button>';
+  bar.innerHTML = '<button type="button" data-s="copy">Copy</button><button type="button" data-s="c">Comment</button><button type="button" data-s="ask">Ask</button>';
   root.append(bar);
   bar.addEventListener('pointerdown', (k) => k.preventDefault()); // keep the selection
   bar.addEventListener('click', (k) => {
@@ -291,20 +299,22 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     getSelection().removeAllRanges();
   });
   document.addEventListener('selectionchange', () => { if (!bar.hidden && getSelection().isCollapsed) bar.hidden = true; });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !bar.hidden) { bar.hidden = true; getSelection().removeAllRanges(); } });
   document.addEventListener('mouseup', (e) => {
     if (e.composedPath().includes(host)) return;
-    if (tool === 'hl') return comment(e);
-    if (tool) return;
     setTimeout(() => { // after the click that ends it has settled the selection
       const sel = getSelection();
       if (sel.isCollapsed || !sel.rangeCount || !String(sel).trim()) return (bar.hidden = true);
       const r = sel.getRangeAt(0).getBoundingClientRect();
       bar.hidden = false;
-      const top = r.top + scrollY - bar.offsetHeight - 8;
+      const h = bar.offsetHeight, y = r.top - h - 8 >= 0 ? r.top - h - 8 : Math.min(r.bottom + 8, innerHeight - h - 4); // above it, else under it, in view
       bar.style.left = Math.max(4, Math.min(r.left + scrollX + r.width / 2 - bar.offsetWidth / 2, docW() - bar.offsetWidth - 4)) + 'px';
-      bar.style.top = (top < scrollY ? r.bottom + scrollY + 8 : top) + 'px';
+      bar.style.top = y + scrollY + 'px';
     });
   });
+  // a real press in the page gives this frame the keyboard focus (allowed only during a user gesture), which is how
+  // the panel knows a proposed comment came from the owner's hand and may focus its popover (artside.js asCompose)
+  addEventListener('pointerdown', () => { try { window.focus(); } catch {} }, true);
   svg.addEventListener('pointerdown', (e) => {
     if (!['pen', 'arrow', 'box'].includes(tool)) return;
     e.preventDefault();
@@ -332,7 +342,7 @@ button:hover{background:#333}button.go{background:#f5f5f5;color:#000}
     m.target = m.kind === 'arrow' ? `from ${at(...p[0])} to ${describe(el)}` : m.kind === 'box' ? `a box around ${describe(el)}` : `a drawing over ${describe(el)}`;
     pinTo(m, el, ...pt);
     if (m.kind === 'box' && m.el) { const r = el.getBoundingClientRect(); Object.assign(m.el, { fw: +((x1 - x0) / r.width).toFixed(4), fh: +((y1 - y0) / r.height).toFixed(4) }); }
-    propose(m, outer(el));
+    propose(m, outer(el), atView(...p[p.length - 1])); // the shape stays drawn until the panel answers (op 'draft' draws again)
   });
   root.addEventListener('click', (e) => { const pin = e.target.closest('.pin'); if (pin) show(+pin.dataset.i); });
   addEventListener('resize', draw);

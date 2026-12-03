@@ -18,9 +18,10 @@
 // AS.q: loads and saves, one at a time. AS.draft: the new comment being written, {id, place} (null: none); AS.me:
 // the owner's initials (BTW.me), the avatar on its draft pin. AS.pop: asPop's popover.
 // btw: AS.threads, the side threads on this page by id (BTW.list); AS.tstate, each threaded mark's pin state as last
-// seen; AS.starting, the marks whose thread is being started.
+// seen; AS.starting, the marks whose thread is being started. AS.show: the mark the panel's list asked the page to show
+// (its popover opens though the focus is in the panel).
 const AS = { here: 0, path: '', title: '', ctx: null, marks: [], base: [], cmt: '0', q: Promise.resolve(), watching: false, tool: '', mtime: '', y: 0, timer: 0, pending: false, sending: false,
-  draft: null, me: 'Y', pop: null, threads: {}, tstate: {}, tsig: '', starting: new Set(), listing: false, tick: 0 };
+  draft: null, me: 'Y', pop: null, threads: {}, tstate: {}, tsig: '', starting: new Set(), listing: false, tick: 0, show: '' };
 const asRaw = (p, review) => '/api/fs/raw?path=' + encodeURIComponent(p) + (review ? '&review=1' : '');
 const AS_TOOLS = [['pin', 'comment', 'Comment: click anywhere on the page'], ['hl', 'pen', 'Highlight: select text, say what to change'],
   ['pen', 'brush', 'Draw'], ['arrow', 'arrow-up-right', 'Arrow'], ['box', 'br-rect', 'Box'], ['text', 'text', 'Text on the page']];
@@ -54,7 +55,7 @@ function artSide(path, title, ctx) {
   asPopClose();
   if (AS.draft) window.BTW?.close?.(); // the last page's new comment
   Object.assign(AS, { path, title: title || path.split('/').pop(), ctx, marks: [], base: [], cmt: '0', q: Promise.resolve(), watching: false, tool: '', y: 0, pending: false, mtime: '',
-    draft: null, threads: {}, tstate: {}, tsig: '', starting: new Set(), listing: false, tick: 0 });
+    draft: null, threads: {}, tstate: {}, tsig: '', starting: new Set(), listing: false, tick: 0, show: '' });
   window.BTW?.me?.().then((me) => { AS.me = me || 'Y'; asTool(); });
   el.hidden = false;
   document.body.classList.add('art-open');
@@ -105,7 +106,7 @@ async function asClick(e) {
   const t = e.target.closest('[data-tool]');
   if (t) { AS.tool = AS.tool === t.dataset.tool ? '' : t.dataset.tool; asTool(); return asHead(); }
   const mk = e.target.closest('[data-mark]');
-  if (mk) { $('#art-side .as-list').hidden = true; asHead(); return asPost({ op: 'show', id: mk.dataset.mark }); }
+  if (mk) { $('#art-side .as-list').hidden = true; asHead(); AS.show = mk.dataset.mark; return asPost({ op: 'show', id: mk.dataset.mark }); }
   const a = e.target.closest('[data-as]')?.dataset.as;
   if (a === 'close') return artSideClose();
   if (a === 'max' || a === 'min' || a === 'show') { asSize('', a === 'show' ? '' : document.body.classList.contains('art-' + a) ? '' : a); return asHead(); }
@@ -285,9 +286,16 @@ function asAt(r) {
   const o = asFrame()?.getBoundingClientRect(), n = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-1e5, Math.min(1e5, v)) : 0);
   return o && r && typeof r === 'object' ? new DOMRect(o.left + n(r.x), o.top + n(r.y), Math.max(0, n(r.width)), Math.max(0, n(r.height))) : null;
 }
-// someone is writing: in a box of the panel (the chat, a popover), or a popover's box holds words not sent yet. Then
-// what the page proposes waits for the owner: a page never takes a draft away.
-const asTyping = () => typingIn(document.activeElement) || [...document.querySelectorAll('.btw-pop .btw-in')].some((b) => b.value.trim());
+// asWords: a popover's box holds words of the owner's not sent yet (Ask's own question is the panel's): no page
+// proposal replaces it. asPageMay: the frame holds the focus (the owner's click, selection or drawing put it there:
+// review.js focuses it on each press) and no words wait. Only then may what the page proposes open a popover, which
+// takes the focus: with the focus anywhere else (the chat box, a popover, a button of the panel) it is ignored, so a
+// proposal never moves the owner's cursor nor takes a draft away. Limit: Chromium lets the page's own script focus
+// its frame without a gesture (window.focus(), a field's focus(); inert and the focus-without-user-activation
+// policy don't stop it, and the panel sees no pointer over a frame of another process), and keys then go to the
+// page itself; its proposals pass this check from then on.
+const asWords = () => [...document.querySelectorAll('.btw-pop .btw-in')].some((b) => b.value.trim() && b.value.trim() !== AS_ASK);
+const asPageMay = () => !!asFrame() && document.activeElement === asFrame() && !asWords();
 const asNewId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 // the new comment's popover closed or its mark was made: the page drops its draft pin, and a new version of the page
 // held back meanwhile comes in
@@ -297,20 +305,24 @@ function asDraftEnd(id) {
   asPost({ op: 'draft' });
   if (AS.pending) asReload();
 }
-// asCompose: the page proposed a new comment's place (raw, untrusted), with html (the element it is on) and rect.
-// The panel's popover opens there, empty, the owner's avatar beside the box (Ask: "Explain this passage." in it).
-// Enter makes the mark with the owner's words: in a Claude pane's chat its side thread starts with them, and the
-// thread's answers come back into that popover; elsewhere it goes to the chat.
+// asCompose: the page proposed a new comment's place (raw, untrusted), with html (the element it is on) and rect (where
+// the click, the selection or the drawing ended). Only while the page's frame holds the focus (asPageMay: the owner's
+// own press is in the page) does the panel's popover open there, taking the focus, empty, the owner's avatar beside
+// the box (Ask: "Explain this passage." in it), and only then does the page draw the draft pin ({op:'draft'}), so a
+// pin never waits for a popover that is not there. Enter makes the mark with the owner's words: in a Claude pane's chat its
+// side thread starts with them, and the thread's answers come back into that popover; elsewhere it goes to the chat.
 function asCompose(raw, html, rect) {
   const a = asAnchor(raw);
-  if (!a || asTyping()) return asPost({ op: 'draft', draft: AS.draft?.place || null }); // the page drew a draft there: back to ours
+  if (!a || !asPageMay()) return asPost({ op: 'draft', draft: AS.draft?.place || null }); // the page shows the draft being written, if any
   const { ask, ...place } = a, m = { id: asNewId(), at: new Date().toISOString(), ...place }, at = asAt(rect);
-  const h = typeof html === 'string' ? html.slice(0, 4000) : '', end = () => asDraftEnd(m.id);
+  const h = typeof html === 'string' ? html.slice(0, 4000) : '', end = () => asDraftEnd(m.id), path = AS.path;
   AS.draft = { id: m.id, place };
-  if (!asBtw()) return asPop({ draft: m, ask, at, onClose: end });
-  asPopClose();
-  const path = AS.path;
-  BTW.open({ anchor: asBtwAnchor(path, m), ctx: asBtwCtx(m.id), at, onChange: asThreadSeen, onClose: end, text: ask ? AS_ASK : '', start: (words) => asStartThread(path, m, words, h, ask) });
+  if (!asBtw()) asPop({ draft: m, ask, at, onClose: end });
+  else {
+    asPopClose();
+    BTW.open({ anchor: asBtwAnchor(path, m), ctx: asBtwCtx(m.id), at, onChange: asThreadSeen, onClose: end, text: ask ? AS_ASK : '', start: (words) => asStartThread(path, m, words, h, ask) });
+  }
+  asPost({ op: 'draft', draft: place });
 }
 // asMake: the owner's words make the new mark m (again after a thread that couldn't start: the same mark, their new
 // words), saved and shown at once. ask: it came from Ask, and kept its question. Returns the mark.
@@ -498,11 +510,13 @@ const asBtwAnchor = (path, m) => ({ path: asFull(path), kind: 'mark', markId: m.
 // whether it went, which the popover shows)
 const asBtwCtx = (id) => ({ key: AS.ctx?.key, session: AS.ctx?.session, pane: AS.ctx?.pane, send: (t) => asSendThread(id, t) });
 
-// a pin was clicked (review.js 'open', with its rect in the page's viewport): its popover there. A side thread's is
-// btw.js's; any other mark's is asPop.
+// a pin was clicked (review.js 'open', with its rect in the page's viewport): its popover there, when the click put
+// the focus in the page, or for the mark the panel's list asked for. A side thread's is btw.js's; any other mark's is
+// asPop.
 function asOpenMark(id, r) {
-  const m = typeof id === 'string' && AS.marks.find((x) => x.id === id);
-  if (!m || asTyping()) return;
+  const m = typeof id === 'string' && AS.marks.find((x) => x.id === id), asked = !!m && AS.show === id;
+  if (!m || !(asked ? !asWords() : asPageMay())) return;
+  if (asked) AS.show = '';
   const at = asAt(r);
   if (m.thread && window.BTW) {
     const t = AS.threads[m.thread];

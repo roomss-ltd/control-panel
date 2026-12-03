@@ -63,7 +63,8 @@ function artside(kind) {
     return el;
   };
   const $ = (sel, root) => (root ? root.q?.[sel] : { '#art-side .as-f': frame, '#art-side .as-list': ui.list, '#art-side': box }[sel]) ?? null;
-  const doc = { createElement: fake, addEventListener() {}, body: { append: (el) => sinks.push(['popover', el]) }, activeElement: null, querySelectorAll: () => [] };
+  // the focus is in the page's frame: the owner's click went there (the guard test moves it)
+  const doc = { createElement: fake, addEventListener() {}, body: { append: (el) => sinks.push(['popover', el]) }, activeElement: frame, querySelectorAll: () => [] };
   const BTW = { open: (o) => sinks.push(['popover', o]), close() {}, me: async () => 'OW',
     start: async (anchor, text, c, context) => { sinks.push(['thread', { anchor, text, context }]); return { id: 't1', state: 'running', anchor }; } };
   const ctx = vm.createContext({ addEventListener: (t, f) => t === 'message' && handlers.push(f), $, document: doc, esc: lib.esc, ic: () => '', toast() {},
@@ -78,7 +79,7 @@ function artside(kind) {
     asHead = () => {}; asList = () => {}; asLoad = () => {}; asSave = async () => { sinks.push(['save']); };`, Object.assign(ctx, { sinks }));
   const post = (data, source = frame.contentWindow) => handlers[0]({ source, data: { type: 'cp-comments', ...data } });
   const of = (k) => sinks.filter((x) => x[0] === k).map((x) => x[1]);
-  return { post, sinks, of, ui, doc, timers, run: (code) => vm.runInContext(code, ctx) };
+  return { post, sinks, of, ui, doc, frame, timers, run: (code) => vm.runInContext(code, ctx) };
 }
 // everything a page's script could post, review.js's old messages (a save with words, a reply) and new ones alike
 const FORGED = [
@@ -115,7 +116,9 @@ test('artifact panel: a page\'s anchor opens an empty popover at the place, and 
   assert.ok(!o.anchor.label.includes('\n') && o.anchor.label.length <= 90, o.anchor.label);
   nothingSent(t);
   assert.strictEqual(t.run('AS.marks.length'), 0);
-  assert.ok(!t.of('page').some((m) => m.op === 'draft')); // the page's draft pin stays while the owner writes
+  // the popover first, then the page draws the draft pin there (a pin never waits for a popover that is not there)
+  assert.deepStrictEqual(t.sinks.filter((x) => x[0] === 'popover' || x[1]?.op === 'draft').map((x) => x[0]), ['popover', 'page']);
+  assert.deepStrictEqual(t.of('page').filter((m) => m.op === 'draft').map((m) => [m.draft.y, 'text' in m.draft]), [[300, false]]);
   // the owner types and presses Enter (btw.js calls start with their words): the mark and its thread
   const th = await o.start('Why 15 percent?');
   assert.strictEqual(th.id, 't1');
@@ -151,18 +154,42 @@ test('artifact panel: a page\'s anchor opens an empty popover at the place, and 
   assert.strictEqual(a.run('AS.marks')[0].done, true);
 });
 
-test('artifact panel: a page can\'t take the owner\'s draft away, nor open a popover while they type', () => {
+test('artifact panel: a page opens a popover only while it holds the focus; a panel field keeps the focus and its draft', () => {
   const t = artside('pane');
-  t.post({ op: 'anchor', anchor: { kind: 'pin', x: 0.25, y: 50 }, rect: {} });
-  t.doc.activeElement = { typing: true }; // the owner is writing in that popover (or the chat)
-  t.post({ op: 'anchor', anchor: { kind: 'pin', x: 0.75, y: 900 }, rect: {} });
+  const drafts = () => t.of('page').filter((m) => m.op === 'draft').map((m) => m.draft && [m.draft.x, m.draft.y]);
+  const chat = { typing: true, value: 'my draft for the main chat' };
   t.run(`AS.marks.push({ id: 'm1', kind: 'pin', x: 0.5, y: 10, target: 'h1', text: 'mine' })`);
+  for (const where of [chat, {}]) { // the chat box (typing or not), or the body after a click on a panel button
+    t.doc.activeElement = where;
+    t.post({ op: 'anchor', anchor: { kind: 'pin', x: 0.25, y: 50 }, rect: {} });
+    t.post({ op: 'anchor', anchor: { kind: 'box', x: 0.5, y: 5, pts: [[0.1, 1], [0.9, 9]] }, rect: {} });
+    t.post({ op: 'open', id: 'm1', rect: {} });
+  }
+  assert.deepStrictEqual(t.of('popover'), []); // nothing opened, so nothing took the focus
+  assert.strictEqual(chat.value, 'my draft for the main chat');
+  assert.deepStrictEqual(drafts(), [null, null, null, null]); // and the page draws no draft pin
+  t.doc.activeElement = t.frame; // the owner's click went into the page: its popover opens (btw.js focuses its box)
+  t.post({ op: 'anchor', anchor: { kind: 'pin', x: 0.5, y: 70 }, rect: {} });
+  assert.strictEqual(t.of('popover').length, 1);
+  assert.deepStrictEqual(drafts().at(-1), [0.5, 70]);
+  // a popover's box holding the owner's words is never replaced from the page; Ask's question is the panel's
+  const box = { value: ' half a comment ' };
+  t.doc.querySelectorAll = (sel) => (sel === '.btw-pop .btw-in' ? [box] : []);
+  t.post({ op: 'anchor', anchor: { kind: 'pin', x: 0.5, y: 80 }, rect: {} });
   t.post({ op: 'open', id: 'm1', rect: {} });
   assert.strictEqual(t.of('popover').length, 1);
-  assert.deepStrictEqual(t.of('page').filter((m) => m.op === 'draft').map((m) => [m.draft.x, m.draft.y]), [[0.25, 50]]); // its pin put back
-  t.doc.activeElement = null; // a click in the page: the frame has the focus, and the pin opens
-  t.post({ op: 'open', id: 'm1', rect: {} });
+  assert.deepStrictEqual(drafts().at(-1), [0.5, 70]); // the draft being written stays the page's pin
+  box.value = 'Explain this passage.';
+  t.post({ op: 'anchor', anchor: { kind: 'pin', x: 0.5, y: 90 }, rect: {} });
   assert.strictEqual(t.of('popover').length, 2);
+  // the panel's own list asks the page to show m1: that one mark's popover opens with the focus in the panel, once
+  box.value = '';
+  t.doc.activeElement = chat;
+  t.run(`asClick({ target: { closest: (s) => (s === '[data-mark]' ? { dataset: { mark: 'm1' } } : null) } })`);
+  assert.deepStrictEqual({ ...t.of('page').at(-1) }, { type: 'cp-comments', op: 'show', id: 'm1' });
+  t.post({ op: 'open', id: 'm1', rect: {} });
+  t.post({ op: 'open', id: 'm1', rect: {} });
+  assert.strictEqual(t.of('popover').length, 3);
   nothingSent(t);
 });
 
