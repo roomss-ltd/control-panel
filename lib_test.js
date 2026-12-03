@@ -202,6 +202,14 @@ test('mainDir shows a worktree as its repo', () => {
   assert.strictEqual(mainDir('~/notes/.worktrees-old'), '~/notes/.worktrees-old');
 });
 
+const { normPath } = require('./web/lib.js');
+test('normPath resolves . and .. but never climbs above the first segment', () => {
+  assert.strictEqual(normPath('~/tmp/x/../../etc/'), '~/etc/');
+  assert.strictEqual(normPath('/srv/./repo/../app/a.md'), '/srv/app/a.md');
+  assert.strictEqual(normPath('/../etc'), '/../etc');
+  assert.strictEqual(normPath('docs/../../x'), 'docs/../../x');
+});
+
 const { effShellPath, effShellGeom, effCenter, effPlateau, EFF } = require('./web/lib.js');
 test('the effort slider shell: a pill at rest, a shoulder that follows the thumb and tilts onto the caps', () => {
   assert.strictEqual(effShellPath(effCenter(2, 5), 0, effPlateau(64)), 'M16 20H208A16 16 0 0 1 208 52H16A16 16 0 0 1 16 20Z', 'at rest it is the plain pill');

@@ -459,6 +459,11 @@ function fitScreen(lines, rows, cols) {
 // mainDir shows a worktree (under .worktrees, or Claude Code's .claude/worktrees) as the repo it belongs to.
 const mainDir = (p) => String(p || '').replace(/\/\.(?:claude\/)?worktrees\/.*$/, '');
 
+// normPath resolves a path's . and .. segments as written (~/tmp/x/../../etc is ~/etc), so the folder a card or the
+// viewer shows is the one read. It never climbs above the first segment (/, ~ or a relative path's first folder):
+// a .. there stays.
+const normPath = (p) => p.split('/').reduce((o, s) => (s === '..' && o.length > 1 && o.at(-1) !== '..' ? o.pop() : s !== '.' && o.push(s), o), []).join('/');
+
 // splitUploads pulls chat image paths (/…/uploads/<stamp>-<hex>.<ext>, as the panel names them) out of a
 // sent message, so the bubble shows the pictures instead of the paths: wherever they sit (queued messages arrive
 // merged, a path glued to the text before it), once each, with Claude Code's own marks for the images it attached
@@ -537,4 +542,4 @@ function termPurpose(panes) {
   return ['', ''];
 }
 
-if (typeof module === 'object') module.exports = { keepOrder, ansiSegments, md, mdInline, esc, PALETTE, keyBytes, ctrlChar, b64utf8, splitUploads, hl, splitTurns, scrolledOff, pendingQueue, termLineKind, mainDir, EFF, effCenter, effPlateau, effShellGeom, effShellPath, clampN, easeOut3, stillPending, fitScreen, groupNotes, ddMatch, sessionSlug, termKind, askOf, termState, termPurpose };
+if (typeof module === 'object') module.exports = { keepOrder, ansiSegments, md, mdInline, esc, PALETTE, keyBytes, ctrlChar, b64utf8, splitUploads, hl, splitTurns, scrolledOff, pendingQueue, termLineKind, mainDir, EFF, effCenter, effPlateau, effShellGeom, effShellPath, clampN, easeOut3, stillPending, fitScreen, groupNotes, ddMatch, sessionSlug, termKind, askOf, termState, termPurpose, normPath };

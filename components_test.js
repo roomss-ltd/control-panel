@@ -340,7 +340,7 @@ test('comp-file: a relative path resolves against the chat\'s repository at moun
   const saved = { fetch: globalThis.fetch };
   globalThis.window = { CPC, CPC_PARTS: [] }; // the registry's resolver, and a queue of its own (the gate below draws without it)
   Object.assign(globalThis, { FM_KIND: { pdf: 'pdf' }, extOf: (p) => p.split('.').pop(), KIND: [], fxBadge: () => '', tilde: (p) => p, ic: () => '',
-    fmRaw: (p) => '/api/fs/raw?path=' + encodeURIComponent(p), $: (sel, c) => c.sz,
+    fmRaw: (p) => '/api/fs/raw?path=' + encodeURIComponent(p), normPath: lib.normPath, $: (sel, c) => c.sz,
     document: { createElement: () => ({ set innerHTML(h) { this.content = { html: h }; } }) } }); // a template; no createRange
   require('./web/parts/comp-file.js');
   const file = new Map(globalThis.window.CPC_PARTS).get('file');

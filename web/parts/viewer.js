@@ -15,8 +15,7 @@
   // a chat's path, absolute: ~/ against the panel's home (the server resolves it too), relative against the
   // repository the chat works in (with none known it stays relative, and the read fails: never one from /), and its
   // .. resolved, so the folder shown is the one read
-  const norm = (p) => p.split('/').reduce((o, s) => (s === '..' && o.length > 1 && o.at(-1) !== '..' ? o.pop() : s !== '.' && o.push(s), o), []).join('/');
-  const abs = (p, cwd) => norm(/^~\//.test(p) && window.cpHome ? window.cpHome + p.slice(1)
+  const abs = (p, cwd) => normPath(/^~\//.test(p) && window.cpHome ? window.cpHome + p.slice(1)
     : p.startsWith('/') || p.startsWith('~') || !(cwd || D.root) ? p : (cwd || D.root) + '/' + p);
   // text and code: what fmView1 would open as text (its kind is a guess, the bytes decide); OpenDocument
   // text and slides are zips with no viewer, so fmView1's card offers them to download

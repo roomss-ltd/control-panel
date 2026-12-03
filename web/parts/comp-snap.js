@@ -7,7 +7,6 @@
 // sets height=). Header: Open beside chat (the artefact panel, with comments), Copy HTML, Full screen.
 {
   const DIR = '~/.cache/control-panel/snaps';
-  const raw = (p) => '/api/fs/raw?path=' + encodeURIComponent(p);
   // The height reporter. It goes after a leading <!DOCTYPE …> (a script before it would put the page in quirks mode),
   // else first. It measures the content: the lowest of the body's children (with their own bottom margin) and loose
   // text, fixed ones skipped, then the body's padding, border and margin under it. Never the body's own box: a body
@@ -70,7 +69,7 @@
     const h = +e.data.h;
     if (f && h > 0) f.style.height = Math.min(1200, Math.max(40, Math.ceil(h))) + 'px';
   };
-  const frame = (path, title) => `<iframe class="snap-f" sandbox="allow-scripts allow-popups" src="${esc(raw(path))}" title="${esc(title)}"></iframe>`;
+  const frame = (path, title) => `<iframe class="snap-f" sandbox="allow-scripts allow-popups" src="${esc(fmRaw(path))}" title="${esc(title)}"></iframe>`;
   function full(path, title) {
     const o = document.createElement('div');
     o.className = 'snap-full';
