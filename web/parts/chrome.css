@@ -1,5 +1,5 @@
-/* chrome (docs/chrome.md): the J.A.R.V.I.S mark without a tile, and each page's and chat's header as a flat strip of the
-   page instead of a floating pill. Loaded after app.css (web/parts/), so a rule here wins over app.css at equal
+/* chrome (docs/chrome.md): the J.A.R.V.I.S mark without a tile, and each page's and chat's header as a flat strip of
+   the page instead of a floating pill. Loaded after app.css (web/parts/), so a rule here wins over app.css at equal
    specificity: each override below repeats the selector it beats. */
 
 /* J.A.R.V.I.S's mark is only its two eyes (web/eyetracker.js): no tile under it in any state (current page, hover).

@@ -154,12 +154,13 @@ threads' Claude Code hook, [docs/btw.md](docs/btw.md)). Defaults are for a user 
 | `-compact-sessions` | empty (all) | Regexp of zellij sessions whose agents the context compactor may type into. |
 
 Environment variables the panel reads: `CP_NO_BACKGROUND_MODELS=1` (no background `claude -p` runs),
-`CP_NO_AGENT_WATCH=1` (do not install the agent-browser wrapper), `CP_CLAUDE_CMD` (the command the New session
-dialog's "Claude Multi" types into a new pane to start Claude Code, and with `--resume <session id>` to resume it;
-default `claude`), `DOCKER_HOST` (a `unix://` socket for the chats' Docker stack; default
-`/var/run/docker.sock`), `ZELLIJ_SOCKET_DIR` and `XDG_RUNTIME_DIR` (where zellij keeps its session sockets, read
-as zellij reads them, else under `$TMPDIR`), and for debugging `BR_DEBUG` and `BR_NOCAP`. `panel.env` is sourced
-by the run scripts, so `export` them there. Where state lives: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#state-on-disk).
+`CP_NO_AGENT_WATCH=1` (do not install the agent-browser wrapper), `CP_CLAUDE_CMD` (the command the New session dialog's
+"Claude Multi" types into a new pane to start Claude Code, and with `--resume <session id>` to resume it; default
+`claude`), `DOCKER_HOST` (a `unix://` socket for the chats' Docker stack; default `/var/run/docker.sock`),
+`XDG_RUNTIME_DIR` (zellij keeps its session sockets in `$XDG_RUNTIME_DIR/zellij`, else under `$TMPDIR`; do not set
+`ZELLIJ_SOCKET_DIR`, which the panel's own zellij calls drop), and for debugging `BR_DEBUG` and `BR_NOCAP`. `panel.env`
+is sourced by the run scripts, so `export` them there. Where state lives:
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#state-on-disk).
 
 ## Testing
 

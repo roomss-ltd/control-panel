@@ -13,9 +13,9 @@
   };
   const icon = (name) => (/^[a-z0-9-]{1,40}$/.test(name) ? ic(name) : ''); // a model-chosen name goes into an href
   const http = (u) => /^https?:\/\//.test(u);
-  // target(t): t when it is an open target the registry knows (docs/registry.md, open targets), else null. Model data reaches
-  // data-cpc-open only through here: a url must be http(s) or the panel's own /hermes/, never javascript:, data: or
-  // //host. The same rule is each spec's pattern, but a part must stay safe even when handed unvalidated data.
+  // target(t): t when it is an open target the registry knows (docs/registry.md, open targets), else null. Model data
+  // reaches data-cpc-open only through here: a url must be http(s) or the panel's own /hermes/, never javascript:,
+  // data: or //host. The same rule is each spec's pattern, but a part must stay safe even when handed unvalidated data.
   // A /hermes/ url carries no dot-dot (nor an encoded one): the browser would resolve /hermes/../api/… to any route.
   const target = (t) => (typeof t === 'string' && /^((pane|file|page|control):|url:(https?:\/\/|\/hermes\/(?!.*(\.\.|%2[eE])))|(res|ci|term|files|browser|ai)$)/.test(t) ? t : null);
 

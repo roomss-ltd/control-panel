@@ -882,7 +882,7 @@ function viewRes(r) {
   return tiles + limitCard +
     `<div class="cols stretch"><div>${sec('Memory', '', '', 'ram')}${memCard}</div>` +
     `<div>${sec('Cores', `${cores.length} × logical`, ciSeg, 'microchip')}<div class="card fill"><div class="cores">${coreGrid}</div></div>${ciNote}</div></div>` +
-    `<div class="res-split"><div>${sec('Processes', 'grouped by app, agent pane or CI runner', chips, 'activity')}
+    `<div class="res-split"><div>${sec('Processes', 'grouped by app or agent pane', chips, 'activity')}
       <div class="card flush"><div class="ptable" data-flip><div class="phead"><div>App</div><div class="r">CPU</div><div class="r">RAM</div><div class="r hide-sm">Disk I/O</div><div class="r hide-sm">Conns</div></div>${rows}</div></div>
       <div class="note">CPU is % of one core. Per-process bandwidth needs root, so network shows open connections instead.</div></div>` +
     `<div class="res-side"><div>${sec('Memory, last hour', 'every 10 s', '', 'history')}${hour}</div>` +

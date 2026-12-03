@@ -88,7 +88,7 @@ test('a chart without datasets (venn fields on a line) throws for the error card
   assert.throws(() => chartConfig({ type: 'line', sets: [] }), /needs "datasets"/);
 });
 
-test('each of the nine specs parses and has the DESIGN 2.3 fields', () => {
+test('each of the nine specs parses and has every spec field', () => {
   for (const n of NAMES) {
     const s = spec(n);
     assert.strictEqual(s.name, n);
