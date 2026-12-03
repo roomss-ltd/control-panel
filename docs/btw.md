@@ -125,15 +125,19 @@ Threads start from the two review surfaces beside a **Claude pane's** chat: only
     (`anchor.around`). The editor runs in the panel itself (no frame), so nothing a file holds can post to it. Lines too
     long for a 64 KB message are named instead.
   - Edit's context adds "Edit only lines a-b of the file, as the owner asks below. Change nothing else." and arms
-    the editor's merge view, so the thread's change shows there to accept or reject. Its popover opens above the lines, clear of the diff, and
-    under the editor's bar with Accept and Reject; with no room there (a phone, lines near the top) it sits at the
-    foot of the screen.
+    the editor's merge view, so the thread's change shows there to accept or reject. Its popover follows the lines as
+    the editor scrolls; once the change shows, it goes under the lines and the whole change, else beside them (over
+    the chat), else above them, never over the diff or the editor's bar with Accept and Reject; with no room anywhere
+    (a phone) it sits at the foot of the screen.
   - Comment opens the popover to write the first message in.
   - Only the first turn of an Edit thread arms the merge view. A file change from an Ask or Comment thread, or from
     a later turn of an Edit thread, reloads in the editor like any other change on disk: in place when there are no
     unsaved edits, with the conflict bar when there are.
-  - A dot in its own column left of the line numbers marks each of this pane's threads at its first line (the newest
-    one per line), coloured as the pins are; a click opens its popover under those lines.
+  - A dot in its own column left of the line numbers marks this pane's threads at their first line, coloured as the
+    pins are (by the newest one there), with their number when several share the line; a click opens the newest's
+    popover by those lines, and each further click the next one's. The editor maps each thread's lines through every
+    change to the text while it is open (typing, a reload, an edit: CodeMirror's `ChangeSet.mapPos`), so the markers
+    and the popover move with the code.
 - **J.A.R.V.I.S** (Main), and a pane without Claude, have no threads. A comment on an artefact is written in the
   panel's own popover (`asPop`, drawn as btw.js's), and Enter makes the mark and sends it to that chat at once; the
   agent answers in `comments.json`, and its replies show in the same popover, where the owner replies, resolves or
@@ -187,9 +191,12 @@ messages (Retry is not one). A `clientId` (`[A-Za-z0-9_-]{1,64}`) makes a retrie
 
 ## The popover (`web/parts/btw.js`)
 
-`BTW.open({id | thread, anchor, context, ctx, at, below, onChange, start, text, onClose})` opens the popover at a `DOMRect`, kept inside
+`BTW.open({id | thread, anchor, context, ctx, at, below, beside, onChange, start, text, onClose})` opens the popover at a `DOMRect`, kept inside
 the viewport: under it, else above it but never over `below` (an element to leave clear, such as the code editor's
-bar), else at the foot of the view. On a phone (640 px wide or less) it is a bottom sheet. It reads as a Figma
+bar), else beside it (right, else left), else at the foot of the view. `beside: true` tries beside before above (the
+code editor: above the lines is more code). `at` may be a function, `at(thread)`, read each time the popover is
+placed, so it follows what it is about; `BTW.place()` places the open popover again (the code editor calls it when
+it scrolls or its layout changes). On a phone (640 px wide or less) it is a bottom sheet. It reads as a Figma
 comment thread:
 
 - **Header:** the anchor in one muted line (its `label`, else `path:L3-8` or the quote), then **Resolve** (a check
@@ -250,8 +257,8 @@ drops the marker.
 - **On a phone an Edit's diff can sit under its popover.** The screen is too short for both the popover and the
   lines with their diff, so the popover sits at the foot of the screen, clear of Accept and Reject; close it to see
   the whole diff.
-- **A gutter marker stays on the line its thread started on.** Lines added or removed above it move the code, not
-  the marker.
+- **A gutter marker follows its lines only while the editor is open.** A thread keeps the line numbers it started
+  on; lines added or removed above them while no editor had the file open leave its marker on the old numbers.
 - **A threaded mark goes with its thread.** ⋯ → Delete thread removes both; not while a turn runs (409: wait for the
   reply). A mark deleted another way (by hand in `comments.json`) leaves its thread in `btw.json` and the digest.
 - **A link to a thread opens it over its chat, not at its pin.** The artefact panel is not reopened for it.

@@ -404,6 +404,7 @@ let RICH_LOCAL;
       if (hit && !hit.isConnected) { remember(ks[i], hit); fig.replaceWith(hit); return; }
       mount(fig, ks[i], ctx);
     });
+    W.CODE?.link?.(root, ctx); // inline code that names a file of the chat's repository opens it (code.js)
   }
   async function mount(fig, key, ctx) {
     const name = fig.dataset.cpc, spec = SPECS.get(name), impl = PARTS.get(name);

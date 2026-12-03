@@ -47,7 +47,9 @@ button that empties `host`; a host that must go too (the side panel's tab, a spl
   shows as a unified merge view (`@codemirror/merge`): red is what the file was, green what it is now. Accept
   keeps it; Reject writes the old text back with the version check (line ends and BOM as they were). While the
   edit is under review the editor is read-only, so Reject can never throw away typing; Edit is off until it is
-  accepted or rejected.
+  accepted or rejected. The cursor goes to the change's first line, and the editor scrolls only when the change
+  (its old lines and its new ones) is not all on screen, and then only as far as it takes to show it: lines already
+  in view stay where they are.
 - **Display.** Tabs and indentation as in the file (Enter and Tab indent the way the file does: tabs, or its
   2, 4 or 8 spaces; this is `CM.editor`'s opt-in `detectIndent`, so the Files editor indents as before), no soft
   wrap, line numbers, folding, search (⌘F), bracket matching, and the minimap: the file
@@ -86,8 +88,10 @@ Ask and Edit show when the editor has a chat to send to (`ctx.send`) and, in a C
 because there they start side threads. Every action goes through one function,
 `CODE.ask(kind, anchor, text, ctx, at, bar)`, with `kind` `ask`, `edit` or `comment`, `anchor` `{path, from, to,
 quote, caret, around}` (`caret`: nothing was selected, from and to are the caret's line) (whole lines; `around` is `{from, text}`, the selection with up to 20 lines on each side, which a side
-thread gets as context: [btw.md](btw.md)), `at` the selection's `DOMRect` (where `BTW.open` puts the comment's
-popover) and `bar` the editor's bar, which the popover never covers. In a Claude pane, Ask, Edit and Comment all start btw threads (see [btw.md](btw.md) § Where
+thread gets as context: [btw.md](btw.md)), `at` where `BTW.open` puts the thread's popover (the editor's `at(thread)`:
+the lines, wherever they have moved, and while an edit is under review the lines and the whole change; it is read
+again whenever the editor scrolls or its layout changes, so the popover follows the code) and `bar` the editor's
+bar, which the popover never covers. In a Claude pane, Ask, Edit and Comment all start btw threads (see [btw.md](btw.md) § Where
 threads start); elsewhere Ask and Edit go to the chat as messages. The editor still arms the merge view for an Edit,
 whoever carries it out.
 
@@ -110,6 +114,21 @@ and reads it again when the file changes while the card is on screen (every 2 s,
 editor** opens the file at the span's first line as a code tab of the side panel (`cpOpenFile`, `web/parts/viewer.js`;
 in a split-view tile, the tile's preview pane), or in an overlay when that is not on the page. A file already open
 in a tab is focused and moved to that line. A file that cannot be read becomes the registry's error card.
+
+The card keeps the lines it first read. When the file changes, it finds them again, the nearest place they all
+still are (`CODE.find`), so lines added or removed above move the card with its code: the label, the line numbers
+and the line Open in editor goes to follow. When they are no longer there whole (the span itself was edited), it
+shows what is now at the old place, under the note "These lines changed since this reply."
+
+## File references in a chat
+
+In a chat with a repository (a pane's, `ctx.cwd`), inline code that names one of its files becomes a link to it:
+`relative/path.ext`, `path.ext:12` or `path.ext:12-20` (`codeRef`; not an absolute or `~/` path, nor one that climbs
+out with `..`). A click, or Enter, opens the editor at that line (the registry's `file:` target, `cpOpenFile`).
+`CODE.link(root, ctx)` does it after every paint (the registry's `enhance` calls it). Whether the file is there is
+asked once per path (`HEAD /api/fs/raw`, cached; a no is asked again after a minute, as the agent may have made the
+file since) and never waited for: the code turns into a link when the answer comes. The browser logs the 404 of each
+name that is not a file as a console error of its own.
 
 The spec's examples name files of this repository (`web/app.js`, `go.mod`), relative to it as a real block would
 be. So `CPC.gallery` draws them in a drawer whose pane works in a control-panel checkout; in J.A.R.V.I.S (no
