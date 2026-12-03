@@ -56,22 +56,24 @@
     return out;
   }
 
-  // rowHTML draws one row: state, label (a link when GitHub has a page for it), start, duration and its bar on
-  // the axis [t0, t1]. A running row's duration carries its start, so the ticker can count it up.
+  // rowHTML draws one row: state, label, a link icon when it has a page (on GitHub), start, duration and its bar
+  // on the axis [t0, t1]. The link is its own small target, so a tap or Enter on the label opens the row instead.
+  // A running row's duration carries its start, so the ticker can count it up.
   function rowHTML(r, t0, t1, now) {
     const busy = r.state === 'run' || (r.state === 'wait' && r.start);
     const end = r.end || (busy ? now : NaN);
-    const name = r.url && /^https:\/\//.test(r.url) ? `<a href="${esc(r.url)}" target="_blank" rel="noopener">${esc(r.label)}</a>` : esc(r.label);
+    const go = r.url && /^https:\/\//.test(r.url)
+      ? `<a class="pl-go" href="${esc(r.url)}" target="_blank" rel="noopener" title="Open in a new tab" aria-label="Open ${esc(r.label)} in a new tab">${svg('arrow-up-right')}</a>` : '';
     let bar = '';
     if (!r.nobar && r.start && end >= r.start && t1 > t0) {
       const l = ((r.start - t0) / (t1 - t0)) * 100, w = ((end - r.start) / (t1 - t0)) * 100;
       bar = `<i style="left:${l.toFixed(2)}%;width:${Math.max(w, 0.4).toFixed(2)}%"></i>`;
     }
     const tick = busy && !r.end && r.start ? ` data-pl-since="${r.start}"` : '';
-    const attrs = r.kids ? ` data-pl-row="${esc(r.id)}" role="button" tabindex="0" aria-expanded="${r.open}"` : '';
+    const attrs = (r.id ? ` data-pl-row="${esc(r.id)}"` : '') + (r.kids ? ` role="button" tabindex="0" aria-expanded="${r.open}"` : '');
     return `<div class="pl-row pl-d${r.depth} pl-${esc(r.state)}${r.kids ? ' pl-kids' : ''}${r.open ? ' pl-open' : ''}"${attrs}>` +
       `<span class="pl-lab"><span class="pl-car">${r.kids ? svg('angle-right') : ''}</span><span class="pl-st" title="${WORD[r.state] || ''}">${stateIcon(r.state)}</span>` +
-      `<span class="pl-name">${name}</span>${r.sub ? `<span class="pl-sub">${esc(r.sub)}</span>` : ''}</span>` +
+      `<span class="pl-name">${esc(r.label)}</span>${go}${r.sub ? `<span class="pl-sub">${esc(r.sub)}</span>` : ''}</span>` +
       `<span class="pl-t"${r.start ? ` title="${esc(clock(r.start, true))}"` : ''}>${r.start ? esc(hms(r.start)) : ''}</span>` +
       `<span class="pl-du"${tick}>${r.start && end >= r.start ? dur(end - r.start) : ''}</span>` +
       `<span class="pl-bar">${bar}</span></div>` +
@@ -112,10 +114,15 @@
     el.querySelector('.pl-meta').innerHTML = (WORD[k] + (started ? ` · started ${esc(clock(t0))} · ` +
       `<span${card.live ? ` data-pl-since="${t0}"` : ''}>${dur(t1 - t0)}</span>` : ' · nothing has started yet'));
     const axis = started ? `<b>${esc(hms(t0))}</b><b>${card.live ? 'now' : esc(hms(t1))}</b>` : '';
-    const focus = document.activeElement?.closest?.('[data-pl-row]')?.dataset.plRow;
+    // keep the focus on the same row, or on its link, across the redraw
+    const a = document.activeElement, fr = el.contains(a) && a.closest('[data-pl-row]');
+    const focus = fr && { id: fr.dataset.plRow, link: a.matches('a') };
     el.querySelector('.pl-b').innerHTML = `<div class="pl-row pl-axis"><span>Stage</span><span class="pl-t">Start</span><span class="pl-du">Took</span><span class="pl-bar">${axis}</span></div>` +
       list.map((r) => rowHTML(r, t0, t1, now)).join('');
-    if (focus) el.querySelector(`[data-pl-row="${CSS.escape(focus)}"]`)?.focus();
+    if (focus) {
+      const row = el.querySelector(`[data-pl-row="${CSS.escape(focus.id)}"]`);
+      (focus.link ? row?.querySelector('a') : row)?.focus();
+    }
     // count the running durations up every second, only while something runs
     if (card.live && !st.tick) st.tick = setInterval(() => { if (el.isConnected && !document.hidden) tickNow(el); }, 1000);
     if (!card.live && st.tick) { clearInterval(st.tick); st.tick = 0; }
@@ -168,13 +175,15 @@
       el.innerHTML = '<div class="pl"><div class="pl-h"><span class="pl-orb"></span><div class="pl-ht"><div class="pl-title"></div>' +
         '<div class="pl-meta">Reading the pipeline…</div></div></div><div class="pl-warn" hidden></div><div class="pl-b"></div></div>';
       el.querySelector('.pl-title').textContent = data.title || 'Deploy pipeline';
+      // a row with children opens on a click or Enter; its link icon keeps the browser's own behaviour
       el.addEventListener('click', (e) => {
-        const row = e.target.closest('[data-pl-row]');
+        const row = e.target.closest('.pl-kids');
         if (row && !e.target.closest('a') && el.contains(row)) toggle(el, row);
       });
       el.addEventListener('keydown', (e) => {
-        const row = e.target.closest?.('[data-pl-row]');
-        if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(el, row); }
+        if (e.target.closest?.('a')) return;
+        const row = e.target.closest?.('.pl-kids');
+        if (row && el.contains(row) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(el, row); }
       });
       poll(el, data, ctx);
     },

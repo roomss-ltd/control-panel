@@ -26,15 +26,17 @@ var pipelineTestRoutes = map[string]string{
 	pipelineTestAPI + "commits/0123456": "commit.json",
 	pipelineTestAPI + "actions/runs?head_sha=" + pipelineTestSha + "&per_page=50&branch=stage":     "sha_runs.json",
 	pipelineTestAPI + "actions/runs?head_sha=fedcba9876543210fedcba9876543210fedcba98&per_page=50": "sha_progress.json",
-	pipelineTestAPI + "actions/runs/101/jobs?per_page=100":                                         "jobs_101.json",
-	pipelineTestAPI + "actions/runs/102/jobs?per_page=100":                                         "jobs_102.json",
-	pipelineTestAPI + "actions/runs/201":                                                           "run_201.json",
-	pipelineTestAPI + "actions/runs/201/jobs?per_page=100":                                         "jobs_small.json",
-	pipelineTestAPI + "actions/runs/301":                                                           "run_301.json",
-	pipelineTestAPI + "actions/runs/301/jobs?per_page=100":                                         "jobs_301.json",
-	pipelineTestAPI + "actions/workflows?per_page=100":                                             "workflows.json",
-	pipelineTestAPI + "actions/workflows/release-production.yml/runs?per_page=10&branch=main":      "wf_runs.json",
-	pipelineTestAPI + "actions/runs/403/jobs?per_page=100":                                         "jobs_small.json",
+	pipelineTestAPI + "actions/runs/101":                                                      "run_101.json",
+	pipelineTestAPI + "actions/runs/101/jobs?per_page=100":                                    "jobs_101.json",
+	pipelineTestAPI + "actions/runs/102":                                                      "run_102.json",
+	pipelineTestAPI + "actions/runs/102/jobs?per_page=100":                                    "jobs_102.json",
+	pipelineTestAPI + "actions/runs/201":                                                      "run_201.json",
+	pipelineTestAPI + "actions/runs/201/jobs?per_page=100":                                    "jobs_small.json",
+	pipelineTestAPI + "actions/runs/301":                                                      "run_301.json",
+	pipelineTestAPI + "actions/runs/301/jobs?per_page=100":                                    "jobs_301.json",
+	pipelineTestAPI + "actions/workflows?per_page=100":                                        "workflows.json",
+	pipelineTestAPI + "actions/workflows/release-production.yml/runs?per_page=10&branch=main": "wf_runs.json",
+	pipelineTestAPI + "actions/runs/403/jobs?per_page=100":                                    "jobs_small.json",
 }
 
 // pipelineFake answers pipelineGH from pipelineTestRoutes (anything else is GitHub's 404) and returns the paths
@@ -57,7 +59,7 @@ func pipelineFake(t *testing.T) *[]string {
 
 // pipelineTestResolver is a resolver whose clock reads *now.
 func pipelineTestResolver(now *time.Time) *pipelineResolver {
-	r := newPipelineResolver()
+	r := pipelineNewResolver()
 	r.now = func() time.Time { return *now }
 	return r
 }
@@ -187,10 +189,15 @@ func TestPipelineManualStages(t *testing.T) {
 		`{"stages":[{"label":"x","repo":"example-org/example-repo; rm","run":5}]}`,
 		`{"stages":[{"label":"x","startedAt":"yesterday"}]}`,
 		`{"stages":[{"label":"x","colour":"red"}]}`,
+		`{"stages":[{"label":"x","repo":"example-org/example-repo","run":0}]}`, // the schema's minimum is 1
 	} {
 		if _, err := pipelineParse([]byte(bad)); err == nil {
 			t.Errorf("%s: accepted", bad)
 		}
+	}
+	// the top level stays open, as in the schema: an agent may keep its own notes in the file
+	if _, err := pipelineParse([]byte(`{"title":"x","pr":12,"stages":[{"label":"x"}]}`)); err != nil {
+		t.Errorf("an extra top-level field: %v", err)
 	}
 }
 
@@ -308,7 +315,7 @@ func TestPipelineBudget(t *testing.T) {
 	r.resolve(sp) // 2 calls
 	var v any
 	for i := 0; i < pipelineBudget-2; i++ {
-		r.call("repos/"+pipelineTestRepo+"/actions/runs/301", &v)
+		r.call("repos/"+pipelineTestRepo+"/actions/runs/301", pipelineRunEvery, &v)
 	}
 	if len(*calls) != pipelineBudget {
 		t.Fatalf("%d calls", len(*calls))
@@ -379,6 +386,59 @@ func TestPipelineGHFailureIsPerStage(t *testing.T) {
 	}
 	if card.Error != "" || !card.Live {
 		t.Errorf("card = %+v", card)
+	}
+}
+
+func TestPipelineFailureThrottle(t *testing.T) {
+	calls := pipelineFake(t)
+	t0 := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+	now := t0
+	r := pipelineTestResolver(&now)
+	sp := pipelineSpecOf(t, `{"stages":[
+		{"label":"Unknown commit","repo":"example-org/example-repo","sha":"deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"},
+		{"label":"Gone","repo":"example-org/example-repo","run":999},
+		{"label":"Missing workflow","repo":"example-org/example-repo","workflow":"Nightly"},
+		{"label":"Short sha not pushed","repo":"example-org/example-repo","sha":"abcdef0"}]}`)
+	// a failure is asked again no more often than a success would be: lookups every 10 s, a run every 15 s
+	for _, c := range []struct {
+		at   time.Duration
+		want int
+	}{{0, 4}, {5 * time.Second, 0}, {10 * time.Second, 3}, {15 * time.Second, 1}} {
+		*calls, now = nil, t0.Add(c.at)
+		card := r.resolve(sp)
+		if len(*calls) != c.want {
+			t.Fatalf("at %v: %d calls %q, want %d", c.at, len(*calls), *calls, c.want)
+		}
+		for _, st := range card.Stages {
+			if st.Error == "" || st.State != "wait" {
+				t.Fatalf("at %v the failure is still shown: %+v", c.at, st)
+			}
+		}
+	}
+}
+
+func TestPipelineRereadsEvictedRuns(t *testing.T) {
+	calls := pipelineFake(t)
+	now := time.Date(2026, 2, 1, 12, 0, 0, 0, time.UTC)
+	r := pipelineTestResolver(&now)
+	sp := pipelineSpecOf(t, `{"stages":[{"id":"stage-merge","label":"Stage merge","repo":"example-org/example-repo","sha":"0123456","branch":"stage"}]}`)
+	first := r.resolve(sp)
+	// later ships fill the run cache: this ship's runs go, its settled lookup stays
+	now = now.Add(time.Minute)
+	for i := range pipelineCacheMax {
+		r.put("example-org/other-repo", pipelineGHRun{ID: int64(1000 + i), Status: "completed"})
+	}
+	*calls = nil
+	now = now.Add(time.Minute)
+	second := r.resolve(sp)
+	want := []string{pipelineTestAPI + "actions/runs/101", pipelineTestAPI + "actions/runs/101/jobs?per_page=100",
+		pipelineTestAPI + "actions/runs/102", pipelineTestAPI + "actions/runs/102/jobs?per_page=100"}
+	if !slices.Equal(*calls, want) {
+		t.Fatalf("calls = %q\nwant %q", *calls, want)
+	}
+	first.UpdatedAt, second.UpdatedAt = "", ""
+	if a, b := pipelineJSON(first), pipelineJSON(second); a != b || second.Stages[0].Error != "" {
+		t.Fatalf("the card after eviction differs:\n%s\n%s", a, b)
 	}
 }
 

@@ -81,7 +81,7 @@ type pipelineStage struct {
 	Label     string `json:"label"`
 	Repo      string `json:"repo"`
 	Sha       string `json:"sha"`
-	Run       int64  `json:"run"`
+	Run       *int64 `json:"run"` // a pointer, so a run of 0 is refused rather than read as no run
 	Workflow  string `json:"workflow"`
 	Branch    string `json:"branch"`
 	After     string `json:"after"`
@@ -90,6 +90,15 @@ type pipelineStage struct {
 	EndedAt   string `json:"endedAt"`
 	Note      string `json:"note"`
 	URL       string `json:"url"`
+}
+
+// UnmarshalJSON decodes a stage strictly: the schema closes a stage's fields (a misspelt "sha" would otherwise
+// leave a GitHub stage waiting for ever), while the spec's top level stays open, as in the schema.
+func (st *pipelineStage) UnmarshalJSON(b []byte) error {
+	type plain pipelineStage
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	return dec.Decode((*plain)(st))
 }
 
 // pipelineCard is the resolved card that GET and POST /api/pipeline answer.
@@ -191,13 +200,20 @@ type pipelineRunEntry struct {
 }
 
 // pipelineLookup is a cached answer to "which runs": a commit's runs or a workflow's run after a time (ids), or a
-// workflow name or short sha resolved once (val). A settled lookup is never asked again.
+// workflow name or short sha resolved once (val, or err for 10 s). A settled lookup is never asked again.
 type pipelineLookup struct {
 	ids     []int64
 	val     string
+	err     error
 	at      time.Time
 	settled bool
 	used    time.Time
+}
+
+// pipelineFail is a GitHub call that failed, kept so it is not made again before its throttle allows.
+type pipelineFail struct {
+	err error
+	at  time.Time
 }
 
 // pipelineResolver holds one server's cache and call budget.
@@ -207,6 +223,7 @@ type pipelineResolver struct {
 	calls []time.Time // the calls of the last hour, oldest first
 	runs  map[string]*pipelineRunEntry
 	looks map[string]*pipelineLookup
+	fails map[string]pipelineFail // by API path
 }
 
 // pipelineBudgetErr refuses a call over the hourly budget; it carries the wait until the oldest call ages out.
@@ -216,8 +233,9 @@ func (e pipelineBudgetErr) Error() string {
 	return fmt.Sprintf("GitHub budget reached, retrying in %d min", max(1, int(math.Ceil(time.Duration(e).Minutes()))))
 }
 
-func newPipelineResolver() *pipelineResolver {
-	return &pipelineResolver{now: time.Now, runs: map[string]*pipelineRunEntry{}, looks: map[string]*pipelineLookup{}}
+func pipelineNewResolver() *pipelineResolver {
+	return &pipelineResolver{now: time.Now, runs: map[string]*pipelineRunEntry{}, looks: map[string]*pipelineLookup{},
+		fails: map[string]pipelineFail{}}
 }
 
 func init() { routeHooks = append(routeHooks, (*server).registerPipeline) }
@@ -225,7 +243,7 @@ func init() { routeHooks = append(routeHooks, (*server).registerPipeline) }
 // registerPipeline adds the owner routes GET /api/pipeline?path= (a spec file under the Files roots) and
 // POST /api/pipeline (an inline spec). Each server has its own cache and budget.
 func (s *server) registerPipeline(mux *http.ServeMux) {
-	pr := newPipelineResolver()
+	pr := pipelineNewResolver()
 	mux.HandleFunc("GET /api/pipeline", s.withSession(func(w http.ResponseWriter, r *http.Request) { s.pipelineGet(w, r, pr) }))
 	mux.HandleFunc("POST /api/pipeline", s.withSession(func(w http.ResponseWriter, r *http.Request) { pipelinePost(w, r, pr) }))
 }
@@ -280,12 +298,10 @@ func pipelineAnswer(w http.ResponseWriter, b []byte, pr *pipelineResolver) {
 	writeJSON(w, 200, pr.resolve(sp))
 }
 
-// pipelineParse decodes a spec strictly (no unknown fields) and checks it.
+// pipelineParse decodes a spec (a stage strictly, see UnmarshalJSON) and checks it.
 func pipelineParse(b []byte) (*pipelineSpec, error) {
-	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.DisallowUnknownFields()
 	var sp pipelineSpec
-	if err := dec.Decode(&sp); err != nil {
+	if err := json.Unmarshal(b, &sp); err != nil {
 		var se *json.SyntaxError
 		if errors.As(err, &se) {
 			return nil, fmt.Errorf("the spec is not valid JSON: %v (at byte %d)", err, se.Offset)
@@ -311,7 +327,7 @@ func pipelineCheck(sp *pipelineSpec) error {
 	for i, st := range sp.Stages {
 		bad := func(field, msg string) error { return fmt.Errorf("stages[%d].%s: %s", i, field, msg) }
 		refs := 0
-		for _, set := range []bool{st.Sha != "", st.Run != 0, st.Workflow != ""} {
+		for _, set := range []bool{st.Sha != "", st.Run != nil, st.Workflow != ""} {
 			if set {
 				refs++
 			}
@@ -325,7 +341,7 @@ func pipelineCheck(sp *pipelineSpec) error {
 			return bad("repo", "must look like owner/name")
 		case st.Sha != "" && !pipelineShaRe.MatchString(st.Sha):
 			return bad("sha", "must be a commit sha: 7 to 40 lower-case hex characters")
-		case st.Run < 0:
+		case st.Run != nil && *st.Run < 1:
 			return bad("run", "must be a run id, 1 or more")
 		case long(st.Workflow, 120):
 			return bad("workflow", "longer than 120 characters")
@@ -374,14 +390,14 @@ func (r *pipelineResolver) resolve(sp *pipelineSpec) pipelineCard {
 func (r *pipelineResolver) stage(st pipelineStage) (pipelineStageOut, error) {
 	out := pipelineStageOut{ID: st.ID, Label: st.Label, State: cmp.Or(st.State, "wait"), StartedAt: st.StartedAt,
 		EndedAt: st.EndedAt, Note: st.Note, URL: st.URL, Runs: []pipelineRunOut{}}
-	if st.Repo == "" || (st.Sha == "" && st.Run == 0 && st.Workflow == "") {
+	if st.Repo == "" || (st.Sha == "" && st.Run == nil && st.Workflow == "") {
 		return out, nil
 	}
 	var entries []*pipelineRunEntry
 	var err error
-	if st.Run != 0 {
+	if st.Run != nil {
 		var e *pipelineRunEntry
-		if e, err = r.run(st.Repo, st.Run, true); e != nil {
+		if e, err = r.run(st.Repo, *st.Run, true); e != nil {
 			entries = []*pipelineRunEntry{e}
 		}
 	} else {
@@ -483,9 +499,15 @@ func pipelineRunView(e *pipelineRunEntry) pipelineRunOut {
 	return out
 }
 
-// call makes one GitHub call within the budget and decodes its JSON into v.
-func (r *pipelineResolver) call(apiPath string, v any) error {
+// call makes one GitHub call within the budget and decodes its JSON into v. A call that failed answers its error
+// again until every (the throttle of what it reads) has passed, so a stage that keeps failing (a mistyped workflow,
+// a sha not pushed yet, an expired gh login) costs no more calls than one that works.
+func (r *pipelineResolver) call(apiPath string, every time.Duration, v any) error {
 	now := r.now()
+	if f, ok := r.fails[apiPath]; ok && now.Sub(f.at) < every {
+		return f.err
+	}
+	delete(r.fails, apiPath)
 	i := 0
 	for i < len(r.calls) && now.Sub(r.calls[i]) >= time.Hour {
 		i++
@@ -496,15 +518,20 @@ func (r *pipelineResolver) call(apiPath string, v any) error {
 	}
 	r.calls = append(r.calls, now)
 	b, err := pipelineGH(apiPath)
-	if err != nil {
-		return err
+	if err == nil {
+		err = json.Unmarshal(b, v)
 	}
-	return json.Unmarshal(b, v)
+	if err != nil {
+		r.fails[apiPath] = pipelineFail{err, now}
+		pipelineEvict(r.fails, func(f pipelineFail) time.Time { return f.at })
+	}
+	return err
 }
 
-// run returns the cached run id of repo, reading what is missing or stale: the run itself when reread is set (a
-// run named by id; a lookup's runs are refreshed by the lookup's own listing), and its jobs. An unfinished run is
-// read at most every 15 s. It returns nil only when the run has never been read.
+// run returns the cached run id of repo, reading what is missing or stale: the run itself when it is not cached
+// (a lookup's settled run can be dropped from the cache before the lookup is), or stale with reread set (a run
+// named by id; a lookup's runs are refreshed by the lookup's own listing), and its jobs. An unfinished run is
+// read at most every 15 s. It returns nil only when the run could not be read.
 func (r *pipelineResolver) run(repo string, id int64, reread bool) (*pipelineRunEntry, error) {
 	key := repo + "#" + strconv.FormatInt(id, 10)
 	now := r.now()
@@ -515,22 +542,19 @@ func (r *pipelineResolver) run(repo string, id int64, reread bool) (*pipelineRun
 			return e, nil
 		}
 	}
-	if reread && (e == nil || now.Sub(e.runAt) >= pipelineRunEvery) {
+	if e == nil || (reread && now.Sub(e.runAt) >= pipelineRunEvery) {
 		var run pipelineGHRun
-		if err := r.call("repos/"+repo+"/actions/runs/"+strconv.FormatInt(id, 10), &run); err != nil {
+		if err := r.call("repos/"+repo+"/actions/runs/"+strconv.FormatInt(id, 10), pipelineRunEvery, &run); err != nil {
 			return e, err
 		}
 		e = r.put(repo, run)
-	}
-	if e == nil {
-		return nil, fmt.Errorf("run %d is not cached", id) // a lookup always puts its runs first
 	}
 	done := e.run.Status == "completed"
 	if e.jobsAt.IsZero() || (done && e.jobsAt.Before(e.runAt)) || now.Sub(e.jobsAt) >= pipelineRunEvery {
 		var res struct {
 			Jobs []pipelineGHJob `json:"jobs"`
 		}
-		if err := r.call("repos/"+repo+"/actions/runs/"+strconv.FormatInt(id, 10)+"/jobs?per_page=100", &res); err != nil {
+		if err := r.call("repos/"+repo+"/actions/runs/"+strconv.FormatInt(id, 10)+"/jobs?per_page=100", pipelineRunEvery, &res); err != nil {
 			return e, err
 		}
 		e.jobs, e.jobsAt = res.Jobs, now
@@ -620,7 +644,7 @@ func (r *pipelineResolver) list(st pipelineStage) ([]pipelineGHRun, error) {
 		if err != nil {
 			return nil, err
 		}
-		if err := r.call("repos/"+st.Repo+"/actions/runs?head_sha="+sha+"&per_page=50"+branch, &res); err != nil {
+		if err := r.call("repos/"+st.Repo+"/actions/runs?head_sha="+sha+"&per_page=50"+branch, pipelineLookupEvery, &res); err != nil {
 			return nil, err
 		}
 		return slices.DeleteFunc(res.Runs, func(run pipelineGHRun) bool { return run.CreatedAt.Before(after) }), nil
@@ -629,7 +653,7 @@ func (r *pipelineResolver) list(st pipelineStage) ([]pipelineGHRun, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := r.call("repos/"+st.Repo+"/actions/workflows/"+url.PathEscape(wf)+"/runs?per_page=10"+branch, &res); err != nil {
+	if err := r.call("repos/"+st.Repo+"/actions/workflows/"+url.PathEscape(wf)+"/runs?per_page=10"+branch, pipelineLookupEvery, &res); err != nil {
 		return nil, err
 	}
 	var newest []pipelineGHRun
@@ -650,7 +674,7 @@ func (r *pipelineResolver) fullSha(repo, sha string) (string, error) {
 		var c struct {
 			SHA string `json:"sha"`
 		}
-		err := r.call("repos/"+repo+"/commits/"+sha, &c)
+		err := r.call("repos/"+repo+"/commits/"+sha, pipelineLookupEvery, &c)
 		if err == nil && !pipelineShaRe.MatchString(c.SHA) {
 			err = fmt.Errorf("no commit %s in %s", sha, repo)
 		}
@@ -671,7 +695,7 @@ func (r *pipelineResolver) workflowFile(repo, wf string) (string, error) {
 				Path string `json:"path"`
 			} `json:"workflows"`
 		}
-		if err := r.call("repos/"+repo+"/actions/workflows?per_page=100", &res); err != nil {
+		if err := r.call("repos/"+repo+"/actions/workflows?per_page=100", pipelineLookupEvery, &res); err != nil {
 			return "", err
 		}
 		for _, w := range res.Workflows {
@@ -683,17 +707,17 @@ func (r *pipelineResolver) workflowFile(repo, wf string) (string, error) {
 	})
 }
 
-// once caches the value read answers for key, for good; an error is not cached.
+// once caches the value read answers for key, for good, and an error for 10 s (a workflow name that is not in the
+// repo yet is asked again, but no more often than a listing).
 func (r *pipelineResolver) once(key string, read func() (string, error)) (string, error) {
-	if l := r.looks[key]; l != nil {
-		l.used = r.now()
-		return l.val, nil
+	now := r.now()
+	if l := r.looks[key]; l != nil && (l.err == nil || now.Sub(l.at) < pipelineLookupEvery) {
+		l.used = now
+		return l.val, l.err
 	}
 	v, err := read()
-	if err == nil {
-		r.looks[key] = &pipelineLookup{val: v, settled: true, used: r.now()}
-		pipelineEvict(r.looks, func(l *pipelineLookup) time.Time { return l.used })
-	}
+	r.looks[key] = &pipelineLookup{val: v, err: err, at: now, settled: err == nil, used: now}
+	pipelineEvict(r.looks, func(l *pipelineLookup) time.Time { return l.used })
 	return v, err
 }
 

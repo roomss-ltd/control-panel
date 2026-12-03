@@ -51,8 +51,10 @@ A stage is a **GitHub stage** when it has `repo` and one of:
 | `workflow` | the newest run of that workflow (file name such as `release.yml`, id, or its display name) created at or after `after`, on `branch` when given |
 
 Every other stage is a **manual stage**: it keeps the `state` (`wait` by default), `startedAt` and `endedAt` it is
-given. `note` and `url` (https only) show on every stage. The file is decoded strictly: an unknown field, a bad
-pattern or a bad time is a 400 that names the field, for example `stages[2].sha: must be a commit sha`.
+given. `note` and `url` (https only) show on every stage. A stage is decoded strictly: an unknown stage field, a
+bad pattern, a `run` below 1 or a bad time is a 400 that names the field, for example
+`stages[2].sha: must be a commit sha`. The top level is open, as in the schema, so the file may carry fields of its
+own beside `title` and `stages`.
 
 ## What the panel answers
 
@@ -85,6 +87,10 @@ The owner's token is shared with the PR cards, the CI page and the owner's own `
 - A commit's or a workflow's listing is repeated at most every 10 s. A workflow's listing stops once its run has
   finished; a commit's once all its runs finished at least two minutes before the listing, because a workflow
   started by another one's completion appears seconds later under the same commit.
+- A call that failed (a 404, an unknown workflow name, a short sha not pushed yet, an expired `gh` login) is not
+  made again before the same 10 s or 15 s has passed; its error is served meanwhile, so a failing stage costs no
+  more than a working one.
+- A finished run dropped from the cache while its commit's listing is still kept is read again by id.
 - At most 600 calls in any hour. Above that the cached card is served with
   `error: "GitHub budget reached, retrying in N min"`.
 
@@ -94,8 +100,10 @@ The owner's token is shared with the PR cards, the CI page and the owner's own `
   up while it is live.
 - One row per stage: state, label and note, start time, duration (counting up while it runs) and a bar on the
   card's shared time axis.
-- A GitHub stage opens into its runs (linked to GitHub), each run into its jobs (with the runner), each job into
-  its steps (start, duration, state). Rows that hold a failed step open by themselves; rows the owner opens or
+- A GitHub stage opens into its runs, each run into its jobs (with the runner), each job into its steps (start,
+  duration, state). A row with a page on GitHub carries a small link icon; the label itself opens the row, so a tap
+  or Enter on it never leaves the panel.
+- On a phone the card keeps the label and the duration only; the start time and the bars need a wider screen. Rows that hold a failed step open by themselves; rows the owner opens or
   closes stay that way across updates.
 - Polling: every 5 s while the card is live, every 60 s for ten minutes after it ends, then never. A tick is
   skipped while the card is off the page or the tab is hidden. Before the spec file exists the card says it is
@@ -106,4 +114,6 @@ The owner's token is shared with the PR cards, the CI page and the owner's own `
 - A run that is re-run after it was cached as finished is not seen again unless it appears in a commit listing
   that has not settled yet. Point the stage at the new attempt (or a new `after`) to see it.
 - Only the first 100 jobs of a run are read.
-- One lock covers a whole resolve, GitHub calls included, so polls from several cards wait for each other.
+- One lock covers a whole resolve, GitHub calls included, so polls from several cards wait for each other. The cost
+  shows on a cold cache (after a panel restart): a 12-run ship reads about 30 calls one after another, about 11 s,
+  then about 4 ms once cached, and a chat that holds several past ships paints their cards one after another.
