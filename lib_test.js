@@ -326,30 +326,3 @@ test('termPurpose: a session is typed by what runs in it', () => {
   assert.strictEqual(termPurpose([ag('/home/user/projects/control-panel')])[0], 'Tooling');
   assert.strictEqual(termPurpose([])[0], '');
 });
-
-const { branchOrder } = require('./web/lib.js');
-
-test('branchOrder: a branch whose parent has no row is a root, children follow their parent, a cycle is not lost', () => {
-  const B = [
-    { id: 'r:feature/x--qa', repo: 'r', parent: 'r:feature/x', from: 3 },
-    { id: 'r:feature/x--impl', repo: 'r', parent: 'r:feature/x', from: 2 },
-    { id: 'v:feature/x--int', repo: 'v', parent: 'v:feature/x' }, // its parent has no row (another repo's integration)
-  ];
-  // before page.branches had the integration branch, every branch had a missing parent: all are roots, none dropped
-  assert.deepStrictEqual(branchOrder(B).map((x) => [x.b.id, x.depth]), [['r:feature/x--qa', 0], ['r:feature/x--impl', 0], ['v:feature/x--int', 0]]);
-  // with the integration branch present, the lanes hang under it in creation order
-  const B2 = [...B, { id: 'r:feature/x', repo: 'r', parent: 'r:main' }];
-  assert.deepStrictEqual(branchOrder(B2).map((x) => [x.b.id, x.depth]), [['v:feature/x--int', 0], ['r:feature/x', 0], ['r:feature/x--impl', 1], ['r:feature/x--qa', 1]]);
-  // a parent cycle still shows both, once each
-  assert.strictEqual(branchOrder([{ id: 'a', parent: 'b' }, { id: 'b', parent: 'a' }]).length, 2);
-});
-
-const { branchLabel } = require('./web/lib.js');
-
-test('branchLabel: a lane shows what tells it apart from its parent; others stay whole', () => {
-  assert.strictEqual(branchLabel('feature/checkout-flow--code-history', 'feature/checkout-flow'), '…--code-history');
-  assert.strictEqual(branchLabel('feature/x/api', 'feature/x'), '…/api');
-  assert.strictEqual(branchLabel('feature/xy', 'feature/x'), 'feature/xy'); // not a lane of it: a different name
-  assert.strictEqual(branchLabel('feature/x', undefined), 'feature/x');
-  assert.strictEqual(branchLabel('feature/x', 'feature/x'), 'feature/x');
-});

@@ -529,26 +529,4 @@ function termPurpose(panes) {
   return ['', ''];
 }
 
-// branchOrder: a feature's branches (page.branches) as the graph draws them: each right after its parent, depth = how
-// far down. A branch whose parent has no row starts a tree of its own (its parent is just not shown), so a branch is
-// never dropped; a parent cycle can't loop.
-function branchOrder(B) {
-  const ids = new Set(B.map((b) => b.id)), seen = new Set(), out = [];
-  const walk = (b, depth) => {
-    if (seen.has(b.id)) return;
-    seen.add(b.id);
-    out.push({ b, depth });
-    B.filter((c) => c.parent === b.id).sort((a, c) => (a.from || 0) - (c.from || 0)).forEach((c) => walk(c, depth + 1));
-  };
-  B.filter((b) => !b.parent || !ids.has(b.parent)).forEach((b) => walk(b, 0));
-  B.forEach((b) => walk(b, 0)); // only a cycle leaves any out
-  return out;
-}
-
-// branchLabel: a branch's name in the graph: a lane named after its parent ("feature/x--qa" under "feature/x") by
-// what tells it apart ("…--qa"); anything else as it is (the full name stays in its tooltip)
-function branchLabel(name, parent) {
-  return parent && name.length > parent.length + 2 && name.startsWith(parent) && /^[-/_.]/.test(name.slice(parent.length)) ? '…' + name.slice(parent.length) : name;
-}
-
-if (typeof module === 'object') module.exports = { branchLabel, branchOrder, keepOrder, ansiSegments, md, mdInline, esc, PALETTE, keyBytes, ctrlChar, b64utf8, splitUploads, hl, splitTurns, scrolledOff, pendingQueue, termLineKind, mainDir, EFF, effCenter, effPlateau, effShellGeom, effShellPath, clampN, easeOut3, stillPending, fitScreen, groupNotes, ddMatch, sessionSlug, termKind, askOf, termState, termPurpose };
+if (typeof module === 'object') module.exports = { keepOrder, ansiSegments, md, mdInline, esc, PALETTE, keyBytes, ctrlChar, b64utf8, splitUploads, hl, splitTurns, scrolledOff, pendingQueue, termLineKind, mainDir, EFF, effCenter, effPlateau, effShellGeom, effShellPath, clampN, easeOut3, stillPending, fitScreen, groupNotes, ddMatch, sessionSlug, termKind, askOf, termState, termPurpose };

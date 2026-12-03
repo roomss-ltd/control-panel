@@ -12,7 +12,7 @@ const tvGet = (k, d) => { try { const v = store.get('tv.' + k, null); return v =
 const TV = {
   view: tvGet('view', 'all'), fStatus: new Set(tvGet('fStatus', [])), fSession: new Set(tvGet('fSession', [])), q: '',
   order: tvGet('order', []), closed: new Set(tvGet('closed', [])), tabSel: {},
-  folding: null, drag: null, peekW: tvGet('peekWidth', 0), ren: null, feature: store.get('tv.feature', '') || '',
+  folding: null, drag: null, peekW: tvGet('peekWidth', 0), ren: null,
 };
 function tvSave() {
   const v = { view: TV.view, fStatus: [...TV.fStatus], fSession: [...TV.fSession], order: TV.order, closed: [...TV.closed] };
@@ -76,122 +76,29 @@ function termMovable(tb) {
 // ---------- the view ----------
 function viewTerm(t) {
   for (const s of t.sessions || []) s.tabs ||= []; // a session with no readable layout: no tabs, never a crash
-  featLoad();
-  if (TV.feature && (t.sessions || []).some((s) => s.name === TV.feature)) return featPage(t, TV.feature);
+  todoLoad();
   const all = termPanes(t), vis = all.filter(termMatch);
   return termNeeds(all) + '<div>' + termTools(all, t) + termChips() + termSessions(t, all, vis) + '</div>';
 }
 
-// ---------- features: each session as a feature ----------
-// /api/term/features: the JARVIS thread that runs a session (its status, note, plan) and each agent's own to-do list
-// (what it's on and what's left, in its words). Fetched every 15 s while the page is open; drawn from what's known.
-var FEAT = { at: 0, busy: false, s: {} };
-async function featLoad() {
-  if (FEAT.busy || Date.now() - FEAT.at < 15000) return;
-  FEAT.busy = true;
-  FEAT.at = Date.now();
-  const r = await api('/api/term/features').catch(() => null);
-  FEAT.busy = false;
+// ---------- each agent's own to-do list ----------
+// /api/term/todos: what each agent is on and what's left, in its words (its TodoWrite list). Fetched every 15 s while
+// the page is open; drawn from what's known. An error or a panel without the route (404) means no to-dos: nothing shows.
+var TODOS = { at: 0, busy: false, s: {} };
+async function todoLoad() {
+  if (TODOS.busy || Date.now() - TODOS.at < 15000) return;
+  TODOS.busy = true;
+  TODOS.at = Date.now();
+  const r = await api('/api/term/todos').catch(() => null);
+  TODOS.busy = false;
   if (r?.status !== 200) return;
-  const was = JSON.stringify(FEAT.s);
-  FEAT.s = r.sessions || {};
-  if (S.view === 'term' && JSON.stringify(FEAT.s) !== was) render();
-}
-// ---------- a feature's page: its report (a PM's ticket, written by Claude from the facts: featreport.go) ----------
-// Click a session to open it. The facts are the panel's own (team, worktrees, PRs, lines, the thread's plan); the
-// report (objective, requirements, plan and owners, risks, testing, what's left, merges, timeline) is rewritten on
-// "Rewrite the report", or by itself when there's none yet.
-var FP = { s: '', d: null, at: 0, busy: false, asked: {}, edit: '', draft: '' };
-const FP_FILES = { feature: 'FEATURE.md', plan: 'PLAN.md', tests: 'TESTS.md' };
-function fpTemplate(doc, name) {
-  const main = FP.d?.trees?.find((w) => w.main)?.root;
-  if (doc === 'feature') return `# ${name}\n\n## What must be true\n- \n\n## Objective\nMetric: \nBaseline: \nTarget: \nBy: \n\n## Requirements\n- \n\n## Definition of done\n- \n\n## Out of scope\n- \n\nMain worktree: ${main ? tilde(main) : ''}\n`;
-  if (doc === 'plan') return `## M1 \n- [ ]  @${FP.d?.team?.[0]?.tab || 'Tab name'}\n\n## M2 \n- [ ] \n`;
-  return '- [ ] T1 : how it is run\n';
-}
-async function fpSave(doc) {
-  const r = await api('/api/term/feature/doc', { session: FP.s, doc, text: FP.draft, rev: FP.rev }).catch(() => ({ status: 0 }));
-  if (r.status !== 200) return toast(r.error || 'Couldn\'t save it', true);
-  FP.d.dossier = r.dossier;
-  FP.edit = '';
-  toast(`${FP_FILES[doc]} saved: the team reads it from now on`);
-  render();
-}
-async function fpLoad(name, force) {
-  if (FP.busy || (!force && FP.s === name && Date.now() - FP.at < (FP.d?.busy ? 4000 : 12000))) return;
-  FP.busy = true;
-  const r = await api('/api/term/feature?session=' + encodeURIComponent(name)).catch(() => null);
-  FP.busy = false;
-  FP.at = Date.now();
-  if (r?.status !== 200) { // kept: the last good record (if any) stays, marked as not refreshed; never shown as empty
-    const was = FP.err; FP.err = { status: r?.status || 0, error: r?.error || '', s: name };
-    if (S.view === 'term' && TV.feature === name && JSON.stringify(was) !== JSON.stringify(FP.err)) render(); return; }
-  FP.err = null;
-  const { status, ...d } = r;
-  const was = FP.s === name ? JSON.stringify(FP.d) : '';
-  FP.s = name; FP.d = d;
-  if (S.view === 'term' && TV.feature === name && JSON.stringify(d) !== was) render();
-}
-function featPage(t, name) { // the feature page (featpage.js), drawn from what the panel holds: opening it never runs a report or a model
-  fpLoad(name);
-  const d = FP.s === name ? FP.d : null;
-  if (!d && FP.err?.s === name) return `<div class="fp fv" data-k="fv:${esc(name)}"><div class="fv-head"><button type="button" class="icon-btn ghost" data-tfeatx aria-label="Back to all sessions">${ic('angle-left')}</button><h2>${esc(name)}</h2></div><div class="fp-warn" role="alert">${ic('alert-triangle')}<span>Couldn't read this feature's record (${FP.err.status ? 'error ' + FP.err.status : 'no answer from the panel'}${FP.err.error ? ': ' + esc(FP.err.error) : ''}). Nothing is shown rather than an empty page; it is asked again shortly.</span></div></div>`;
-  if (!d) return `<div class="fp fv" data-k="fv:${esc(name)}"><div class="fv-head"><button type="button" class="icon-btn ghost" data-tfeatx aria-label="Back to all sessions">${ic('angle-left')}</button><h2>${esc(name)}</h2></div><div class="skel"></div><div class="skel"></div></div>`;
-  return featPageV8(t, name, d);
-}
-
-// FEATURE.draft.md (an agent's proposal) against FEATURE.md, line by line (LCS, O(n*m): fine at a page's size)
-function fpDiff(a, b) {
-  a = a.split('\n'); b = b.split('\n');
-  const n = a.length, m = b.length, L = Array.from({ length: n + 1 }, () => new Int32Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[i] === b[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
-  const out = [];
-  for (let i = 0, j = 0; i < n || j < m;) {
-    if (i < n && j < m && a[i] === b[j]) { out.push([' ', a[i]]); i++; j++; }
-    else if (i < n && (j === m || L[i + 1][j] >= L[i][j + 1])) out.push(['-', a[i++]]);
-    else out.push(['+', b[j++]]);
-  }
-  return out;
-}
-function fpDraft(dz) {
-  if (!(dz.draft || '').trim()) return '';
-  const rows = fpDiff(dz.feature || '', dz.draft).map(([k, l]) => `<div class="${k === '+' ? 'add' : k === '-' ? 'del' : ''}">${k} ${esc(l)}</div>`).join('');
-  return `<div class="fp-draft" data-k="fpdraft"><div class="fp-warn">${ic('alert-triangle')}<span>A draft of new requirements waits on you. Adopting it changes the approved requirements (FEATURE.md), and the outcomes need accepting again.</span></div>` +
-    `<div class="fp-diff">${rows}</div><div class="fp-draft-b"><button type="button" class="btn sm" data-fppromote="1">Adopt draft</button><button type="button" class="btn sm ghost" data-fpdiscard="1">Discard draft</button></div></div>`;
-}
-
-// the desired outcomes take part in done: the owner accepts them as they stand (a changed set needs accepting again)
-function fpAccept(dz) {
-  const n = (dz.outcomes || []).length;
-  if (!n) return '';
-  return `<div class="fp-accept" data-k="fpacc">${dz.accepted
-    ? `${ic('check-circle-f')}<span>You accepted these ${plural(n, 'outcome')} as met.</span>`
-    : `${ic('alert-triangle')}<span class="faint">The feature can't be done until you accept its ${plural(n, 'desired outcome')} as they stand.</span><button type="button" class="btn sm" data-fpaccept="1" title="Accept every outcome listed above as met. Editing them later needs accepting again.">Accept outcomes</button>`}</div>`;
-}
-
-const FEAT_ST = { planning: 'Planning', working: 'Working', needs_you: 'Needs you', done: 'Done', stopped: 'Stopped' };
-// who runs it: a JARVIS thread (its lead), or you
-// a step and what backs it: its evidence and result (checked by the panel), why a tick isn't done yet, a hold,
-// a missed checkpoint, and the owner's question with a box to answer that step only
-function featOwner(s, th) {
-  if (!th) return `<span class="fown you" title="You started ${esc(s.name)}: no JARVIS thread runs it">${ic('hand')}You</span>`;
-  return `<button type="button" class="fown jv" data-tthread="${esc(th.id)}" title="Run by JARVIS in the thread “${esc(th.title)}”: open it">` +
-    `<i class="nq-dot ${th.live ? 'busy' : th.status === 'needs_you' ? 'warn' : th.status === 'done' ? 'ok' : ''}"></i>JARVIS · ${esc(th.title)}</button>`;
-}
-// the thread's agreed plan as the feature's progress: steps done of all, the step being worked on now
-function featPlan(th) {
-  if (!th) return '';
-  const plan = th.plan || [], done = plan.filter((x) => x.state === 'done').length, now = plan.find((x) => x.state === 'doing');
-  const pct = plan.length ? Math.round((done / plan.length) * 100) : 0;
-  return `<div class="fplan" data-k="fp:${esc(th.id)}">` +
-    `<span class="fst ${esc(th.status)}">${esc(FEAT_ST[th.status] || th.status)}</span>` +
-    (plan.length ? `<span class="fbar" title="${done} of ${plan.length} plan steps done"><i data-w="${pct}"></i></span><b class="fn">${done}/${plan.length}</b>` : '<span class="faint">No plan agreed yet</span>') +
-    (now ? `<span class="fnow" title="${esc(now.text)}">${ic('arrow-right')}${esc(now.text)}</span>` : th.note ? `<span class="fnow" title="${esc(th.note)}">${esc(th.note)}</span>` : '') +
-    (th.branch ? `<span class="brc">${IC.branch}${esc(th.branch)}</span>` : '') + '</div>';
+  const was = JSON.stringify(TODOS.s);
+  TODOS.s = r.sessions || {};
+  if (S.view === 'term' && JSON.stringify(TODOS.s) !== was) render();
 }
 // an agent's own to-do list: what it's on now and how far through it is; a click unfolds the list
-function featTodos(x) {
-  const set = FEAT.s[x.s.name]?.agents?.[x.key], ts = set?.todos || [];
+function todoBtn(x) {
+  const set = TODOS.s[x.s.name]?.agents?.[x.key], ts = set?.todos || [];
   if (!ts.length) return '';
   const done = ts.filter((t) => t.status === 'completed').length, now = ts.find((t) => t.status === 'in_progress');
   const open = S.subsOpen.has('todo:' + x.key);
@@ -199,8 +106,8 @@ function featTodos(x) {
     `<span class="fbar sm"><i data-w="${Math.round((done / ts.length) * 100)}"></i></span><b>${done}/${ts.length}</b>` +
     `<span class="tdo-t">${esc(now ? now.content : done === ts.length ? 'All done' : ts.find((t) => t.status !== 'completed')?.content || '')}</span>${caret}</button>`;
 }
-function featTodoList(x) {
-  const ts = FEAT.s[x.s.name]?.agents?.[x.key]?.todos || [];
+function todoList(x) {
+  const ts = TODOS.s[x.s.name]?.agents?.[x.key]?.todos || [];
   if (!S.subsOpen.has('todo:' + x.key) || !ts.length) return '';
   return `<ol class="tdo-list" data-k="tl:${esc(x.key)}">` + ts.map((t) => `<li class="${esc(t.status)}">${ic(t.status === 'completed' ? 'check-circle-f' : t.status === 'in_progress' ? 'arrow-right' : 'check-circle')}<span>${esc(t.content)}</span></li>`).join('') + '</ol>';
 }
@@ -222,7 +129,7 @@ function termTools(all, t) {
   const inView = (k) => all.filter((x) => (k === 'all' || x.kind === k) && sessOn(x.s.name)).length;
   const n = (TV.fStatus.size ? 1 : 0) + (TV.fSession.size ? 1 : 0), ss = t.sessions || [];
   return '<div class="tools thead" data-k="tools">' +
-    `<h2 class="th-t">${ic('window2')}Features<span class="muted">${plural(ss.length, 'session')} · ${plural(ss.reduce((k, s) => k + s.tabs.length, 0), 'tab')}</span></h2>` +
+    `<h2 class="th-t">${ic('window2')}Terminals<span class="muted">${plural(ss.length, 'session')} · ${plural(ss.reduce((k, s) => k + s.tabs.length, 0), 'tab')}</span></h2>` +
     '<div class="views" role="tablist" aria-label="Show">' +
     [['all', 'All'], ['agent', 'Agents'], ['service', 'Services'], ['shell', 'Shells']].map(([k, l]) => `<button type="button" role="tab" data-tview="${k}" aria-selected="${TV.view === k}">${l}<span class="n">${inView(k)}</span></button>`).join('') +
     `</div><div class="tbar">` +
@@ -252,7 +159,6 @@ function termSession(s, mine, seen) {
   const counts = TURG.map((k) => [k, mine.filter((x) => x.st === k).length]).filter(([, n]) => n);
   const closed = TV.closed.has(s.name), folding = TV.folding === s.name;
   const [pur, why] = termPurpose(mine.map((x) => x.p));
-  const th = FEAT.s[s.name]?.thread;
   const tabs = [...s.tabs].sort((a, b) => a.pos - b.pos), selTab = tabs.find((tb) => tb.id === TV.tabSel[s.name]);
   const strip = `<div class="tstrip-w"><div class="tstrip" role="tablist" aria-label="Tabs in ${esc(s.name)}">` +
     `<button type="button" class="tchip" role="tab" data-ttab="${esc(s.name)}|" aria-selected="${!selTab}"><span class="tn">All tabs</span><span class="c">${seen.length}</span></button>` +
@@ -274,13 +180,13 @@ function termSession(s, mine, seen) {
   if (!body) body = `<div class="stub">${ic('eye')}<span>${selTab ? `Nothing in #${selTab.pos + 1} ${esc(selTab.name)} matches` : mine.length ? `${plural(hidden, 'pane')} hidden by the filters` : 'No panes.'}</span>${hidden ? '<span class="spacer"></span><button class="btn sm ghost" type="button" data-tclear>Show all</button>' : ''}</div>`;
   else if (hidden && !selTab) body += `<div class="stub">${ic('eye')}<span>${plural(hidden, 'more pane')} hidden by the filters</span><span class="spacer"></span><button class="btn sm ghost" type="button" data-tclear>Show all</button></div>`;
   return `<section class="card flush session tsess${closed ? ' closed' : ''}" data-k="s:${esc(s.name)}" data-session="${esc(s.name)}"><div class="sbar">${mine.map((x) => `<i class="o-${x.st}" title="${esc(x.name)}: ${stLabel(x.st)}"></i>`).join('')}</div>` +
-    `<div class="sh" data-tfold="${esc(s.name)}" title="Open ${esc(s.name)} as a feature: its report · drag to reorder"><span class="grip" aria-hidden="true"></span>` +
+    `<div class="sh" data-tfold="${esc(s.name)}" title="Click to fold or open · drag to reorder"><span class="grip" aria-hidden="true"></span>` +
     `<button class="icon-btn sm ghost" type="button" data-tfold="${esc(s.name)}" aria-expanded="${!closed}" aria-label="${closed ? 'Open' : 'Fold'} ${esc(s.name)}">${ic('angle-down', 'fold-ic')}</button>` +
-    (renaming(s.name) ? renIn(s.name, 'session ' + s.name) : `<b class="name">${esc(s.name)}</b>${renBtn(s.name, null, 'session ' + s.name)}`) + `${pur ? `<span class="purp ${pur}" title="${esc(why)}">${pur}</span>` : ''}` + featOwner(s, th) +
+    (renaming(s.name) ? renIn(s.name, 'session ' + s.name) : `<b class="name">${esc(s.name)}</b>${renBtn(s.name, null, 'session ' + s.name)}`) + `${pur ? `<span class="purp ${pur}" title="${esc(why)}">${pur}</span>` : ''}` +
     `<span class="sum">${counts.map(([k, n]) => `<span class="oc" title="${esc(STIP[k])}">${orb(k, 13)}<b>${n}</b></span>`).join('')}</span><span class="spacer"></span>` +
     (s.tabs.some((tb) => tb.panes.some((p) => p.agent || p.kind === 'claude' || p.kind === 'codex')) ? `<button class="btn sm" type="button" data-feature="${esc(s.name)}" title="Every agent in ${esc(s.name)} side by side">${ic('grid4')}Side by side</button>` : '') +
     `<button class="icon-btn sm" type="button" data-menu="session" data-session="${esc(s.name)}" aria-label="More for session ${esc(s.name)}" aria-haspopup="menu">${ic('more-h')}</button></div>` +
-    `${s.err ? `<div class="empty err">${esc(s.err)}</div>` : ''}<div class="sfold"${closed && !folding ? ' hidden' : ''}>${featPlan(th)}${strip}<div class="sbody">${body}</div></div></section>`;
+    `${s.err ? `<div class="empty err">${esc(s.err)}</div>` : ''}<div class="sfold"${closed && !folding ? ' hidden' : ''}>${strip}<div class="sbody">${body}</div></div></section>`;
 }
 // a tab with several panes: a map of its split, each square opening its pane
 function termMap(tb, sn, mine) {
@@ -313,7 +219,7 @@ function termRow(x) {
     `</span><span class="hov">${x.kind === 'agent' ? `<button class="icon-btn sm" type="button" data-tchat="${esc(x.key)}" aria-label="Open the chat of ${esc(x.name)}" title="Chat">${ic('chat-round-dots')}</button>` : ''}` +
     `<button class="icon-btn sm" type="button" data-tscreen="${esc(x.key)}" aria-label="Open the terminal of ${esc(x.name)}" title="Terminal">${ic('terminal-square')}</button>` +
     `<button class="icon-btn sm" type="button" data-menu="tpane" data-session="${esc(x.s.name)}" data-pane="${p.id}" aria-label="More for ${esc(x.name)}" aria-haspopup="menu">${DOTS}</button></span></div>` +
-    `<div class="d">${x.st === 'working' && d ? shim(d) : esc(d) || '&nbsp;'}</div>${x.kind === 'agent' ? featTodos(x) : ''}</div>` + featTodoList(x);
+    `<div class="d">${x.st === 'working' && d ? shim(d) : esc(d) || '&nbsp;'}</div>${x.kind === 'agent' ? todoBtn(x) : ''}</div>` + todoList(x);
   if (open) {
     h += '<div class="subs-list">' + subs.map((sa) => `<div class="sa" role="button" tabindex="0" data-opensub="${esc(x.key + '|' + sa.id)}" title="See what it is doing"${dropAttr('s:' + x.key)}><div class="t"><i class="spin"></i>${esc(sa.desc || sa.id)}</div>` +
       `<div class="d">${esc([sa.type, sa.model, sa.bg ? 'background' : '', sa.doing || 'Thinking', fmtDur(now() - sa.started)].filter(Boolean).join(' · '))}</div></div>`).join('') + '</div>';
@@ -329,7 +235,6 @@ function termAfter(el) {
   }
   for (const w of $$('.tstrip-w', el)) fades(w);
   if (TV.peek) renderPeek();
-  if (TV.feature) featPageV8After(el);
 }
 function fades(w) { const t = w.firstElementChild; w.classList.toggle('fade-l', t.scrollLeft > 2); w.classList.toggle('fade-r', t.scrollLeft + t.clientWidth < t.scrollWidth - 2); }
 
@@ -640,61 +545,7 @@ function termClick(e) {
   if ((b = hit('[data-tpop]'))) { stop(); return TPOP.kind === b.dataset.tpop ? closePop() : openPop(b, b.dataset.tpop); }
   if ((b = hit('[data-ttab]'))) { stop(); const [sn, id] = b.dataset.ttab.split('|'); TV.tabSel[sn] = id ? +id : null; return render(); }
   if ((b = hit('[data-treply]'))) { stop(); return openMode(b.dataset.treply, 'chat'); }
-  if ((b = hit('[data-tfeatx]'))) { stop(); TV.feature = ''; store.set('tv.feature', ''); return render(); }
-  if ((b = hit('[data-fpedit]'))) { stop(); const doc = b.dataset.fpedit, dz = FP.d?.dossier || {}; FP.edit = doc; FP.rev = dz.revs?.[doc] || ''; FP.draft = (dz[doc] || '').trim() ? dz[doc] : fpTemplate(doc, FP.s); render(); return setTimeout(() => $('.fp-ed')?.focus(), 0); }
-  if (hit('[data-fpcancel]')) { stop(); FP.edit = ''; return render(); }
-  if ((b = hit('[data-fpsave]'))) { stop(); return fpSave(b.dataset.fpsave); }
-  const fpAct = (url, body, ok) => api(url, { session: FP.s, ...body }).then((r) => {
-    if (r.status !== 200) return toast(r.error || 'Couldn\'t do it', true);
-    FP.d.dossier = r.dossier;
-    toast(r.warning || ok, !!r.warning);
-    render();
-  }, () => toast('The panel is offline', true));
-  const fpFind = (key) => (FP.d?.dossier?.milestones || []).flatMap((m) => m.steps).find((x) => x.key === key);
-  if ((b = hit('[data-fpans]'))) {
-    stop();
-    const text = $(`[data-fpansk="${b.dataset.fpans}"]`)?.value.trim();
-    if (!text) return toast('Write your answer first', true);
-    const resume = b.dataset.resume === '1';
-    return fpAct('/api/term/feature/answer', { key: b.dataset.fpans, qid: b.dataset.qid, rev: FP.d.dossier.rev, text, resume }, resume ? 'Answered: its lead resumes that step' : 'Answered: the step waits for its lead');
-  }
-  if ((b = hit('[data-fpapprove]'))) {
-    stop();
-    const x = fpFind(b.dataset.fpapprove);
-    const all = (FP.d?.dossier?.milestones || []).flatMap((m) => m.steps).filter((y) => y.check && y.cwd && !y.approval?.check);
-    const items = (b.dataset.all ? all : [x]).map((y) => ({ key: y.key, check: y.check, cwd: y.cwd }));
-    return fpAct('/api/term/feature/approve', { items }, `Approved ${items.length} check${items.length > 1 ? 's' : ''}: a run of exactly that command, there, verifies its step`);
-  }
-  if ((b = hit('[data-fpsafe]'))) { stop(); const x = fpFind(b.dataset.fpsafe); return fpAct('/api/term/feature/approve', { items: [{ key: x.key, kind: x.kind }] }, 'Approved as safe to redo after an interruption'); }
-  if (hit('[data-fppromote]')) { stop(); const dz = FP.d.dossier; return fpAct('/api/term/feature/promote', { draftRev: dz.revs.draft, featureRev: dz.revs.feature }, 'Draft adopted as FEATURE.md: accept the outcomes again once verified'); }
-  if (hit('[data-fpdiscard]')) { stop(); return fpAct('/api/term/feature/discard', { draftRev: FP.d.dossier.revs.draft }, 'Draft discarded'); }
-  if ((b = hit('[data-fpaccept]'))) { stop(); return fpAct('/api/term/feature/accept', { rev: FP.d.dossier.revs.feature }, 'Outcomes accepted as they stand'); }
-  if ((b = hit('[data-fpverify]'))) { stop(); return fpAct('/api/term/feature/verify', { key: b.dataset.fpverify, rev: FP.d.dossier.rev }, 'Marked owner verified'); }
-  if ((b = hit('[data-fprelease]'))) { stop(); return fpAct('/api/term/feature/release', { tab: b.dataset.fprelease, rev: FP.d.dossier.rev }, 'Hold released: its lead re-plans (nothing new is authorized)'); }
-  if ((b = hit('[data-fpbind]'))) {
-    stop();
-    const thread = $('[data-fpbindv]')?.value.trim();
-    if (!thread) return toast('Type the thread\'s id', true);
-    return api('/api/term/feature/bind', { session: b.dataset.fpbind, thread }).then((r) => {
-      if (r.status !== 200) return toast(r.error || 'Couldn\'t attach it', true);
-      toast(`${r.thread.title} manages ${b.dataset.fpbind} now${r.warning ? ', but: ' + r.warning : ''}`, !!r.warning);
-      FP.at = 0;
-      fpLoad(b.dataset.fpbind, true);
-    }, () => toast('The panel is offline', true));
-  }
-  if ((b = hit('[data-fpms]'))) { const k = 'ms:' + b.dataset.fpms; S.subsOpen.has(k) ? S.subsOpen.delete(k) : S.subsOpen.add(k); return; }
-  if ((b = hit('[data-tfeatb]'))) {
-    stop();
-    b.disabled = true;
-    return api('/api/term/feature/brief', { session: b.dataset.tfeatb }).then((r) => {
-      b.disabled = false;
-      if (r.status !== 200) return toast(r.error || 'Couldn\'t brief them', true);
-      toast(`Briefed ${r.sent.length ? r.sent.join(', ') : 'nobody'}${r.skipped.length ? ` · not now: ${r.skipped.join(', ')}` : ''}${r.warning ? ' · but: ' + r.warning : ''}`, !r.sent.length || !!r.warning);
-      FP.at = 0;
-    }, () => { b.disabled = false; toast('The panel is offline', true); });
-  }
   if ((b = hit('[data-ttodo]'))) { stop(); const k = 'todo:' + b.dataset.ttodo; S.subsOpen.has(k) ? S.subsOpen.delete(k) : S.subsOpen.add(k); return render(); }
-  if ((b = hit('[data-tthread]'))) { stop(); const id = b.dataset.tthread; setView('ai'); return setTimeout(() => aiShowThread(id), 0); }
   if ((b = hit('[data-tchat]'))) { stop(); return openMode(b.dataset.tchat, 'chat'); }
   if ((b = hit('[data-tscreen]'))) { stop(); return openMode(b.dataset.tscreen, 'screen'); }
   if ((b = hit('[data-tstop]'))) { stop(); const f = findPane(...splitKey(b.dataset.tstop)); return f && openClose('process', f.s.name, f.tb.id, f.p.id, f.p.fg); }
@@ -714,7 +565,7 @@ function termClick(e) {
   }
   if ((b = hit('[data-tpeek]'))) { stop(); const k = b.dataset.tpeek, f = findPane(...splitKey(k)); return openMode(k, f?.p.agent?.chat ? 'chat' : 'screen'); }
   if ((b = hit('button[data-tfold]'))) { stop(); return termFold(b.dataset.tfold); }
-  if ((b = hit('[data-tfold]')) && !hit('button, a, input')) { stop(); TV.feature = b.dataset.tfold; store.set('tv.feature', TV.feature); window.scrollTo(0, 0); return render(); } // a session: its feature page
+  if ((b = hit('[data-tfold]')) && !hit('button, a, input')) { stop(); return termFold(b.dataset.tfold); } // a click on a session's header folds it too
   // a pane: the first click peeks, the next opens it full (its chat, or its terminal)
   if ((b = hit('[data-open]')) && !hit('button, a, input')) {
     stop();
@@ -874,5 +725,3 @@ $('#view').addEventListener('dragend', () => {
   for (const el of $$('#view .dragging')) el.classList.remove('dragging');
   flushStale();
 });
-// what you type in a feature's document stays yours while the page keeps updating around it
-$('#view').addEventListener('input', (e) => { if (e.target.matches?.('[data-fped]')) FP.draft = e.target.value; });

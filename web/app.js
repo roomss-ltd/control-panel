@@ -294,13 +294,10 @@ function navCurrent() {
     else b.removeAttribute('aria-current');
   }
 }
-// a page's button takes you to its start: an open chat closes; Terminals opens on all sessions, never on a feature's page
+// a page's button takes you to its start: an open chat closes
 for (const b of $$('.nav-btn')) b.addEventListener('click', () => {
-  const feat = b.dataset.view === 'term' && typeof TV !== 'undefined' && TV.feature;
-  if (feat) { TV.feature = ''; store.set('tv.feature', ''); }
   if (b.dataset.view !== S.view) return setView(b.dataset.view);
   if (D.key) closePane();
-  if (feat) { render(); scrollTo(0, 0); }
 });
 
 // desktop: the sidebar collapses to its icons (remembered)
@@ -4107,10 +4104,6 @@ function toggleNotes(force) {
 function noteGo(g) {
   toggleNotes(false);
   if (g === 'bell') return toggleNotes(true);
-  if (g.startsWith('thread:')) { // a thread that needs you (threads.go)
-    if (S.view !== 'ai') { AI.goThread = g.slice(7); return setView('ai'); }
-    return aiOpenThread(g.slice(7));
-  }
   if (g.startsWith('pane:')) {
     const key = g.slice(5);
     if (S.view !== 'term') { S.openWhenSeen = key; return setView('term'); }
