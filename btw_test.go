@@ -369,7 +369,7 @@ func TestBtwOwnerWordsOnly(t *testing.T) {
 		t.Fatalf("items = %+v, anchor %+v", its, th.Anchor)
 	}
 	raw, _ := os.ReadFile(filepath.Join(filepath.Dir(v.s.cfg.auditFile), "btw", btwParent+".md"))
-	if d := string(raw); !strings.Contains(d, "Comment: Is $12 fair?\n") || strings.Contains(d, "span class") {
+	if d := string(raw); !strings.Contains(d, "Owner: Is $12 fair?\n") || strings.Contains(d, "span class") {
 		t.Fatalf("the digest's comment is not the owner's words:\n%s", d)
 	}
 	old := []ChatItem{{K: "user", T: 10, Text: "[Side thread on a.go L1-2] Answer or change only this. " + btwPreTail + "\n\nWhy?"}}
@@ -461,8 +461,8 @@ func TestBtwDigestAndHook(t *testing.T) {
 	dir := filepath.Join(filepath.Dir(v.s.cfg.auditFile), "btw")
 	raw, err := os.ReadFile(filepath.Join(dir, btwParent+".md"))
 	d := string(raw)
-	if err != nil || strings.Count(d, "## Thread "+id) != 1 || !strings.Contains(d, "Comment: Rename this?") ||
-		!strings.Contains(d, "Last reply: reply 2") || strings.Contains(d, "reply 1") || !strings.Contains(d, "Files it edited: "+tilde(filepath.Join(v.cwd, "app.go"))) {
+	if err != nil || strings.Count(d, "## Thread "+id) != 1 || !strings.Contains(d, "Owner: Rename this?\nOutcome: reply 1\nOwner (later): Do it.\nLast reply: reply 2\n") ||
+		!strings.Contains(d, "Files it edited: "+tilde(filepath.Join(v.cwd, "app.go"))) {
 		t.Fatalf("digest (%v):\n%s", err, d)
 	}
 
@@ -482,13 +482,78 @@ func TestBtwDigestAndHook(t *testing.T) {
 		t.Fatalf("delivered twice: %d %q", code, out)
 	}
 	v.post(t, "/api/btw/resolve", map[string]any{"id": id}) // the main session hears of a Resolve on its next prompt
-	if code, out, _ := btwRunHook(t, dir, strings.NewReader(in)); code != 0 || !strings.Contains(out, "(resolved, turns: 2)") || !strings.Contains(out, "Comment: Rename this?") {
+	if code, out, _ := btwRunHook(t, dir, strings.NewReader(in)); code != 0 || !strings.Contains(out, "(resolved, turns: 2)") || !strings.Contains(out, "Owner: Rename this?") {
 		t.Fatalf("after Resolve: %d %q", code, out)
 	}
 	for _, garbage := range []string{"", "not json", `{"session_id":"../../etc/passwd"}`, `{"session_id":"` + id + `"}`} {
 		if code, out, _ := btwRunHook(t, dir, strings.NewReader(garbage)); code != 0 || out != "" {
 			t.Fatalf("stdin %q: %d %q", garbage, code, out)
 		}
+	}
+}
+
+// TestBtwDigestNamesEveryRequest: the main session hears every message the owner wrote in a thread, not only the
+// first, so a change asked for in a later reply (the thread then edits a file) reads as the owner's request. Long
+// messages keep the first and the latest.
+func TestBtwDigestNamesEveryRequest(t *testing.T) {
+	v := btwNewEnv(t, "", nil)
+	id := v.start(t, "Explain this passage.", "")
+	v.wait(t, id)
+	v.post(t, "/api/btw/reply", map[string]any{"id": id, "text": "change 15 percent\nto 20 percent"})
+	v.wait(t, id)
+	file := filepath.Join(filepath.Dir(v.s.cfg.auditFile), "btw", btwParent+".md")
+	raw, _ := os.ReadFile(file)
+	if d := string(raw); !strings.Contains(d, "Owner: Explain this passage.\n") || !strings.Contains(d, "Owner (later): change 15 percent to 20 percent\nLast reply: reply 2\n") ||
+		!strings.Contains(d, "Files it edited: ") {
+		t.Fatalf("the digest lacks the owner's later request:\n%s", d)
+	}
+
+	long := []ChatItem{{K: "user", Text: "first " + strings.Repeat("a", 600)}, {K: "text", Text: "ok\nkept as is"},
+		{K: "user", Text: "middle " + strings.Repeat("b", 600)}, {K: "text", Text: "done"},
+		{K: "user", Text: "hook says", Via: "hook"}, {K: "user", Text: "latest: rename it"}, {K: "text", Text: "renamed"}}
+	th, _ := v.b.snap(id)
+	v.b.mu.Lock()
+	v.b.digest(th, long)
+	v.b.mu.Unlock()
+	raw, _ = os.ReadFile(file)
+	d := string(raw)
+	sec := d[strings.Index(d, "## Thread "+id):]
+	if !strings.Contains(sec, "Owner: first aaa") || !strings.Contains(sec, "Outcome: kept as is\n(left out here: 1 more from the owner)\nOwner (later): latest: rename it\n") ||
+		strings.Contains(sec, "middle") || strings.Contains(sec, "hook says") || len(sec) > 2500 {
+		t.Fatalf("a long thread's digest:\n%s", sec)
+	}
+}
+
+// TestBtwPanePerms: a thread runs with the permission flags the pane's Claude was started with, in place of
+// CP_CLAUDE_CMD's: a pane started without skip-permissions gets threads without it, one started with it gets threads
+// that can edit, and an unreadable pane keeps the command as it is.
+func TestBtwPanePerms(t *testing.T) {
+	rest, perms := btwSplitPerms([]string{"claude", "--model", "haiku", "--permission-mode", "acceptEdits", "--dangerously-skip-permissions", "--permission-mode=plan"})
+	if !slices.Equal(rest, []string{"claude", "--model", "haiku"}) || !slices.Equal(perms, []string{"--permission-mode", "acceptEdits", "--dangerously-skip-permissions", "--permission-mode=plan"}) {
+		t.Fatalf("split = %q %q", rest, perms)
+	}
+	old := claudeCmd
+	t.Cleanup(func() { claudeCmd = old })
+	claudeCmd = "claude"
+	if a := btwArgs(btwThread{ID: "x", Perms: []string{"--dangerously-skip-permissions"}}, true); !slices.Equal(a[:3], []string{"claude", "--dangerously-skip-permissions", "-p"}) {
+		t.Fatalf("a skip-permissions pane under a plain command: %q", a)
+	}
+	claudeCmd = "teamclaude run --dangerously-skip-permissions"
+	if a := btwArgs(btwThread{ID: "x"}, true); !slices.Equal(a[:4], []string{"teamclaude", "run", "--dangerously-skip-permissions", "-p"}) {
+		t.Fatalf("unknown pane flags must keep the command: %q", a)
+	}
+	if btwPermFlags(0) != nil || btwPermFlags(os.Getpid()) == nil || len(btwPermFlags(os.Getpid())) != 0 {
+		t.Fatalf("this test binary's flags = %q", btwPermFlags(os.Getpid()))
+	}
+	v := btwNewEnv(t, "", nil)
+	v.s.term.last.Sessions[0].Tabs[0].Panes[0].Agent.PID = os.Getpid() // a pane started with no permission flags
+	id := v.start(t, "Change it", "")
+	v.wait(t, id)
+	if a := v.fake.calls[0].args; slices.Contains(a, "--dangerously-skip-permissions") || !slices.Equal(a[:3], []string{"teamclaude", "run", "-p"}) {
+		t.Fatalf("a plain pane's thread skips permissions: %q", a)
+	}
+	if th, _ := v.b.snap(id); th.Perms == nil {
+		t.Fatalf("the thread forgot the pane's flags: %+v", th)
 	}
 }
 

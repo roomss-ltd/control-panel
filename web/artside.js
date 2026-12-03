@@ -147,14 +147,15 @@ const asCopy = (marks) => JSON.parse(JSON.stringify(marks));
 const asShow = (extra) => { AS.shown = asCopy(AS.marks); asPost({ op: 'loaded', ok: true, comments: AS.marks, ...extra }); };
 const asReplyHow = () => `Answer each comment on the page: append {"by":"agent","text":"…","at":"<ISO time>"} to that mark's "replies" in ${AS.path}.comments.json (keep every other field).`;
 
-// what the agent gets: the file to change in place, and each open mark with where it is
+// what the agent gets: the file to change in place, and each open mark with where it is. The items are numbered in
+// the message, from 1 (a mark's place among all the page's marks would leave gaps the agent reads as lost items);
+// the mark's id is what finds it in the marks file.
 const asWhat = (m) => ({ pin: 'Comment', hl: 'Highlighted text', pen: 'Drawing', arrow: 'Arrow', box: 'Box', text: 'Text added' }[m.kind] || 'Comment');
 function asText(open) {
-  const lines = open.map((m) => {
-    const n = AS.marks.indexOf(m) + 1;
+  const lines = open.map((m, i) => {
     const what = asWhat(m);
     const ask = m.ask ? ' (a question: answer it on the page, the file needs no change for it)' : '';
-    return `${n}. ${m.text || '(no words: see the mark)'}${ask}\n   ${what}: ${m.target || ''}${m.quote ? `\n   the text: "${m.quote}"` : ''}`;
+    return `${i + 1}. ${m.text || '(no words: see the mark)'}${ask}\n   ${what} (mark ${m.id}): ${m.target || ''}${m.quote ? `\n   the text: "${m.quote}"` : ''}`;
   });
   // a side thread's mark (its popover's "Send to main chat") is answered in the chat: its pin opens the thread, which
   // never shows replies written to the mark
@@ -163,8 +164,7 @@ function asText(open) {
 }
 // what the agent gets when you answer it on a pin: the mark it is about, and your reply
 function asReplyText(m, text) {
-  const n = AS.marks.indexOf(m) + 1;
-  return `[Reply on the artefact "${AS.title}"]\nFile: ${AS.path}\nOn mark ${n} ("${m.text || 'a drawing'}", ${m.target || 'on the page'}): ${text}\n\n${asReplyHow()}`;
+  return `[Reply on the artefact "${AS.title}"]\nFile: ${AS.path}\nOn mark ${m.id} ("${m.text || 'a drawing'}", ${m.target || 'on the page'}): ${text}\n\n${asReplyHow()}`;
 }
 // hands text to the chat the artefact was opened from; true when it went
 async function asDeliver(text) {
@@ -465,7 +465,7 @@ function asThreadMarks(marks, threads, seen) {
   return { states, done };
 }
 
-if (typeof module === 'object') module.exports = { mergeMarks, asThreadMarks, asBtwFirst };
+if (typeof module === 'object') module.exports = { mergeMarks, asThreadMarks, asBtwFirst, asText, AS };
 else {
   addEventListener('message', async (e) => {
     const f = asFrame(), m = e.data;
