@@ -135,6 +135,11 @@ It always exits 0 and quickly, whatever it is given (bad JSON, a missing folder,
 prompt. The thread's own turns set `CP_BTW_THREAD`, and the hook ignores them, so a thread never takes the main
 session's digest.
 
+In a session that runs in a zellij pane (`ZELLIJ_SESSION_NAME` is set: a chat the panel shows), the hook also puts a
+short note ahead of the digest, on every prompt: the owner reads the replies in the panel, which component draws a
+chart, rows, a flow or a release walk-through, and to load the `cp-components` skill before writing one. The skill
+alone is only listed in the session, and a session that does not think of it draws a chart in ASCII.
+
 The panel never edits the settings file itself.
 
 ## Routes (owner session)

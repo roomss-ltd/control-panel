@@ -426,7 +426,7 @@ func btwQ(s string) string { b, _ := json.Marshal(s); return string(b) }
 func btwRunHook(t *testing.T, dir string, stdin io.Reader, env ...string) (int, string, time.Duration) {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestBtwHookChild$")
-	cmd.Env = append(append(os.Environ(), "BTW_HOOK_CHILD_DIR="+dir), env...)
+	cmd.Env = append(append(os.Environ(), "BTW_HOOK_CHILD_DIR="+dir, "ZELLIJ_SESSION_NAME="), env...) // not a pane unless env says so
 	cmd.Stdin = stdin
 	var out strings.Builder
 	cmd.Stdout = &out
@@ -489,6 +489,22 @@ func TestBtwDigestAndHook(t *testing.T) {
 		if code, out, _ := btwRunHook(t, dir, strings.NewReader(garbage)); code != 0 || out != "" {
 			t.Fatalf("stdin %q: %d %q", garbage, code, out)
 		}
+	}
+
+	// a chat in a zellij pane (one the panel shows) hears how its replies are drawn on every prompt, the digest
+	// after it when there is one; a thread's own prompts never do
+	pane := "ZELLIJ_SESSION_NAME=cpt-test"
+	code, out, _ = btwRunHook(t, dir, strings.NewReader(in), pane)
+	if code != 0 || json.Unmarshal([]byte(out), &got) != nil || got.HookSpecificOutput.AdditionalContext != cpcHookNote {
+		t.Fatalf("in a pane, no digest: %d %q", code, out)
+	}
+	os.WriteFile(filepath.Join(dir, btwParent+".md"), []byte(btwDigestHead+"\nAnd the tests.\n"), 0o600)
+	code, out, _ = btwRunHook(t, dir, strings.NewReader(in), pane)
+	if json.Unmarshal([]byte(out), &got) != nil || !strings.HasPrefix(got.HookSpecificOutput.AdditionalContext, cpcHookNote+"\n\n") || !strings.Contains(got.HookSpecificOutput.AdditionalContext, "And the tests.") {
+		t.Fatalf("in a pane, with a digest: %d %q", code, out)
+	}
+	if code, out, _ := btwRunHook(t, dir, strings.NewReader(in), pane, "CP_BTW_THREAD="+id); code != 0 || out != "" {
+		t.Fatalf("a thread's own prompt in a pane: %d %q", code, out)
 	}
 }
 

@@ -801,8 +801,9 @@ var btwMarkRe = regexp.MustCompile(`(?m)^<!-- /?btw:[0-9a-f-]+ -->\n`)
 
 // btwHook is the btw-hook subcommand, Claude Code's UserPromptSubmit hook: if the session about to take a prompt
 // has a pending digest, it is claimed (renamed to .delivered, so it goes once) and printed as additionalContext,
-// which the model reads and the chat doesn't show. It never fails the prompt: garbage, a missing folder or any
-// error prints nothing, and main exits 0. A thread's own prompts (CP_BTW_THREAD) never take the main's digest.
+// which the model reads and the chat doesn't show. A session in a zellij pane (a chat the panel shows) also gets
+// cpcHookNote, which says how its replies are drawn. It never fails the prompt: garbage, a missing folder or any
+// error prints no digest, and main exits 0. A thread's own prompts (CP_BTW_THREAD) never take the main's digest.
 func btwHook(args []string, stdin io.Reader, stdout io.Writer, home string) {
 	defer func() { recover() }()
 	fs := flag.NewFlagSet("btw-hook", flag.ContinueOnError)
@@ -811,8 +812,24 @@ func btwHook(args []string, stdin io.Reader, stdout io.Writer, home string) {
 	if fs.Parse(args) != nil || os.Getenv("CP_BTW_THREAD") != "" {
 		return
 	}
-	if fi, err := os.Stat(*dir); err != nil || !fi.IsDir() {
+	note := btwClaim(*dir, stdin)
+	if os.Getenv("ZELLIJ_SESSION_NAME") != "" {
+		note = strings.TrimSpace(cpcHookNote + "\n\n" + note)
+	}
+	if note == "" {
 		return
+	}
+	out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
+		"hookEventName": "UserPromptSubmit", "additionalContext": note,
+	}})
+	stdout.Write(append(out, '\n'))
+}
+
+// btwClaim claims the pending digest of the session the hook's JSON on stdin names, and returns it without its
+// markers ("" when there is none).
+func btwClaim(dir string, stdin io.Reader) string {
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		return ""
 	}
 	got := make(chan []byte, 1)
 	go func() { b, _ := io.ReadAll(io.LimitReader(stdin, 1<<20)); got <- b }()
@@ -822,22 +839,19 @@ func btwHook(args []string, stdin io.Reader, stdout io.Writer, home string) {
 	select {
 	case raw := <-got:
 		if json.Unmarshal(raw, &in) != nil || !sessionIDRe.MatchString(in.SessionID) {
-			return
+			return ""
 		}
 	case <-time.After(2 * time.Second): // stdin never closed: don't hold the prompt up
-		return
+		return ""
 	}
-	p := filepath.Join(*dir, in.SessionID+".md")
-	done := filepath.Join(*dir, in.SessionID+".delivered.md")
+	p := filepath.Join(dir, in.SessionID+".md")
+	done := filepath.Join(dir, in.SessionID+".delivered.md")
 	if os.Rename(p, done) != nil {
-		return
+		return ""
 	}
 	raw, err := os.ReadFile(done)
 	if err != nil {
-		return
+		return ""
 	}
-	out, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
-		"hookEventName": "UserPromptSubmit", "additionalContext": btwMarkRe.ReplaceAllString(string(raw), ""),
-	}})
-	stdout.Write(append(out, '\n'))
+	return btwMarkRe.ReplaceAllString(string(raw), "")
 }

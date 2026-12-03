@@ -251,7 +251,7 @@ func cpcInstall(stateDir, home, skill string, insecure bool) (linked string, err
 // each one and swapped back once.
 var cpcPreamble = strings.ReplaceAll(`---
 name: cp-components
-description: Rich components for replies the owner reads in the control panel - charts, tables, diagrams, HTML snaps, artefacts to review beside the chat, files of any type, code spans that open in the editor, live deploy pipelines and scenario replay cards. Use whenever an answer is clearer shown than told, when you hand over a file or page, when you ship a branch through stage to main, or when you run a rewind or replay.
+description: Rich components for replies the owner reads in the control panel, which shows every Claude session on this machine - charts, tables, diagrams, HTML snaps, artefacts to review beside the chat, files of any type, code spans that open in the editor, live deploy pipelines and scenario replay cards. Load it before answering whenever a reply shows numbers, rows, a flow or a process (never an ASCII chart or diagram instead) - "as a chart", "graph", "plot", "table", "compare", "how did the release or deploy go", "walk me through it stage by stage", "like a pipeline" - and when you hand over a file or page, ship a branch through stage to main, or run a rewind or replay.
 ---
 # Components in the control panel chat
 
@@ -294,6 +294,13 @@ to update it.
 | a headline number with its trend, a short status or task list | card |
 | one thing's status sheet: gauges and label/value rows | params |
 `, "ˋ", "`")
+
+// cpcHookNote is what btw-hook adds to every prompt of a Claude session in a zellij pane (a chat the panel shows).
+// The skill is only listed in the session, and a session that does not think of loading it answers "as a chart"
+// with an ASCII chart.
+const cpcHookNote = "The owner reads your replies in the control panel, which draws ```cp:<name> blocks: a chart or graph -> cp:chart; " +
+	"rows to scan -> cp:table; a flow -> cp:mermaid; how a release or deploy went, or a stage-by-stage walk-through -> " +
+	"cp:pipeline with inline stages. Load the cp-components skill before you write one; never draw these in ASCII."
 
 // cpcRenderSkill writes SKILL.md: the preamble, then one section per spec offered to the Claude chat: what it is,
 // when to use it and not, its fields, and its first example as the block to send.
