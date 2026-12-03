@@ -15,7 +15,7 @@
   /* a chat's row under Terminals: its name, and under it the session it runs in (side by side, the rail's width left
      the name a few letters) */
   .nav-q .nq-t { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 0.5rem; height: auto; padding: 0.25rem 0.5rem; }
-  .nav-q .nq-t > .orbc { grid-row: span 2; }
+  .nav-q .nq-t > .orb { grid-row: span 2; }
   .nav-q .nq-t > span, .nav-q .nq-t em { line-height: 1.25; }
   .nav-q .nq-t em { max-width: none; }
   /* in the collapsed rail's fan the name gives way first, the session stays readable */
@@ -66,11 +66,10 @@ body.nav-mini .nav-btn[aria-current].fanned .nav-mk { background: none; box-shad
   /* collapsed, the current row's background would be a box around the bare icon (or J.A.R.V.I.S's eyes): the icon's
      colour marks the page there, as it does in the expanded rail */
   body.nav-mini .nav-btn[aria-current="page"] { background: none; }
-  /* the chats under Terminals: smaller type and orbs, spaced apart */
+  /* the chats under Terminals: smaller type, spaced apart */
   .nav-q { gap: 0.3125rem; margin-top: 0.25rem; margin-bottom: 0.375rem; }
   .nav-q .nq-t { padding: 0.3125rem 0.5rem; column-gap: 0.4375rem; font-size: 0.71875rem; }
   .nav-q .nq-t em { font-size: 0.625rem; }
-  .nav-q .nq-t > .orbc { transform: scale(.78); transform-origin: center; }
   /* every chat is listed, so the list scrolls on its own and the page rows under it (Browser, Files, CI, the
      machine's rings) stay in view; .nav-list still scrolls when even those don't fit */
   #nav-q-term { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
@@ -92,7 +91,7 @@ body.nav-mini .nav-btn.fanned .nav-mk .i { transform: scale(1.12); }
   .nav-q .nq-grp + .nq-grp { margin-top: 0.25rem; padding-top: 0.4375rem; border-top: 1px solid rgba(255, 255, 255, .06); }
   .nav-q .nq-sess { padding: 0 0.5rem; font-size: 0.5625rem; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
     color: var(--faint); opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .nav-q .nq-grp .nq-t > .orbc { grid-row: auto; }
+  .nav-q .nq-grp .nq-t > .orb { grid-row: auto; }
 }
 
 @media (min-width: 900px) {

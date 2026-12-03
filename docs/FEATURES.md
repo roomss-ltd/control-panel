@@ -32,7 +32,11 @@ page by name, `j`/`k` step through terminals, `n` opens notifications.
 ## Terminals and agent panes
 
 **What it does.** Mirrors zellij one to one: every live session, its tabs, and each tab's panes, in zellij's own
-order (rows never jump around). Each pane wears a status orb and a plain-words state. Click a pane to peek at
+order (rows never jump around). Each pane wears a state icon and a plain-words state: shape, colour and motion
+together (a turning blue arc while an agent works, a breathing amber "?" when it needs an answer, a pulsing orange
+"!" diamond when it can't go on without you, a green check once done; a server's green ripple, amber ticking clock,
+red cross, grey stop square; a shell's grey ring), the solid ones being those that need you. The same icons mark
+the chats in the sidebar, the chat's header and switcher, the jump list, the split view and the notifications. Click a pane to peek at
 it, click again to open its drawer: a live **screen**, a **chat** (for Claude and Codex panes) and a message
 box. From the page you can create a session, tab or pane (choosing the start folder from a picker: `~`, `~/repos/*`,
 `~/projects/*`, `~/side-quests/*`), rename, move and close them, upload an image into a chat, and put several chats
@@ -41,7 +45,7 @@ it on its row: what it is on now and what is left, in its own words.
 
 **Where.** `terminals.go` (the model and the states), `zellij.go` (CLI calls, prompt parsing), `panes.go` (the
 HTTP handlers: stream, input, create, close), `fit.go` (sizing a tab to the page), `vnc.go` (terminal as VNC),
-`unqueue.go`, `dirs.go`, `todos.go` (the to-do lists, `GET /api/term/todos`); UI in `web/terms.js`, `web/split.js`, `web/orbs.js` and the pane drawer in `web/app.js`.
+`unqueue.go`, `dirs.go`, `todos.go` (the to-do lists, `GET /api/term/todos`); UI in `web/terms.js`, `web/split.js`, the state icons in `web/lib.js` (`orbHTML`, styled in `web/app.css`) and the pane drawer in `web/app.js`.
 What the Terminals page and J.A.R.V.I.S lost with the feature page and threads: [remove-web.md](remove-web.md).
 
 **How it works.**

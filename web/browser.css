@@ -361,10 +361,6 @@ body.br-resizing-y, body.br-resizing-y * { cursor: ns-resize !important; user-se
 /* the send sheet */
 .br-prev { display: block; width: 100%; max-height: 13rem; object-fit: contain; margin-top: 0.875rem; border-radius: 0.625rem; background: var(--br-stage); box-shadow: 0 0 0 1px var(--border); }
 .br-dlg .fm-agb b { display: flex; align-items: center; gap: 0.375rem; }
-.br-dot { width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: var(--faint); flex: 0 0 auto; }
-.br-dot.working { background: var(--au-blue); }
-.br-dot.asking, .br-dot.waiting { background: var(--warn); }
-.br-dot.idle { background: var(--ok); }
 .br-what { margin-top: 0.75rem; font-size: 0.75rem; color: var(--muted); }
 .br-what summary { cursor: pointer; }
 .br-what pre { margin: 0.5rem 0 0; padding: 0.625rem; max-height: 12rem; overflow: auto; border-radius: 0.5rem; background: var(--bg); font: 0.6875rem/1.5 var(--mono); white-space: pre-wrap; word-break: break-word; }

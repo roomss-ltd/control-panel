@@ -38,7 +38,6 @@ keeps the original author's credit in its header comment.
 | `web/eyetracker.js` (JARVIS's mark in the sidebar) | Eye tracker by Bencho | MIT ("bencho.dev/licence") |
 | `web/slingshot.js` (send button) | Slingshot by Bencho | MIT ("bencho.dev/licence") |
 | `web/seek.js` (title-bar search) | Search by Bencho | MIT ("bencho.dev/licence") |
-| `web/orbs.js` (terminal status orbs) | The glass-sphere shader of [Murmur](https://github.com/krispuckett/murmur) by Kris Puckett | MIT |
 
 ## Tools the panel runs but does not ship
 

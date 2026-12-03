@@ -328,6 +328,38 @@ test('termState: one word per pane, from what runs in it', () => {
   assert.strictEqual(termState({ kind: 'shell', state: 'idle' }), 'idle');
   assert.strictEqual(termKind({ kind: 'cmd', state: 'running' }), 'service');
 });
+const { ORB_STATES, orbHTML } = require('./web/lib.js');
+test('state icons: every state termState names has its own glyph, colour and words', () => {
+  const states = ['working', 'input', 'blocked', 'done', 'running', 'slow', 'stopped', 'error', 'idle'];
+  assert.deepStrictEqual(Object.keys(ORB_STATES).sort(), [...states].sort());
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, 'web/app.css'), 'utf8');
+  const colour = (k) => (css.match(new RegExp(`\\.o-${k} \\{ --c: (var\\(--o-[a-z]+\\)); --orb-in: (orb-in-[a-z]);`)) || []).slice(1);
+  const entrances = new Set();
+  const seen = new Set(), labels = new Set();
+  for (const k of states) {
+    const h = orbHTML(k, 14, 'tip &amp; more');
+    assert.match(h, new RegExp(`^<i class="orb o14 o-${k}" role="img" aria-label="${ORB_STATES[k].label}" title="tip &amp; more">`));
+    const [c, entrance] = colour(k);
+    assert.ok(c && css.includes(`@keyframes ${entrance} {`), `${k} has a colour and an entrance of its own in app.css`);
+    entrances.add(entrance);
+    const glyph = h.replace(/^<i[^>]*>/, '');
+    assert.ok(!seen.has(glyph), `${k} draws a glyph no other state draws`);
+    seen.add(glyph);
+    labels.add(ORB_STATES[k].label);
+  }
+  assert.strictEqual(labels.size, states.length, 'no two states share their words');
+  assert.strictEqual(entrances.size, states.length, 'a change of state always changes the entrance, so the new icon scales in');
+  // the states that need you are the solid shapes with a glyph cut out of them: a glance finds them
+  assert.deepStrictEqual(states.filter((k) => orbHTML(k).includes('class="orb-k"')), ['input', 'blocked', 'error']);
+  // what moves is a whole layer, animated in app.css, and still under reduced motion
+  for (const c of ['spin', 'tick', 'halo', 'rip', 'beat', 'shake', 'idle']) assert.match(css, new RegExp(`\\.orb > \\.orb-${c} \\{[^}]*animation:`), c);
+  assert.match(css, /prefers-reduced-motion: reduce\) \{\s*\.orb, \.orb > svg, \.orb \.orb-ck \{ animation: none; \}/);
+  // every state but stopped moves; the motion fits the state
+  const moves = (k) => /class="orb-(spin|tick|halo|rip|beat|shake|idle)"|orb-ck/.test(orbHTML(k));
+  assert.deepStrictEqual(states.filter((k) => !moves(k)), ['stopped']);
+  assert.strictEqual(orbHTML('working', 20), orbHTML('working', 20), 'the same markup every render: morph keeps it, its animation runs on');
+  assert.match(orbHTML('<odd>'), /class="orb o20 o-idle" role="img" aria-label="&lt;odd&gt;"/, 'an unknown state: escaped words on the idle glyph');
+});
 test('askOf: the clause that needs you, not the whole reply', () => {
   assert.deepStrictEqual(askOf("It's built and tested end to end, except for the Cloudflare calls: new-box can't run until you create a Cloudflare API token for Access (step 1 below)."),
     { k: 'blocked', text: "new-box can't run until you create a Cloudflare API token for Access (step 1 below)." });

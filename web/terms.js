@@ -1,6 +1,6 @@
 'use strict';
 // ---------- the Terminals page ----------
-// Every zellij session with its tabs and panes, each pane wearing an orb for its state (orbs.js); the agents that
+// Every zellij session with its tabs and panes, each pane wearing an icon for its state (orbHTML, lib.js); the agents that
 // can't go on without you on top; views, search and a Filter menu over the sessions (in your order: drag a header); a click
 // on a pane opens its chat or screen in the drawer. It runs inside app.js's live view: every
 // update re-renders this HTML and morph patches the page in place, so everything here is a pure function of the
