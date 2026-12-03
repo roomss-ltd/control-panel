@@ -4,6 +4,7 @@
   "body": "json",
   "summary": "A span of a file in the repository, coloured, read live from disk, with Open in editor (editable beside the chat, selection to ask or edit).",
   "when": [
+    "answering where something is in the code or which function does it: one cp:code block per place, with the exact lines and a note, instead of a plain fenced copy of the code or a path:line in the text",
     "pointing at the lines you changed or are asking about: path relative to the repository (or absolute), lines as \"40-72\"; in J.A.R.V.I.S, which has no repository, an absolute or ~/ path",
     "a file the owner may want to edit (open: true puts it in the editor beside the chat)"
   ],

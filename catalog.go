@@ -251,7 +251,7 @@ func cpcInstall(stateDir, home, skill string, insecure bool) (linked string, err
 // each one and swapped back once.
 var cpcPreamble = strings.ReplaceAll(`---
 name: cp-components
-description: Rich components for replies the owner reads in the control panel - charts, tables, diagrams, HTML snaps, artefacts to review beside the chat, files of any type, code spans that open in the editor, live deploy pipelines and scenario replay cards. Use whenever an answer is clearer shown than told, when you hand over a file or page, when you ship a branch through stage to main, or when you run a rewind or replay.
+description: Rich components for replies the owner reads in the control panel. Load this skill before answering any question about where something is in the repository's code (show me where X is computed, where Y happens, point me at the function that does Z, which function builds W) and before any reply that names the lines you changed. Such an answer shows each place as a cp:code block, which opens in the editor, never as a plain code fence or a bare path and line number. Also use whenever an answer is clearer shown than told (charts, tables, diagrams, HTML snaps), when you hand over a file or page (artefacts, files of any type), when you ship a branch through stage to main (live deploy pipelines), or when you run a rewind or replay (scenario replay cards).
 ---
 # Components in the control panel chat
 
@@ -287,7 +287,7 @@ to update it.
 | show a quick visual or design in HTML | snap |
 | hand over a page for review and comments | artifact |
 | hand over files (PDF, Word, Excel, audio, images...) | file |
-| point at lines of code | code |
+| point at code: where something is computed or defined, which function does it, lines you changed | code |
 | ask the owner to choose | buttons |
 | ship a branch through stage to main, or show how a past ship went | pipeline |
 | run a rewind case or benchmark, or show a past run's card | replay |

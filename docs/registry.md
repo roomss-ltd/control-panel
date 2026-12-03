@@ -178,6 +178,12 @@ its **Fields** (generated from the schema, or from `attrs` for html and text bod
 level into objects and arrays of objects; each form of a `oneOf`, named by its `const`) and its first example as
 the block to send.
 
+A session sees only the skill's `description` until it loads the skill, and a session asked "show me where X is
+computed" with a description about charts and pages answered with a plain code fence and never loaded it. So the
+description opens with pointing at code: load the skill before answering where something is in the code, and show
+each place as a `cp:code` block. `TestCpcSkill` keeps it first, and keeps the description one plain YAML line (no
+`: ` or ` #`) of at most 1,024 characters.
+
 On a real panel it then makes `~/.claude/skills/cp-components` a symlink to that folder, so every Claude session on
 the box loads it:
 
