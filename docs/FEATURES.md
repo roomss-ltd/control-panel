@@ -245,8 +245,8 @@ guard); UI in `web/files.js`, `web/files.css`, `web/office.js`, `web/sheet-worke
 - Saves are atomic and refuse (HTTP 409) when the file changed on disk since it was read.
 - Everything except images, media and PDF is served under a sandbox Content-Security-Policy; a file's text is
   never inserted into the page as HTML.
-- Delete, move and rename refuse paths the panel itself depends on (SSH, its own folders, Claude's credentials,
-  CI runners). There is no bin: delete is permanent.
+- Delete, move and rename refuse paths the panel itself depends on (SSH, its own folders, Claude's credentials).
+  There is no bin: delete is permanent.
 - The **name index** keeps every path under `~` and `/tmp` in compact arenas outside the Go heap (anonymous `mmap`) and rewalks every 10 minutes
   (and soon after a change made through Files). Queries match the longest word across the arena in parallel and
   rank exact name, prefix, word start, then substring; junk folders (`node_modules`, `.git`, caches) sink but stay
@@ -273,8 +273,7 @@ interface except loopback. The balancer exists because an unprivileged user has 
 CPU or RAM caps. What does work: the cores a group may run on (affinity, reversible), lower priority (nice 10 or
 19, one-way), idle disk priority (reversible) and pause/resume (SIGSTOP/SIGCONT). Rules are keyed by process-group
 key, saved in `~/.config/control-panel/limits.json`, and re-applied every 10 seconds so new processes in the group
-get them too. A rule on the key `*` is the CI reserve: while a CI job runs, every group without cores of its own is kept
-to the cores that rule names, so the rest are the runners'; when CI is idle everything gets them back. Kills ask SIGTERM first and SIGKILL after 5 s, only for the
+get them too. Kills ask SIGTERM first and SIGKILL after 5 s, only for the
 same process (matched by start time); see the guards in [ARCHITECTURE.md](ARCHITECTURE.md#concurrency-and-safety-habits).
 The sidebar's token and agent counters come from `tokens.go`.
 

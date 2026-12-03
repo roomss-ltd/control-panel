@@ -199,7 +199,10 @@ the box loads it:
 - a real file or folder, or a link to anything else: left as it is, and logged.
 
 A test panel (`-insecure-no-access`) writes `SKILL.md` in its own state folder and never touches `~/.claude`. A
-change to the link is audited (`cpc-skill-link`).
+change to the link is audited (`cpc-skill-link`). The skill's description names the owner's own phrasings ("as a
+chart", "stage by stage", "like a pipeline"...), and the `btw-hook` adds a short routing note to every prompt of a
+chat in a zellij pane ([btw.md](btw.md#the-hook-one-time-owner-step)), so a session reaches for the skill without
+being told.
 
 ## Tests
 

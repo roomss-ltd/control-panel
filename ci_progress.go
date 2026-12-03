@@ -33,12 +33,13 @@ type ciGitHubJob struct {
 
 // ciGitHubRun is one workflow run, as GitHub's list of runs reports it.
 type ciGitHubRun struct {
-	ID         int64  `json:"id"`
-	Attempt    int    `json:"run_attempt"`
-	Name       string `json:"name"`
-	Title      string `json:"display_title"`
-	Event      string `json:"event"`
-	HeadBranch string `json:"head_branch"`
+	ID         int64     `json:"id"`
+	Attempt    int       `json:"run_attempt"`
+	Created    time.Time `json:"created_at"`
+	Name       string    `json:"name"`
+	Title      string    `json:"display_title"`
+	Event      string    `json:"event"`
+	HeadBranch string    `json:"head_branch"`
 	Actor      struct {
 		Login string `json:"login"`
 	} `json:"actor"`

@@ -135,11 +135,14 @@ func TestCIConfigIgnoredWhenInsecure(t *testing.T) {
 	def := ciDefaultConfig(home)
 	os.MkdirAll(filepath.Dir(def), 0o700)
 	os.WriteFile(def, []byte(`{}`), 0o600)
-	if c := newCITracker(config{home: home, ciCfg: def, insecure: true}); c.path != "" || c.poll(time.Now(), false).Configured {
+	if c := newCITracker(config{home: home, insecure: true}); c.path != "" || c.poll(time.Now(), false).Configured {
 		t.Fatal("a test panel read the owner's default CI settings")
 	}
-	if c := newCITracker(config{home: home, ciCfg: def}); !c.poll(time.Now(), false).Configured {
+	if c := newCITracker(config{home: home}); !c.poll(time.Now(), false).Configured {
 		t.Fatal("the panel itself must read its default settings")
+	}
+	if c := newCITracker(config{home: home, ciCfg: def, insecure: true}); !c.poll(time.Now(), false).Configured {
+		t.Fatal("-ci-config naming the default path is read even by a test panel")
 	}
 	other := filepath.Join(t.TempDir(), "ci.json")
 	os.WriteFile(other, []byte(`{}`), 0o600)

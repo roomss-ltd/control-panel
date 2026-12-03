@@ -2590,9 +2590,10 @@ button.cmp:hover { color: var(--text); border-color: color-mix(in srgb, var(--au
 .seek-hit > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
 .seek-hit em { font-style: normal; font-size: 0.75rem; color: var(--faint); white-space: nowrap; }
 .seek-hit.on, .seek-hit:hover { background: rgba(255, 255, 255, .06); }
-/* the machine's pages (CI, Resources, Security) sit at the sidebar's foot, above the switcher; the work's at the top */
+/* the machine's pages (CI, Resources, Security) sit at the sidebar's foot, above the switcher; the work's at the top.
+   A long list of chats scrolls under them: they stay in view. */
 .nav-sys { display: contents; }
-@media (min-width: 900px) { .nav-sys { display: flex; flex-direction: column; gap: 0.25rem; margin-top: auto; padding-top: 0.5rem; } }
+@media (min-width: 900px) { .nav-sys { display: flex; flex-direction: column; gap: 0.25rem; margin-top: auto; padding-top: 0.5rem; position: sticky; bottom: 0; z-index: 1; background: var(--nav-bg); } }
 
 /* ---------- attachments in every chat box (the agent chat's and JARVIS's: .fchip, fxBadge): a chip per file, after
    the Attachment of the owner's kit — a tile tinted by the kind of file with its extension, the name, the size, and

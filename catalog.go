@@ -254,7 +254,7 @@ func cpcInstall(stateDir, home, skill string, insecure bool) (linked string, err
 // each one and swapped back once.
 var cpcPreamble = strings.ReplaceAll(`---
 name: cp-components
-description: The owner reads this chat in the control panel, which draws rich components inline. Load this skill before answering where something is in the repository's code (where X is computed) or naming the lines you changed - show each place as a cp:code block, not a plain code fence or a bare path. To SHOW anything visual ("show me what X could look like", "preview X", "N variants of X", a mock-up, a design, layout or colour study) reply with a cp:snap block, the HTML inline here; a page for review is a cp:artifact block - never claude.ai or any outside page unless asked for a link. Also charts, tables, diagrams, files of any type, live deploy pipelines and scenario replay cards - use them whenever an answer is clearer shown than told, when you hand over a file, ship a branch through stage to main, or run a rewind or replay. A chart is a cp:chart block, never an MCP chart tool like easel's, which the panel cannot show.
+description: The owner reads this chat in the control panel, which shows every Claude session on this machine and draws rich components inline. Load this skill before answering where something is in the repository's code (where X is computed) or naming the lines you changed - show each place as a cp:code block, not a plain code fence or a bare path. To SHOW anything visual ("show me what X could look like", "preview X", "N variants of X", a mock-up or design) reply with a cp:snap block, the HTML inline here; a page for review is a cp:artifact block - never claude.ai or any outside page unless asked for a link. Load it too before any reply with numbers, rows, a flow or a process - charts, tables, diagrams, never ASCII - "as a chart", "graph", "plot", "table", "compare", "how did the deploy go", "stage by stage", "like a pipeline" - and to hand over a file, ship a branch through stage to main, or run a rewind or replay. A chart is a cp:chart block, never an MCP chart tool like easel's, which the panel cannot show.
 ---
 # Components in the control panel chat
 
@@ -302,6 +302,13 @@ to update it.
 | a headline number with its trend, a short status or task list | card |
 | one thing's status sheet: gauges and label/value rows | params |
 `, "ˋ", "`")
+
+// cpcHookNote is what btw-hook adds to every prompt of a Claude session in a zellij pane (a chat the panel shows).
+// The skill is only listed in the session, and a session that does not think of loading it answers "as a chart"
+// with an ASCII chart.
+const cpcHookNote = "The owner reads your replies in the control panel, which draws ```cp:<name> blocks: a chart or graph -> cp:chart; " +
+	"rows to scan -> cp:table; a flow -> cp:mermaid; how a release or deploy went, or a stage-by-stage walk-through -> " +
+	"cp:pipeline with inline stages. Load the cp-components skill before you write one; never draw these in ASCII."
 
 // cpcRenderSkill writes SKILL.md: the preamble, then one section per spec offered to the Claude chat: what it is,
 // when to use it and not, its fields, and its first example as the block to send.

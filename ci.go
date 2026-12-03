@@ -112,7 +112,8 @@ type CI struct {
 	Queue       []CIQueued     `json:"queue"`
 	Day         Totals         `json:"day"`
 	Week        Totals         `json:"week"`
-	All         Totals         `json:"all"` // every job the panel has seen finish (the last runs of each repo, then on)
+	All         Totals         `json:"all"`                  // every finished job the panel keeps (the week, and each repo's last runs)
+	TotalsFrom  int64          `json:"totalsFrom,omitempty"` // while the week is being filled in: from when the totals are whole
 	ByWorkflow  []WorkflowStat `json:"byWorkflow"`
 	Recent      []Job          `json:"recent"` // the newest 30 finished jobs of each repo, newest first
 	Notify      []Job          `json:"-"`      // the jobs of runs notify.actors started that ended since the panel started: the only ones notes.go announces
@@ -156,13 +157,13 @@ type ciTracker struct {
 // ciDefaultConfig is where the settings file lives unless -ci-config says otherwise.
 func ciDefaultConfig(home string) string { return filepath.Join(home, ".config/control-panel/ci.json") }
 
-// newCITracker makes the CI tracker for the panel's settings. A test panel (-insecure-no-access) never reads the
-// owner's default settings file, so it never asks GitHub or AWS on its own; it reads one only when -ci-config
-// names another path.
+// newCITracker makes the CI tracker for the panel's settings: the -ci-config file, else the default one. A test
+// panel (-insecure-no-access) never reads the default on its own, so it never asks GitHub or AWS unless -ci-config
+// names a file (the default path too).
 func newCITracker(cfg config) *ciTracker {
 	path := cfg.ciCfg
-	if cfg.insecure && path != "" && filepath.Clean(path) == ciDefaultConfig(cfg.home) {
-		path = ""
+	if path == "" && !cfg.insecure {
+		path = ciDefaultConfig(cfg.home)
 	}
 	return &ciTracker{path: path, spawn: func(f func()) { go f() }, start: time.Now(), aws: map[string]*ciAWSState{}}
 }
@@ -281,7 +282,7 @@ func (s *ciSettings) fleetOf(name string) string {
 	return "Other"
 }
 
-// ciTotals fills the per-period totals and the per-workflow stats from every finished job seen.
+// ciTotals fills the per-period totals and the per-workflow stats (the week's) from the finished jobs kept.
 func ciTotals(out *CI, all []Job, now time.Time) {
 	dayCut, weekCut := now.Add(-24*time.Hour).Unix(), now.Add(-7*24*time.Hour).Unix()
 	type agg struct {
@@ -298,6 +299,9 @@ func ciTotals(out *CI, all []Job, now time.Time) {
 			addJob(&out.Week, j)
 		}
 		addJob(&out.All, j)
+		if j.Start < weekCut {
+			continue
+		}
 		w := "Other"
 		if j.Meta != nil && j.Meta.Workflow != "" {
 			w = j.Meta.Workflow
