@@ -8,7 +8,8 @@ is a read-only, local view in the spirit of a Kubernetes dashboard. Code: `docke
 ## What you see
 
 - **The chip**, after the chat's state pill, on every pane chat:
-  - `stack · 2/3 up` with an orb: green when every container runs, amber when some do, grey when none do. Click it
+  - the stack's compose project and its count, `shopfront · 2/3 up`, with an orb: green when every container runs,
+    amber when some do, grey when none do. A long project name is cut short (the whole one is in the tooltip). Click it
     to open or close the sheet.
   - a faint **no stack** when no compose stack runs from this checkout;
   - a faint **docker off** when the panel cannot reach Docker; the reason (for example a permission error on the
@@ -16,17 +17,21 @@ is a read-only, local view in the spirit of a Kubernetes dashboard. Code: `docke
     other "can't tell".
 - **The sheet**, between the header and the chat (the chat column keeps its width):
   - a summary: the compose project, the folder, how many containers run, and the stack's CPU and memory totals;
-  - one row per container: service, state and health (with an orb), uptime (or Docker's own status for a stopped
-    container), CPU, memory, ports and restarts. A published port is a `localhost:<port>` link that opens in the
-    panel's Browser, which runs on the same machine as the stack (⌘- or Ctrl-click opens a new tab instead);
+  - one row per container: service, image, state and health (with an orb), uptime (or Docker's own status for a
+    stopped container, cut to the column's width; the whole status is on hover), CPU, memory, ports and restarts. A
+    published port is a `localhost:<port>` link that opens in the panel's Browser, which runs on the same machine as
+    the stack (⌘- or Ctrl-click opens a new tab instead). If the Browser has already failed to start, the link opens a
+    new tab; if it fails to start while the click waits for it, a message says so (the wait lasts as long as the
+    Browser is starting, which can take a minute, and at most two);
   - click a row (or Enter on it) for that container's **logs**: the last 200 lines, then new lines every 2 s while
     **Follow** is on; stderr lines are tinted red; a filter box; a copy button (copies the lines shown). Colour codes
     are stripped. Escape clears the filter, then closes the logs, then folds the sheet. The logs close by themselves
     when their container goes (the stack taken down, or the container recreated under a new id).
   - Whether the sheet is open is remembered per folder in the browser (`localStorage`, `stack.open:<folder>`). It
     also applies when the stack comes up while the chat is already open.
-  - On a narrow phone the table drops the State column (the service's orb carries it), Restarts while every count is
-    0, and the private port after a link, so the ports fit without scrolling sideways.
+  - On a narrow phone the table drops the Image column (it is in the row's tooltip), the State column (the service's
+    orb carries it), Restarts while every count is 0, and the private port after a link, so the ports fit without
+    scrolling sideways.
 - The panel never starts, stops, restarts or execs into a container. Use the terminal for that.
 
 ## How a pane finds its stack
@@ -60,8 +65,10 @@ page cache the kernel can drop, also as `docker stats` shows it. The pane route'
   versions, and an unversioned path gets the daemon's current one.
 - Timeouts: 2 s per call, 5 s for a stats call (`stats?stream=false` samples the CPU twice, a second apart). At most 8
   calls run at once, whoever makes them.
-- Polling, from the page: the chip every 15 s, the open sheet every 3 s, followed logs every 2 s; all of it only
-  while the drawer shows a pane and the browser tab is visible.
+- Polling, from the page: the chip every 5 s (so a stop or start shows within seconds with the sheet closed too; the
+  3 s cache keeps it to one Docker read per folder however many tabs ask), the open sheet every 3 s, followed logs
+  every 2 s; all of it only while the drawer shows a pane and the browser tab is visible. Followed logs stop when
+  Docker no longer knows the container, and the sheet is read again at once.
 
 ## For the owner
 

@@ -11,6 +11,7 @@
 }
 .stk-chip:hover, .stk-chip[aria-expanded="true"] { color: var(--text); background: var(--surface-2); }
 .stk-chip[aria-expanded="true"] { border-color: rgba(109, 124, 255, .35); }
+.stk-n { min-width: 0; max-width: 12rem; overflow: hidden; text-overflow: ellipsis; } /* the compose project; the counts after it always show */
 /* no stack, or Docker out of reach: just a faint word with a hollow dot, nothing to click */
 .stk-chip.none, .stk-chip.off { border-color: transparent; color: var(--faint); cursor: default; padding-left: 0.375rem; }
 .stk-chip.none:hover, .stk-chip.off:hover { background: none; color: var(--muted); }
@@ -50,6 +51,11 @@
 .stk-t a { color: var(--au-blue); text-decoration: none; font: 0.75rem "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
 .stk-t a:hover { text-decoration: underline; }
 .stk-faint { color: var(--faint); font-size: 0.75rem; }
+/* the image, cut short (the whole name on hover); the uptime at one width, so a stop's long "Exited (137) 6 seconds
+   ago" doesn't push the other columns sideways (Docker's full status on hover) */
+.stk-img span, .stk-up span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.stk-img span { max-width: 14rem; color: var(--faint); font: 0.75rem "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+.stk-up span { width: 9rem; }
 .stk-t a + .stk-faint { margin-left: 0.1875rem; }
 .stk-warn { color: var(--warn); }
 
@@ -79,11 +85,12 @@
   .stk-sheet { max-height: 45vh; }
   .stk-lb { max-height: 12rem; }
 }
-/* a narrow phone: the table loses what it can spare so the ports fit without scrolling sideways: the State column (the
-   service's orb says it, with the same words on hover and to a screen reader), Restarts while every count is 0, and the
-   private port after a link */
+/* a narrow phone: the table loses what it can spare so the ports fit without scrolling sideways: the Image (on the
+   row's hover), the State column (the service's orb says it, with the same words on hover and to a screen reader),
+   Restarts while every count is 0, and the private port after a link; the uptime takes only what it needs */
 @media (max-width: 599px) {
   .stk-in { padding: 0.5rem 0.75rem 0.75rem; }
   .stk-t th, .stk-t td { padding-left: 0.3125rem; padding-right: 0.3125rem; }
-  .stk-t tr > :nth-child(2), .stk-tw.stk-norestart .stk-t tr > :nth-child(7), .stk-t a + .stk-faint { display: none; }
+  .stk-t tr > :nth-child(2), .stk-t tr > :nth-child(3), .stk-tw.stk-norestart .stk-t tr > :nth-child(8), .stk-t a + .stk-faint { display: none; }
+  .stk-up span { width: auto; max-width: 6rem; }
 }
