@@ -399,8 +399,9 @@ function nqTerms(limit = Infinity) {
   const xs = NQ.panes.map((x) => ({ x, st: termState(x.p) }))
     .sort((a, b) => TURG.indexOf(a.st) - TURG.indexOf(b.st) || (b.x.p.since || 0) - (a.x.p.since || 0));
   const rows = xs.slice(0, limit).map(({ x, st }) => {
-    const label = x.p.agent?.title || x.label, a = x.p.agent;
-    const tip = [label, x.session, ORB_STATES[st]?.label || st, a && (a.add || a.del) ? `+${a.add || 0} −${a.del || 0} lines` : ''].filter(Boolean).join(' · ');
+    // the tab's name, as the chat's header, Terminals and search call it; the agent's own title goes in the tooltip
+    const label = x.label, a = x.p.agent, title = a?.title && a.title !== label ? a.title : '';
+    const tip = [label, title, x.session,ORB_STATES[st]?.label || st, a && (a.add || a.del) ? `+${a.add || 0} −${a.del || 0} lines` : ''].filter(Boolean).join(' · ');
     return `<button type="button" class="nav-qi nq-t" data-k="${esc(x.key)}" data-nq-pane="${esc(x.key)}" title="${esc(tip)}">${orbHTML(st, 14, esc(tip))}<span>${esc(label)}</span><em>${esc(x.session)}</em></button>`;
   });
   if (xs.length > limit) rows.push(`<button type="button" class="nav-qi nq-more" data-nq-more title="Every chat, on Terminals"><span>+${xs.length - limit} more</span></button>`);

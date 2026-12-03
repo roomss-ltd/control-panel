@@ -315,8 +315,9 @@ function jarvisMood() {
   const start = () => {
     const mk = document.querySelector('.nav-btn[data-view="ai"] [data-eyt]'); // the nav leaves a slot for it in the row's mark
     if (!mk || mk.querySelector('.eyt')) return;
-    // eyeScale 2.4: with no ball around them the eyes fill the 22 px frame, so the squint moods still read in the rail
-    const w = EyeTracker(mk, { size: 22, eyeScale: 2.4, within: 'nav, .nav, .side', below: 140, ...EYT_MOODS.calm });
+    // eyeScale 1.7 at 22 px: each eye about 3.3 x 5.6 px, some 14% under the old mark's (28 px at 1.55), as the owner
+    // asked for it a little smaller; the squints (blocked, error) still read as 2-3 px slits
+    const w = EyeTracker(mk, { size: 22, eyeScale: 1.7, within: 'nav, .nav, .side', below: 140, ...EYT_MOODS.calm });
     let mood = '';
     setInterval(() => {
       const m = jarvisMood();
