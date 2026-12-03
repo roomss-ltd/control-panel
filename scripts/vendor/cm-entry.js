@@ -1,9 +1,10 @@
-// The Files editor: CodeMirror 6 with the panel's colours, a minimap, and a language per file extension.
-// Bundled once into web/cm.min.js (see build.sh); files.js loads it the first time a text file opens.
+// The panel's editor (Files, and the code editor beside a chat: web/parts/code.js): CodeMirror 6 with the panel's
+// colours, a minimap, a language per file extension, and a unified merge view to accept or reject an agent's edit.
+// Bundled once into web/cm.min.js (see build.sh); the page loads it the first time a text file opens.
 import { EditorView, ViewPlugin, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, drawSelection, highlightSpecialChars, dropCursor, rectangularSelection, crosshairCursor } from '@codemirror/view';
 import { EditorState, Compartment } from '@codemirror/state';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { syntaxHighlighting, syntaxTree, HighlightStyle, indentOnInput, bracketMatching, foldGutter, foldKeymap, StreamLanguage } from '@codemirror/language';
+import { syntaxHighlighting, syntaxTree, HighlightStyle, indentOnInput, indentUnit, bracketMatching, foldGutter, foldKeymap, StreamLanguage } from '@codemirror/language';
 import { searchKeymap, highlightSelectionMatches, search } from '@codemirror/search';
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { tags as t, tagHighlighter, highlightTree } from '@lezer/highlight';
@@ -25,6 +26,12 @@ import { properties } from '@codemirror/legacy-modes/mode/properties';
 import { diff } from '@codemirror/legacy-modes/mode/diff';
 import { lua } from '@codemirror/legacy-modes/mode/lua';
 import { ruby } from '@codemirror/legacy-modes/mode/ruby';
+import { cpp } from '@codemirror/lang-cpp';
+import { java } from '@codemirror/lang-java';
+import { php } from '@codemirror/lang-php';
+import { kotlin, scala, csharp } from '@codemirror/legacy-modes/mode/clike';
+import { swift } from '@codemirror/legacy-modes/mode/swift';
+import { unifiedMergeView } from '@codemirror/merge';
 
 const LANGS = {
   py: python, pyw: python, ipynb: json, js: javascript, mjs: javascript, cjs: javascript,
@@ -35,6 +42,9 @@ const LANGS = {
   toml: () => StreamLanguage.define(toml), env: () => StreamLanguage.define(properties), ini: () => StreamLanguage.define(properties),
   cfg: () => StreamLanguage.define(properties), conf: () => StreamLanguage.define(properties), properties: () => StreamLanguage.define(properties),
   diff: () => StreamLanguage.define(diff), patch: () => StreamLanguage.define(diff), lua: () => StreamLanguage.define(lua), rb: () => StreamLanguage.define(ruby),
+  c: cpp, h: cpp, cpp: cpp, cc: cpp, hpp: cpp, java: java, php: php,
+  kt: () => StreamLanguage.define(kotlin), kts: () => StreamLanguage.define(kotlin), scala: () => StreamLanguage.define(scala),
+  cs: () => StreamLanguage.define(csharp), swift: () => StreamLanguage.define(swift),
 };
 const NAMES = { dockerfile: () => StreamLanguage.define(dockerFile), makefile: () => StreamLanguage.define(shell), '.bashrc': () => StreamLanguage.define(shell), '.zshrc': () => StreamLanguage.define(shell), '.profile': () => StreamLanguage.define(shell) };
 const langFor = (name) => {
@@ -42,6 +52,9 @@ const langFor = (name) => {
   const f = NAMES[n] || (n.startsWith('.env') ? LANGS.env : LANGS[x]);
   return f ? f() : [];
 };
+
+// The minimap's size, read by the theme below (so declared before it).
+const MINI_W = 96, MINI_LH = 2, MINI_CW = 1.1, MINI_MIN = 520; // MINI_MIN: an editor narrower than this hides the map
 
 // the session viewer's hl() colours
 const style = HighlightStyle.define([
@@ -64,6 +77,7 @@ const theme = EditorView.theme({
   '.cm-activeLineGutter': { backgroundColor: 'transparent', color: 'var(--muted)' },
   '.cm-activeLine': { backgroundColor: 'rgba(255,255,255,.04)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: 'rgba(92,157,255,.28) !important' },
+  '.cm-content ::selection, .cm-content::selection': { color: 'currentcolor' }, // the page's ::selection makes text white: selected code keeps its colours
   '.cm-selectionMatch': { backgroundColor: 'rgba(92,157,255,.14)' },
   '.cm-searchMatch': { backgroundColor: 'rgba(227,179,65,.22)' },
   '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'rgba(227,179,65,.5)' },
@@ -75,14 +89,19 @@ const theme = EditorView.theme({
   '.cm-textfield': { backgroundColor: 'var(--bg)', border: '1px solid var(--border)', borderRadius: '7px', color: 'var(--text)', padding: '3px 8px' },
   '.cm-button': { backgroundImage: 'none', backgroundColor: 'var(--surface-3)', border: '1px solid var(--border)', borderRadius: '7px', color: 'var(--text)' },
   '.cm-foldGutter span': { color: '#4b525d' },
-  '.cm-scroller': { fontFamily: 'var(--mono)', lineHeight: '1.65', marginRight: MINI_W + 'px' },
+  // the merge view (code.js: an agent's edit to accept or reject), stronger than its defaults on this background
+  '&.cm-merge-b .cm-changedLine': { backgroundColor: 'rgba(52,211,153,.1)' },
+  '&.cm-merge-b .cm-changedText': { background: 'rgba(52,211,153,.26)' },
+  '.cm-deletedChunk': { backgroundColor: 'rgba(248,113,113,.1)' },
+  '.cm-deletedChunk .cm-deletedText': { background: 'rgba(248,113,113,.3)' },
+  '.cm-scroller': { fontFamily: 'var(--mono, "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace)', lineHeight: '1.65' }, // the pages don't all define --mono: the fallback keeps code monospaced
   '.cm-mini': { position: 'absolute', top: 0, right: 0, width: MINI_W + 'px', backgroundColor: '#0b0e12', borderLeft: '1px solid #161a20', cursor: 'pointer' },
 }, { dark: true });
 
 // The minimap: the file in miniature on a canvas, 2 px a line, with a box over what's on screen. Only the lines it
 // shows are drawn (a window that slides with the scroll when the file is taller than the map, as in VS Code), so a
-// keystroke costs the same in a 100-line file and a 120,000-line log. Click or drag it to scroll.
-const MINI_W = 96, MINI_LH = 2, MINI_CW = 1.1;
+// keystroke costs the same in a 100-line file and a 120,000-line log. Click or drag it to scroll. An editor narrower
+// than MINI_MIN hides it and gives its width back to the text.
 const miniColor = tagHighlighter([ // the same colours as the text, as "classes"
   { tag: [t.keyword, t.operatorKeyword, t.modifier, t.controlKeyword, t.definitionKeyword, t.moduleKeyword], class: '#c792ea' },
   { tag: [t.string, t.special(t.string), t.regexp], class: '#a5d6a7' },
@@ -117,6 +136,10 @@ const minimap = ViewPlugin.fromClass(class {
   update(u) { if (u.docChanged || u.viewportChanged || u.geometryChanged || u.selectionSet) this.queue(); }
   draw() {
     const v = this.view, doc = v.state.doc, sd = v.scrollDOM, c = this.c, dpr = devicePixelRatio || 1;
+    const narrow = v.dom.clientWidth < MINI_MIN;
+    c.style.display = narrow ? 'none' : '';
+    sd.style.marginRight = narrow ? '' : MINI_W + 'px'; // the text stops where the map starts (CodeMirror leaves this style alone)
+    if (narrow) return;
     const H = sd.clientHeight, fit = Math.floor(H / MINI_LH), lines = doc.lines;
     if (c.width !== MINI_W * dpr || c.height !== H * dpr) { c.width = MINI_W * dpr; c.height = H * dpr; c.style.height = H + 'px'; }
     const g = c.getContext('2d');
@@ -156,12 +179,26 @@ const minimap = ViewPlugin.fromClass(class {
     g.fillStyle = 'rgba(63,233,174,.6)';
     g.fillRect(0, (cur - this.first) * MINI_LH, MINI_W, MINI_LH);
   }
-  destroy() { cancelAnimationFrame(this.raf); this.view.scrollDOM.removeEventListener('scroll', this.queue); this.c.remove(); }
+  destroy() { cancelAnimationFrame(this.raf); this.view.scrollDOM.removeEventListener('scroll', this.queue); this.view.scrollDOM.style.marginRight = ''; this.c.remove(); }
 });
 
-// editor(parent, { doc, name, readOnly, onChange(dirty), onSave() }) → { view, text(), set(doc), clean(), dirty(), destroy() }
+// The file's own indent (o.detectIndent), so Enter and Tab indent as the file does: tabs if any line starts with one,
+// else the smallest of 2, 4 or 8 spaces that a line starts with (an odd count is an alignment, not the unit); null:
+// the default.
+function indentOf(doc) {
+  if (/^\t/m.test(doc)) return '\t';
+  let n = 0;
+  for (const m of doc.slice(0, 200000).matchAll(/^( +)\S/gm)) { const k = m[1].length; if (k === 2 || k === 4 || k === 8) n = n ? Math.min(n, k) : k; }
+  return n ? ' '.repeat(n) : null;
+}
+
+// editor(parent, { doc, name, readOnly, wrap, minimap, detectIndent, onChange(dirty), onSave(), onSelect(view) })
+//   → { view, text(), set(doc), clean(), dirty(), readOnly(on), wrap(on), reveal(line), merge(original), destroy() }
+// onSelect runs when the selection or the focus changes (the code editor's selection toolbar). merge(original) shows
+// the document against original in a unified merge view (deleted lines above the new ones); merge(null) ends it.
+// detectIndent: Enter and Tab indent the way the file already does (indentOf); opt-in, so Files keeps its own.
 function editor(parent, o) {
-  const ro = new Compartment(), wrap = new Compartment();
+  const ro = new Compartment(), wrap = new Compartment(), mg = new Compartment(), unit = o.detectIndent ? indentOf(String(o.doc ?? '')) : null;
   const view = new EditorView({
     parent,
     state: EditorState.create({
@@ -170,14 +207,17 @@ function editor(parent, o) {
         lineNumbers(), foldGutter(), highlightActiveLineGutter(), highlightSpecialChars(), history(), drawSelection(), dropCursor(),
         EditorState.allowMultipleSelections.of(true), indentOnInput(), bracketMatching(), closeBrackets(), rectangularSelection(), crosshairCursor(),
         highlightActiveLine(), highlightSelectionMatches(), search({ top: true }),
-        syntaxHighlighting(style), theme, langFor(o.name || ''),
+        syntaxHighlighting(style), theme, langFor(o.name || ''), unit ? indentUnit.of(unit) : [], mg.of([]),
         ro.of(EditorState.readOnly.of(!!o.readOnly)), wrap.of(o.wrap ? EditorView.lineWrapping : []),
         keymap.of([
           { key: 'Mod-s', preventDefault: true, run: () => { o.onSave?.(); return true; } },
           ...closeBracketsKeymap, ...defaultKeymap, ...searchKeymap, ...historyKeymap, ...foldKeymap, indentWithTab,
         ]),
         o.minimap === false ? [] : minimap,
-        EditorView.updateListener.of((u) => { if (u.docChanged) o.onChange?.(!u.state.doc.eq(saved)); }),
+        EditorView.updateListener.of((u) => {
+          if (u.docChanged) o.onChange?.(!u.state.doc.eq(saved));
+          if (u.selectionSet || u.focusChanged) o.onSelect?.(u.view);
+        }),
       ],
     }),
   });
@@ -190,8 +230,13 @@ function editor(parent, o) {
     dirty: () => !view.state.doc.eq(saved),
     readOnly: (on) => view.dispatch({ effects: ro.reconfigure(EditorState.readOnly.of(on)) }),
     wrap: (on) => view.dispatch({ effects: wrap.reconfigure(on ? EditorView.lineWrapping : []) }),
+    reveal(line) {
+      const l = view.state.doc.line(Math.max(1, Math.min(line, view.state.doc.lines)));
+      view.dispatch({ selection: { anchor: l.from }, effects: EditorView.scrollIntoView(l.from, { y: 'center' }) });
+    },
+    merge: (original) => view.dispatch({ effects: mg.reconfigure(original == null ? [] : unifiedMergeView({ original, mergeControls: false, gutter: true })) }),
     destroy: () => view.destroy(),
   };
 }
 
-window.CM = { editor };
+window.CM = { editor, merge: unifiedMergeView };

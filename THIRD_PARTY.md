@@ -45,3 +45,17 @@ keeps the original author's credit in its header comment.
 The panel starts programs that you install separately (zellij, cloudflared, Chromium, gh, ripgrep,
 ImageMagick, ffmpeg, TigerVNC, faster-whisper, the `claude` and `codex` CLIs). They keep their own
 licences; nothing of them is copied into this repository.
+
+## Added to `web/cm.min.js` for the code editor
+
+The code editor beside a chat (`web/parts/code.js`) needs a merge view and five more languages. They are bundled
+into `web/cm.min.js` by the same `scripts/vendor/build.sh`, pinned in `scripts/vendor/package.json` and its lock
+file. Every one is MIT (CodeMirror and Lezer, Marijn Haverbeke and others), per its `package.json`.
+
+| Package | Version | What it adds |
+|---|---|---|
+| `@codemirror/merge` | 6.13.0 | the unified merge view: an agent's edit shown against the old text, to accept or reject |
+| `@codemirror/lang-cpp`, `@lezer/cpp` | 6.0.3, 1.1.6 | C and C++ (`.c .h .cpp .cc .hpp`) |
+| `@codemirror/lang-java`, `@lezer/java` | 6.0.2, 1.2.1 | Java |
+| `@codemirror/lang-php`, `@lezer/php` | 6.0.2, 1.0.6 | PHP |
+| `@codemirror/legacy-modes` (already listed) | 6.5.5 | its `clike` mode for Kotlin, Scala and C#, and its `swift` mode, now also bundled |
