@@ -11,9 +11,9 @@ assistant that watches over all of it.
 - **Terminals** — every [zellij](https://zellij.dev) session, tab and pane, each with a truthful state
   (working, asking you something, finished, stalled, running a server). Open a pane to see its live screen, type
   into it, answer a permission prompt with one tap, or put several agents' chats side by side.
-- **Claude and Codex agent panes** — for each agent: the chat built from its transcript, subagents and
-  background shells, context-window fill, cost, the files it wrote, the pull requests it opened and where they
-  are deployed, and automatic context compaction.
+- **Claude and Codex agent panes** — for each agent: the chat built from its transcript, its own to-do list,
+  subagents and background shells, context-window fill, cost, the files it wrote, the pull requests it opened and
+  where they are deployed, and automatic context compaction.
 - **Browser** — a Chromium that runs on the VM and streams to your page, so `localhost` is the VM's. Real
   DevTools docked beside it, annotate a page and send it to an agent, a list of the web servers running on the
   box with one-click **Run** for your projects, and (on a Cube image) agents' own browsers watched live and
@@ -24,9 +24,6 @@ assistant that watches over all of it.
 - **Resources and CI** — CPU, memory, disks, network, process groups with a *balancer* (cores, priority, pause),
   and self-hosted GitHub Actions runners at a glance.
 - **Notifications** — an agent finished or is stuck, a CI job failed, the disk is filling.
-- **Features and threads** — treat a zellij session as a *feature*: an owner-written record, a plan of
-  milestones whose steps count as done only with proof, a supervisor that nudges a quiet team, code delivery from
-  worktree to production.
 - **J.A.R.V.I.S** — a chat view for an AI assistant (one conversation across the panel and Telegram, tables,
   diagrams, charts, cards) that can run the fleet for you. The assistant itself is the companion repository
   `vm-agent` (a [Hermes](https://github.com/NousResearch/hermes-agent) agent); this panel is its
@@ -90,7 +87,7 @@ non-loopback address.
 
 Before you leave it running, read these four things:
 
-1. **Background model runs cost tokens.** With J.A.R.V.I.S chats and threads in use, the panel runs short
+1. **Background model runs cost tokens.** With the J.A.R.V.I.S chat in use, the panel runs short
    `claude -p` jobs in the background (chat summaries). Set `CP_NO_BACKGROUND_MODELS=1` in the panel's
    environment to turn them off.
 2. **Context compaction is on by default.** A Claude past 60% of its context window gets `/compact` typed into
@@ -147,8 +144,8 @@ misconfigured tunnel fails closed with a 403, and the PIN is a second factor beh
 Environment variables the panel reads: `CP_NO_BACKGROUND_MODELS=1` (no background `claude -p` runs),
 `CP_NO_AGENT_WATCH=1` (do not install the agent-browser wrapper), `CP_AWS_REPOS` (comma-separated `owner/repo`
 the CI page asks GitHub about for cloud-side runners), `CP_CLAUDE_CMD` (the command typed into a new pane to
-start Claude Code, and with `--resume <session id>` to resume it; default `claude`), and for debugging `BR_DEBUG`, `BR_NOCAP`,
-`CP_FEATURE_QUIET`. `panel.env` is sourced by the run scripts, so `export` them there. Where state lives:
+start Claude Code, and with `--resume <session id>` to resume it; default `claude`), and for debugging `BR_DEBUG` and
+`BR_NOCAP`. `panel.env` is sourced by the run scripts, so `export` them there. Where state lives:
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#state-on-disk).
 
 ## Testing
@@ -163,11 +160,9 @@ node --test lib_test.js sheet_test.js          # the JavaScript helpers
 The Go tests inject fakes for zellij, Hermes and `gh` where they need them. Four of them drive a real shared Chromium
 (`TestBrowserLive`, `TestBrowserPatches`, `TestBrowserDevTools`, `TestAgentWatch`); the browser ones skip
 themselves when no Chromium is installed, and `TestAgentWatch` also needs the Cube image's `cube-browser`.
-[`acceptance/v8/`](acceptance) holds black-box tests of the feature pages and agent API: `acceptance/v8/run.sh
-[source dir] [output dir]` builds the checkout, runs it on free ports in a scratch home with a private zellij and
-stand-ins for Hermes, `claude` and `gh`, and runs the `node --test` suites against it (it needs bash, go, git,
-curl, python3, zellij and Node 20+; the `ui*` suites also need Playwright, see the header of the script). The
-agent-API contract with vm-agent is tested from that repository: `mcp/contract/run.sh <this checkout>`.
+`scripts/go-test-safe.sh ALL` (or `'<regex>'`) runs the suite without those four, for a machine where another run
+or a live browser is using that Chromium. The agent-API contract with vm-agent is tested from that repository:
+`mcp/contract/run.sh <this checkout>`.
 
 ## Repository layout
 
@@ -180,13 +175,13 @@ agent-API contract with vm-agent is tested from that repository: `mcp/contract/r
 | `claude.go`, `codex.go`, `transcript.go`, `agents.go`, `artifacts.go`, `skills.go`, `compact.go`, `pr.go`, `ship.go` | agents, their transcripts and what they produce |
 | `browser*.go`, `cdp.go`, `ws.go` | the Browser, DevTools, agent watching, recordings, websockets |
 | `fs*.go`, `git.go` | Files |
-| `agent.go`, `assistant.go`, `aisession.go`, `aicard.go`, `chapters.go`, `digest.go`, `telegram.go`, `threads.go`, `nav.go`, `scout.go`, `notes.go`, `teamdeliver.go` | the assistant, threads, notifications, the agent API |
-| `feat*.go`, `feature.go` | features: records, supervisor, proof, page data |
+| `agent.go`, `assistant.go`, `aisession.go`, `aicard.go`, `chapters.go`, `digest.go`, `telegram.go`, `notes.go` | the assistant, notifications, the agent API |
+| `todos.go` | each agent's to-do list for the Terminals page |
 | `stt.go`, `stt_worker.py` | dictation |
 | `web/` | the UI, embedded with `go:embed`; `web/novnc/` is third-party |
-| `scripts/vendor/` | rebuilds the vendored viewer libraries in `web/`; `scripts/icons.mjs` builds `web/icons.js` |
+| `scripts/vendor/` | rebuilds the vendored viewer libraries in `web/`; `scripts/icons.mjs` builds `web/icons.js`; `scripts/go-test-safe.sh` runs the Go tests without the shared-browser ones |
 | `run-panel.sh`, `run-tunnel.sh`, `ensure-panel.sh`, `panel.env.example` | running and hosting |
-| `acceptance/`, `testdata/`, `*_test.go`, `*_test.js` | tests |
+| `testdata/`, `*_test.go`, `*_test.js` | tests |
 | `docs/` | [ARCHITECTURE](docs/ARCHITECTURE.md), [HOSTING](docs/HOSTING.md), [FEATURES](docs/FEATURES.md) |
 
 Contributing, or pointing a coding agent at the repo: start with [AGENTS.md](AGENTS.md).
@@ -195,10 +190,8 @@ Contributing, or pointing a coding agent at the repo: start with [AGENTS.md](AGE
 
 `vm-agent` (the sibling repository, usually cloned next to this one) is the other half. It sets up Hermes with a persona, skills and an MCP server that calls
 this panel's agent API as tools (see the table in [ARCHITECTURE.md](docs/ARCHITECTURE.md#the-agent-api-port-7778)),
-adds the `jarvis` command agents use to report in, and the `feature` helper that gives each thread one branch and a
-worktree per agent. How the main assistant and its per-feature threads fit together is in its
-`docs/THREADS.md` in that repository; its own components, ports and files are in its
-`docs/ARCHITECTURE.md`. The panel works without it; the J.A.R.V.I.S page then says the
+adds the `jarvis` command agents use to report in to Main, the one conversation. Its own components, ports and files
+are in its `docs/ARCHITECTURE.md`. The panel works without it; the J.A.R.V.I.S page then says the
 assistant is not set up.
 
 ## License

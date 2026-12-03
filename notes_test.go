@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -107,5 +108,32 @@ func TestNotesAnnounceCIFailuresAndFullDisks(t *testing.T) {
 	}, "\n")
 	if got := kinds(n.Notes); got != want {
 		t.Fatalf("notes:\n%s\nwant:\n%s\n(a failure is told once; a full disk again only after it went below 85%%)", got, want)
+	}
+}
+
+// Nothing holds a note back any more (no lead is owed any): 10,000 notes raised and read leave the newest maxNotes,
+// in memory and in the file.
+func TestNotesStayBounded(t *testing.T) {
+	n := newNotifier(filepath.Join(t.TempDir(), "notes.json"))
+	said := func(TPane) string { return "Done." }
+	now := time.Unix(1000, 0)
+	n.observe(now, terms(agentPane(1, "waiting", ""), agentPane(2, "waiting", "")), CI{}, Resources{}, said)
+	for i := 0; i < 10000; i++ {
+		now = now.Add(2 * time.Second)
+		n.observe(now, terms(agentPane(1, "working", ""), agentPane(2, "waiting", "")), CI{}, Resources{}, said)
+		n.observe(now.Add(time.Second), terms(agentPane(1, "waiting", ""), agentPane(2, "waiting", "")), CI{}, Resources{}, said)
+		latest, _ := n.badge()
+		n.markSeen(latest)
+	}
+	m := newNotifier(n.file)
+	if m.Next != 10000 || len(m.Notes) != maxNotes || m.Notes[0].ID != 10000-maxNotes+1 || m.unread() != 0 {
+		t.Fatalf("after 10,000 notes: next %d, %d kept from #%d, %d unread", m.Next, len(m.Notes), m.Notes[0].ID, m.unread())
+	}
+	fi, err := os.Stat(n.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Size() > 64<<10 {
+		t.Fatalf("the notes file grew past its cap: %d bytes", fi.Size())
 	}
 }

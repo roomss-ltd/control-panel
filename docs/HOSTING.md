@@ -62,7 +62,7 @@ Tools, by how much the panel needs them:
 | Tool | Needed for | Without it |
 |---|---|---|
 | Go (the version in `go.mod`, currently 1.27.1) | building the panel | cannot build |
-| `zellij` 0.45 (the version this was built and tested with) or newer | Terminals, agent panes, features, everything about sessions | the Terminals page is empty |
+| `zellij` 0.45 (the version this was built and tested with) or newer | Terminals, agent panes, everything about sessions | the Terminals page is empty |
 | `cloudflared` | the tunnel (remote access) | local-only use |
 | `git`, `pgrep` (procps), `script` (util-linux) | the scripts, worktree and PR views, headless zellij attach | parts of those views |
 | `claude` ([Claude Code](https://docs.claude.com/en/docs/claude-code)) | Claude panes, chat transcripts, token use | no Claude panes; background summaries are skipped |
@@ -73,7 +73,7 @@ Tools, by how much the panel needs them:
 | `convert` (ImageMagick) | fast photo thumbnails, HEIC | falls back to Go's image library; HEIC does not open |
 | `ffmpeg` and a faster-whisper venv | voice dictation in chat boxes | the mic answers "not set up" |
 | Xtigervnc, `xterm`, `xrandr` | terminal and browser as VNC | falls back to the screen/frame streams |
-| the sibling `vm-agent` repo | the J.A.R.V.I.S assistant and feature threads | that page says the assistant is not set up |
+| the sibling `vm-agent` repo | the J.A.R.V.I.S assistant | that page says the assistant is not set up |
 
 The `claude-tab-status` zellij plugin (it writes `/tmp/claude-tab-status/<session>.json`) is optional: it is a
 fallback status signal, mainly for Codex.
@@ -207,10 +207,10 @@ export CP_AWS_REPOS=example-org/example-repo,example-org/another-repo   # CI pag
 export CP_CLAUDE_CMD="claude --dangerously-skip-permissions"   # command typed to start Claude in a new pane (default: claude); see section 3
 ```
 
-**Decide about `CP_NO_BACKGROUND_MODELS` now.** With J.A.R.V.I.S chats and threads in use, the panel runs short
+**Decide about `CP_NO_BACKGROUND_MODELS` now.** With the J.A.R.V.I.S chat in use, the panel runs short
 `claude -p` jobs in the background (a haiku summary line per chat stretch, readable versions of agent
 messages) that spend tokens on the account the `claude` CLI is signed in to. `CP_NO_BACKGROUND_MODELS=1` turns
-those off. The feature report (sonnet) only runs when you press the button for it.
+those off.
 
 Start both pieces in the foreground first to watch them:
 
@@ -375,8 +375,6 @@ you moved them:
   `~/.config/control-panel/agent-token`; vm-agent reads that file.
 
 `-hermes-env` (default `~/.hermes/.env`) is the file the Connections form writes Telegram settings into.
-Threads and features are described in [FEATURES.md](FEATURES.md) and, from the vm-agent side, in
-`vm-agent/docs/THREADS.md`.
 
 ### Context compaction
 
@@ -392,9 +390,9 @@ it off from the page.
 | `~/.local/state/control-panel/audit.jsonl` | sign-ins, PIN failures, lockouts, Access rejects, file and terminal actions |
 | `~/.local/state/control-panel/client-errors.jsonl` | uncaught JavaScript errors reported by browsers (with the user agent) |
 | `~/.config/control-panel/` | PIN hash, login sessions, agent token, balancer rules |
-| `~/.local/state/control-panel/` | all other state: threads, notes, token use, browser profile, recordings |
+| `~/.local/state/control-panel/` | all other state: notes, chat summaries, token use, browser profile, recordings |
 
-Back up `~/.config/control-panel/` and `~/.local/state/control-panel/` if you care about threads and history.
+Back up `~/.config/control-panel/` and `~/.local/state/control-panel/` if you care about notes and history.
 To lock everyone out, delete `~/.config/control-panel/sessions.json` and restart, or press **Lock panel** in the
 menu. To reset a forgotten PIN, run `./control-panel set-pin` on the VM.
 

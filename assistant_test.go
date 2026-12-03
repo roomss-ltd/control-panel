@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -47,7 +48,8 @@ func TestToItems(t *testing.T) {
 	}
 }
 
-// fakeHermes: a Telegram session and the panel session, and a chat stream that fails like a missing provider.
+// fakeHermes: a Telegram session and the panel session, an old thread's session (thread-x) the panel must never
+// read, and a chat stream that fails like a missing provider.
 func fakeHermes(t *testing.T) *httptest.Server {
 	mux := http.NewServeMux()
 	auth := func(h http.HandlerFunc) http.HandlerFunc {
@@ -67,7 +69,7 @@ func fakeHermes(t *testing.T) *httptest.Server {
 		case "telegram":
 			fmt.Fprint(w, `{"data":[{"id":"tg1","source":"telegram","message_count":2,"last_active":5}]}`)
 		default:
-			fmt.Fprint(w, `{"data":[{"id":"panel","source":"api_server","message_count":1,"last_active":3},{"id":"other","source":"api_server","message_count":1,"last_active":4}]}`)
+			fmt.Fprint(w, `{"data":[{"id":"panel","source":"api_server","message_count":1,"last_active":3},{"id":"other","source":"api_server","message_count":1,"last_active":4},{"id":"thread-x","source":"api_server","message_count":2,"last_active":6}]}`)
 		}
 	}))
 	mux.HandleFunc("GET /api/sessions/{id}/messages", auth(func(w http.ResponseWriter, r *http.Request) {
@@ -403,5 +405,81 @@ func TestHermesAwayHoldsTheQueue(t *testing.T) {
 	}
 	if errs != 1 {
 		t.Fatalf("one notice per outage, got %d", errs)
+	}
+}
+
+// An old thread's Hermes session (thread-<id>, from before threads were removed) is no chat: never read, never shown.
+func TestNoThreadSessionsShown(t *testing.T) {
+	if ch := channelOf(hSession{ID: "thread-x", Source: "api_server"}); ch != "" {
+		t.Fatalf("a thread session is channel %q", ch)
+	}
+	key := filepath.Join(t.TempDir(), "key")
+	os.WriteFile(key, []byte("k\n"), 0o600)
+	a := newAssistant(fakeHermes(t).URL, key, "") // fakeHermes fails the test if thread-x is read
+	a.refresh(context.Background())
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, ok := a.sess["thread-x"]; ok || len(a.items) != 3 {
+		t.Fatalf("thread session read, or Main isn't the channels' items: %v", a.items)
+	}
+	for _, it := range a.items {
+		if strings.HasPrefix(it.K, "thread-") {
+			t.Fatalf("a thread's item in Main: %+v", it)
+		}
+	}
+}
+
+// GET /api/ai/stream and /api/ai/history serve Main, the only conversation: no threads in the stream, and an old
+// page's ?thread= changes nothing.
+func TestAIStreamMainOnly(t *testing.T) {
+	e := newTestServer(t)
+	key := filepath.Join(t.TempDir(), "key")
+	os.WriteFile(key, []byte("k\n"), 0o600)
+	e.s.ai = newAssistant(fakeHermes(t).URL, key, "")
+	e.s.ai.refresh(context.Background())
+	h := e.authed(e.login(t))
+
+	req, _ := http.NewRequest("GET", e.srv.URL+"/api/ai/stream?thread=x", nil)
+	for k, v := range h {
+		req.Header.Set(k, v)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	resp, err := http.DefaultClient.Do(req.WithContext(ctx))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	first := make(chan string, 1)
+	go func() {
+		sc := bufio.NewScanner(resp.Body)
+		sc.Buffer(make([]byte, 1<<20), 1<<22)
+		for sc.Scan() {
+			if d, ok := strings.CutPrefix(sc.Text(), "data: "); ok {
+				first <- d
+				return
+			}
+		}
+	}()
+	var msg map[string]json.RawMessage
+	select {
+	case d := <-first:
+		if err := json.Unmarshal([]byte(d), &msg); err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no event within 5 s")
+	}
+	var items []aiItem
+	json.Unmarshal(msg["items"], &items)
+	if _, ok := msg["threads"]; ok || string(msg["kind"]) != `"init"` || len(items) != 3 || items[2].K != "tg1:2" {
+		t.Fatalf("the first event is Main's chat, no threads: %s", msg["items"])
+	}
+
+	r := e.do(t, "GET", "/api/ai/history?thread=x&before=tg1:2", "", h)
+	var page struct{ Items []aiItem }
+	json.NewDecoder(r.Body).Decode(&page)
+	if r.StatusCode != 200 || len(page.Items) != 2 || page.Items[0].K != "tg1:1" || page.Items[1].K != "panel:7" {
+		t.Fatalf("history is Main's: %d %+v", r.StatusCode, page.Items)
 	}
 }

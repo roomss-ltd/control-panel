@@ -18,10 +18,8 @@ page by name, `j`/`k` step through terminals, `n` opens notifications.
 - [Files](#files)
 - [Resources and the balancer](#resources-and-the-balancer)
 - [CI](#ci)
-- [Notifications and the scout](#notifications-and-the-scout)
+- [Notifications](#notifications)
 - [The J.A.R.V.I.S assistant view](#the-jarvis-assistant-view)
-- [Threads](#threads)
-- [Features: records, plans and proof](#features-records-plans-and-proof)
 - [Context compaction](#context-compaction)
 - [Dictation](#dictation)
 - [Login, audit and security headers](#login-audit-and-security-headers)
@@ -33,11 +31,12 @@ order (rows never jump around). Each pane wears a status orb and a plain-words s
 it, click again to open its drawer: a live **screen**, a **chat** (for Claude and Codex panes) and a message
 box. From the page you can create a session, tab or pane (choosing the start folder from a picker: `~`, `~/repos/*`,
 `~/projects/*`, `~/side-quests/*`), rename, move and close them, upload an image into a chat, and put several chats
-side by side in a **split view**.
+side by side in a **split view**. An agent that keeps a **to-do list** (a Claude's TodoWrite, a Codex's plan) shows
+it on its row: what it is on now and what is left, in its own words.
 
 **Where.** `terminals.go` (the model and the states), `zellij.go` (CLI calls, prompt parsing), `panes.go` (the
 HTTP handlers: stream, input, create, close), `fit.go` (sizing a tab to the page), `vnc.go` (terminal as VNC),
-`unqueue.go`, `dirs.go`; UI in `web/terms.js`, `web/split.js`, `web/orbs.js` and the pane drawer in `web/app.js`.
+`unqueue.go`, `dirs.go`, `todos.go` (the to-do lists, `GET /api/term/todos`); UI in `web/terms.js`, `web/split.js`, `web/orbs.js` and the pane drawer in `web/app.js`.
 
 **How it works.**
 
@@ -61,6 +60,11 @@ HTTP handlers: stream, input, create, close), `fit.go` (sizing a tab to the page
   and be at most 64 printable characters; directories must exist.
 - Panes that run dev servers show the TCP ports they listen on and the count of error and warning lines in their
   newest output.
+- **To-do lists** (`todos.go`) are read from each agent's transcript (its newest TodoWrite; a Codex's
+  `update_plan` arrives in its mirrored transcript as one), cached per transcript until the file grows.
+  `GET /api/term/todos` answers every live session, with only the agents that keep a list:
+  `{"sessions": {"<session>": {"agents": {"<session>:<pane>": {"todos": [{"content", "status", "activeForm"}], "t": <ms>}}}}}`,
+  `status` being `pending`, `in_progress` or `completed`, and `t` when the list was written.
 - The pane drawer also offers: the **skills** the agent can run (`skills.go`: project, user and plugin skills and
   commands), the **files** the session wrote or handed over (`artifacts.go`, from its transcript), a **PR card**
   (`pr.go`) and where a merged change is deployed (`ship.go`, from GitHub deployments), and a diff size
@@ -233,26 +237,20 @@ never idle. Restart kills the runner's process tree and runs `ensure-runners.sh`
 **Needs.** A runner layout like the one above and, for titles and cloud runners, `gh`. With no runners the page is
 empty.
 
-## Notifications and the scout
+## Notifications
 
-**What it does.** A list (`n`) of what you would want to know: an agent finished, needs an answer, looks stuck or
-exited; a CI job failed; disk or memory is filling; a thread or feature needs you. It is kept across restarts and
-gathered even with no page open (the sampler runs every 10 s then). A click takes you to the pane or page.
-The **scout** goes further: every hour it looks at zellij sessions that no thread owns, and one whose agents have
-done nothing for a day while it still holds unshipped work (changed lines, an open PR) is handed to Main
-JARVIS, who may propose taking it over.
+**What it does.** A list (`n`) of what you would want to know: an agent finished, needs an answer or looks stuck;
+a CI job failed; disk or memory is filling. It is kept across restarts and gathered even with no page open (the
+sampler runs every 10 s then). A click takes you to the pane or page.
 
-**Where.** `notes.go`, `scout.go`, `teamdeliver.go`; routes `GET /api/notes`, `POST /api/notes/seen`,
-`POST /api/ai/scout`.
+**Where.** `notes.go`; routes `GET /api/notes`, `POST /api/notes/seen`.
 
 **How it works.** Each tick compares the new terminal and CI snapshots with the last and writes notes with a
-level (ok, warn, bad) and a deduplication key. The scout allows at most one proposal every 12 hours and remembers
-your answers (take over, not now, never again) in `scout.json`. Its proposals go to Main JARVIS, so it is only
-useful with the assistant running.
+level (ok, warn, bad). The list keeps the newest 200 in `notes.json`.
 
 ## The J.A.R.V.I.S assistant view
 
-**What it does.** A chat with the owner's Hermes agent. One conversation merges every channel (this panel,
+**What it does.** A chat with the owner's Hermes agent. One conversation, Main, merges every channel (this panel,
 Telegram, messages agents send with `jarvis`), each message labelled with its channel. A turn shows its work as a
 trace (thinking, narration, each tool call and result) above the answer. Answers can carry styled tables,
 `mermaid` diagrams, `chart` charts (Chart.js, including Venn), buttons that open a terminal or page, files on the VM,
@@ -268,103 +266,14 @@ readable agent messages), `agent.go`; UI in `web/assistant.js`, `web/ai-control.
 `web/artside.js`, `web/review.js`, `web/aurora.js`, `web/eyetracker.js`.
 
 **How it works.** See [ARCHITECTURE.md](ARCHITECTURE.md#the-assistant-and-the-hermes-proxy). Chat turns go to Hermes'
-API server; the panel session is named `panel` and a thread's is `thread-<id>`. The Telegram form only writes the
+API server; the panel session is named `panel`, and a new conversation is a new session `panel-<time>`. The
+Telegram form only writes the
 bot token and allowed user id into Hermes' `.env` (mode 600, only those lines touched); the token is write-only,
 reading says whether one is set. Cards (`aicard.go`) are rendered by the vm-agent repository's TypeScript toolkit
 (`attachments/` there, run with its `node_modules/.bin/tsx`); without it a card is just not drawn.
 
 **Needs.** The `vm-agent` repository running Hermes. Without it the page says the assistant is not set up; the
-rest of the panel works. Details of Main and threads on the vm-agent side: `vm-agent/docs/THREADS.md`.
-
-## Threads
-
-**What it does.** Main JARVIS is the executive assistant; a **thread** is a fresh JARVIS (its own Hermes session
-`thread-<id>`, same persona and memory) that leads **one feature**. It grows from a message in Main's chat ("Reply
-in thread") or Main opens one with a brief. Its lead plans the feature, decides the team it needs, and runs that
-team (Claude or Codex agents) in the zellij session named after the thread, on one git branch. The sidebar lists
-open threads with a status dot, the lead's one-line note and how recently it moved; archived ones fold away.
-
-**Where.** `threads.go` (store, turns, first-turn context, archive), `agent.go` (`thread/open`, `thread/send`,
-`thread/update`), `teamdeliver.go` (team news to the lead), `nav.go` (`GET /api/nav`, the sidebar's threads);
-UI in `web/assistant.js`.
-
-**How it works.**
-
-- A thread record (`threads.json`): `id` (a slug of the title), `title`, `parent` (the Main chat item it grew
-  from), `status` (`planning`, `working`, `needs_you`, `done`, `archived`), a one-line `note`, `team` (the zellij
-  session), `repo`, `branch`, timestamps, a short event log and the agreed plan.
-- Every thread turn sends Hermes per-turn `instructions`: the lead playbook (`~/.hermes/LEAD.md`, supplied by
-  vm-agent) filled in with the thread's id, title, team and branch. Every Main turn carries a one-line summary of
-  each thread.
-- Messages between them use the agent API: `thread/open` (Main opens a thread; its first turn starts at once),
-  `thread/send` (a message into a thread, queued behind a running turn, `from` being `main`, `owner` or an agent),
-  `thread/update` (the lead keeps its own record; `needs_you` notifies the owner).
-- When a team pane finishes, asks or stalls, the panel hands that news to the lead through a durable cursor
-  (`TeamSeen`), so a restart or a failed hand-off delivers it later instead of losing it.
-- Archiving (owner only) tells the lead to stop its team and close the session once its work is saved.
-
-**Needs.** vm-agent. The git branch and worktree conventions (`bin/feature`) are vm-agent's.
-
-## Features: records, plans and proof
-
-**What it does.** Any zellij session can be a **feature**, and a thread's team session always is. A feature has a
-page (open it from Terminals; "Open as feature" tiles all its agents as chats) that shows, from real data, what is
-going on: a "since you looked" digest, the team and what each agent last reported, what needs you, the plan as
-milestones and as objectives, **code delivery** (each worktree's branch, commits, the PRs agents linked, what
-production and stage actually run) and the work log. You edit the record on that page, answer questions, approve
-checks and say when something is verified.
-
-**Where.** The `feat*` and `v8*` files (the names are historical; they are the feature page and its data layer):
-`featdoc.go` (the record files), `featsup.go` (the supervisor), `featverify.go` (proof), `featv8obj.go`
-(objectives), `featv8tickets.go` (what waits on the owner), `featv8page.go` (the page's data), `featv8arts.go`
-(artifacts), `featv8msg.go` (owner comments to the lead), `featevents.go`, `featseen.go` (seen receipts),
-`featr1.go` (where an evidence file came from), `featsessions.go` (who ran which step), `featcode.go` and
-`ship.go` (code delivery), `featreport.go` (the written report), `feature.go`; UI in `web/featpage.js` and
-`web/featpage.css`. New feature-page routes register through `v8Register` in `featv8.go`, not in `server.go`.
-
-**How it works.**
-
-- **The record** lives outside git, in `~/jarvis-files/features/<session>/`, so it survives a deleted branch
-  and every agent reads it at one absolute path:
-  - `FEATURE.md`: the owner's: what must be true (objective, requirements, definition of done, which
-    worktree is the main one). Desired outcomes are lines like `- [ ] D1: <outcome> — done when: <condition>`,
-    with an optional indented `- proof: ...` the owner requires.
-  - `PLAN.md`: milestones as `## headings`, steps as `- [ ] ... @Tab` (the tab that owns it), ticked by the
-    agents. Lines indented under a step carry `evidence:`, `result:`, `kind: read|build|test|mutation`,
-    `due:`, `ask:`/`answer:`, `receipt:`, `covers: D1`.
-  - `TESTS.md`: test cases (`[x]` pass, `[!]` fail, `[-]` skipped, `[ ]` to run).
-  - `LOG.md`: the team's dated updates and push-back.
-  - `FEATURE.draft.md`: requirements an agent proposes, until the owner adopts or discards them.
-  Edits are made against the revision that was read; a write against another revision is refused.
-- **A ticked box is a claim.** A step counts as done only through (a) a **receipt**: the owner explicitly approved
-  the step's check (its exact command and folder, for its exact wording), an agent of the feature ran exactly
-  that command with Claude Code's Bash tool, and Claude Code's own transcript records the run, its output and an
-  exit status of 0; or (b) the owner's **attestation** ("Mark verified"). File evidence is never more than a
-  claim. An objective is met only when steps cover it and every covering step is verified. Approval, attestation,
-  answers and releasing a hold are page routes behind the login, never the agent API. The panel executes nothing
-  itself. Limit: transcripts are files the same Unix user can write, so a deliberately forged transcript is not
-  detected.
-- **The supervisor** looks at each thread's team against its `PLAN.md` on every tick. It raises, once each: an
-  agent waiting on an approval dialog, an agent that exited mid-step (and resumes it with `$CP_CLAUDE_CMD --resume`
-  when the step is safe to repeat: read, build, test, check), a team gone quiet with nothing running (45 minutes
-  by default), a `due:` checkpoint that passed, a question waiting on the owner, a milestone or the whole feature
-  verified. What it raises becomes a note its lead receives through the durable cursor. It never stops or kills
-  anything.
-- **Done is gated**: a thread cannot be `done` unless the record passes the gate, and a feature marked done whose
-  record later stops passing is reopened.
-- **The report** (`featreport.go`) gathers facts the panel can read itself and has a one-off `claude -p` run
-  write the parts a project manager would; it is rewritten only when the owner asks, since it costs a model run.
-- **Code delivery** runs `git` read-only (`--no-optional-locks`) over the feature's worktrees and `gh` for PRs and
-  deployments; it assumes the branch flow *feature, stage, main* that vm-agent's `bin/feature` creates.
-- **Brief the team** (and every compaction the panel performs) points agents at the record folder, so a fresh
-  context starts from the files rather than from memory.
-
-**Agent API for features** (`/agent/feature*`): `GET feature` (the record and revisions), `POST feature/doc`
-(write a record file against the revision read), `POST feature/log` (append a dated line), `GET feature/team`,
-`POST feature/assign` (record who works on which step), `GET feature/events` (read-only; nothing is marked seen).
-
-**Needs.** zellij and the agents; for the lead and the MCP tools, vm-agent. A feature on a session without a
-thread works with the page and the record, without a lead.
+rest of the panel works.
 
 ## Context compaction
 

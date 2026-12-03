@@ -22,39 +22,24 @@ import (
 
 // Note is one notification.
 type Note struct {
-	ID    int64     `json:"id"`
-	T     int64     `json:"t"`
-	Kind  string    `json:"kind"`  // done, asking, stalled, exited, ci, disk, mem, thread, feature
-	Level string    `json:"level"` // ok, warn, bad
-	Title string    `json:"title"`
-	Body  string    `json:"body,omitempty"`
-	Go    string    `json:"go"`             // pane:<session>:<id>, ci, res, thread:<id>
-	Ref   string    `json:"ref,omitempty"`  // the supervisor's dedupe key (featsup.go)
-	Exit  *paneSeen `json:"exit,omitempty"` // an exited agent: its tab, conversation and folder, for a resume
+	ID    int64  `json:"id"`
+	T     int64  `json:"t"`
+	Kind  string `json:"kind"`  // done, asking, stalled, ci, disk, mem
+	Level string `json:"level"` // ok, warn, bad
+	Title string `json:"title"`
+	Body  string `json:"body,omitempty"`
+	Go    string `json:"go"` // pane:<session>:<id>, ci, res
 }
 
-// maxNotes and fullNotes: the list compacts to this many, but never past a note a thread's lead hasn't acknowledged
-// yet (setFloor); past fullNotes with deliveries still pending, every note stays and the store says it's full (stuffed).
-const (
-	maxNotes  = 200
-	fullNotes = 2000
-)
+// maxNotes: the list keeps the newest this many.
+const maxNotes = 200
 
 // paneSeen is an agent pane's state at the last look, and when Claude last changed its status. Saved, so a restart
-// compares against what was there before it (a turn that finished or an agent that exited while the panel was down
-// is still news), and so an exit carries the conversation to resume.
+// compares against what was there before it (a turn that finished while the panel was down is still news).
 type paneSeen struct {
 	State string `json:"state"`
 	Since int64  `json:"since,omitempty"`
-	Tab   string `json:"tab,omitempty"`
-	Kind  string `json:"kind,omitempty"` // claude, codex
-	Sid   string `json:"sid,omitempty"`
-	Cwd   string `json:"cwd,omitempty"`
-	Gone  int    `json:"gone,omitempty"` // looks in a row it was missing: one miss can be a status file mid-write
 }
-
-// midWork lists states an agent can't leave by exiting without something being cut short
-var midWork = map[string]bool{"working": true, "stalled": true, "background": true, "asking": true, "starting": true}
 
 // notifier keeps the notification list and what the last look saw, and saves them to a file so they survive restarts.
 type notifier struct {
@@ -65,14 +50,9 @@ type notifier struct {
 	Next  int64               `json:"next"`
 	Panes map[string]paneSeen `json:"panes,omitempty"` // the agents at the last look
 	// what else the last look saw; not saved, so a restart learns them again instead of announcing them
-	primed  bool
-	teams   map[string]bool // the sessions a manager thread leads: only their agents' exits are news (setTeams)
-	jobs    map[string]bool // completed CI jobs seen
-	full    map[string]bool // a disk or memory past 90%, until it's back under 85%
-	stuffed bool            // past fullNotes, every one held for a pending delivery
-	// Floor: notes above this id are still owed to a thread's lead (teamdeliver.go): never dropped. Saved, so a restart
-	// keeps them before anything says who's behind; 0 (a new store): nothing is dropped until it's known.
-	Floor int64 `json:"floor"`
+	primed bool
+	jobs   map[string]bool // completed CI jobs seen
+	full   map[string]bool // a disk or memory past 90%, until it's back under 85%
 }
 
 // newNotifier loads the saved notifications from file (a missing file starts empty).
@@ -84,44 +64,12 @@ func newNotifier(file string) *notifier {
 	return n
 }
 
-// add appends a notification and compacts the list (call with mu held).
+// add appends a notification and drops the oldest past maxNotes (call with mu held).
 func (n *notifier) add(now time.Time, kind, level, title, body, goTo string) *Note {
 	n.Next++
 	n.Notes = append(n.Notes, Note{ID: n.Next, T: now.Unix(), Kind: kind, Level: level, Title: trunc(title, 200), Body: trunc(body, 300), Go: goTo})
-	drop := 0
-	for len(n.Notes)-drop > maxNotes && n.Notes[drop].ID <= n.Floor {
-		drop++
-	}
-	n.Notes = n.Notes[drop:]
-	if full := len(n.Notes) > fullNotes; full != n.stuffed {
-		n.stuffed = full
-		if full {
-			log.Printf("notification store full: deliveries pending (%d notes kept after #%d)", len(n.Notes), n.Floor)
-		}
-	}
+	n.Notes = n.Notes[max(0, len(n.Notes)-maxNotes):]
 	return &n.Notes[len(n.Notes)-1]
-}
-
-// setFloor sets the lowest note id every thread's lead has acknowledged up to (teamdeliver.go); the notes after it stay.
-func (n *notifier) setFloor(id int64) {
-	n.mu.Lock()
-	defer n.mu.Unlock()
-	if id != n.Floor {
-		n.Floor = id
-		n.saveLocked()
-	}
-}
-
-// addSaved adds a note, then saves; a note that couldn't be saved is taken back (err), so its caller doesn't count it as made.
-func (n *notifier) addSaved(now time.Time, kind, level, title, body, goTo, ref string) (*Note, error) { // n.mu held
-	notes, next, stuffed := n.Notes, n.Next, n.stuffed
-	x := n.add(now, kind, level, title, body, goTo)
-	x.Ref = ref
-	if err := n.saveLocked(); err != nil {
-		n.Notes, n.Next, n.stuffed = notes, next, stuffed
-		return nil, err
-	}
-	return x, nil
 }
 
 // observe compares this look with the last and notes what changed. said gives an agent's last words
@@ -140,7 +88,7 @@ func (n *notifier) observe(now time.Time, tm Terminals, ci CI, res Resources, sa
 					continue
 				}
 				key := s.Name + ":" + strconv.Itoa(p.ID)
-				panes[key] = paneSeen{State: p.State, Since: p.Since, Tab: tb.Name, Kind: p.Kind, Sid: p.Agent.sid, Cwd: p.Agent.startCwd}
+				panes[key] = paneSeen{State: p.State, Since: p.Since}
 				prev, known := n.Panes[key]
 				was := prev.State
 				if was == "waiting" && p.State == "waiting" && p.Since > prev.Since {
@@ -163,20 +111,6 @@ func (n *notifier) observe(now time.Time, tm Terminals, ci CI, res Resources, sa
 				}
 			}
 		}
-	}
-	// an agent gone from its pane (the pane closed, or Claude quit to the shell) in the middle of its work: twice
-	// in a row, so a session file being rewritten isn't an exit. Its conversation goes with the note (featsup.go).
-	for key, prev := range n.Panes {
-		if _, ok := panes[key]; ok || !midWork[prev.State] || !n.teams[key[:strings.LastIndexByte(key, ':')]] {
-			continue
-		}
-		if prev.Gone++; prev.Gone < 2 {
-			panes[key] = prev
-			continue
-		}
-		x := n.add(now, "exited", "warn", prev.Tab+"'s agent exited mid-work", "It was "+prev.State+" when it went.", "pane:"+key)
-		prev.Gone = 0
-		x.Exit = &prev
 	}
 
 	for _, j := range ci.Recent {
@@ -228,13 +162,6 @@ func (n *notifier) observe(now time.Time, tm Terminals, ci CI, res Resources, sa
 	if n.Next != before || changed {
 		n.saveLocked()
 	}
-}
-
-// setTeams records the sessions a thread manages (featsup.go): a standalone terminal's agent quitting is the owner's business
-func (n *notifier) setTeams(m map[string]bool) {
-	n.mu.Lock()
-	n.teams = m
-	n.mu.Unlock()
 }
 
 // workflowOr returns "workflow / name" for a job whose workflow is known, else name.
@@ -308,14 +235,13 @@ func lastSaid(path string) string {
 
 // notesList serves GET /api/notes: the notifications newest first, and the read marker.
 func (s *server) notesList(w http.ResponseWriter, r *http.Request) {
-	unknown := s.deliveryUnknown() // threads whose team news may or may not have reached their lead (teamdeliver.go)
 	s.notes.mu.Lock()
 	defer s.notes.mu.Unlock()
 	out := make([]Note, len(s.notes.Notes))
 	for i, x := range s.notes.Notes {
 		out[len(out)-1-i] = x // newest first
 	}
-	writeJSON(w, 200, map[string]any{"notes": out, "seen": s.notes.Seen, "full": s.notes.stuffed, "deliveryUnknown": unknown})
+	writeJSON(w, 200, map[string]any{"notes": out, "seen": s.notes.Seen})
 }
 
 // notesSeen serves POST /api/notes/seen: it marks notes up to {id} as read.

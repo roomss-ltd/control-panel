@@ -1,7 +1,7 @@
 // Command control-panel is a single-binary web panel for a development VM. It serves an embedded web UI (the
 // web/ directory) for terminals backed by zellij, Claude and Codex agent panes with their chat transcripts, a
 // remote Chromium with DevTools that agents can drive and the owner can watch and replay, CI runner status,
-// a file browser, per-feature "threads" pages and an assistant view. It listens on loopback only and expects to
+// a file browser and an assistant view. It listens on loopback only and expects to
 // sit behind a Cloudflare tunnel with Cloudflare Access in front; requests must carry a valid Access token and
 // the owner then signs in with a PIN (set it with `control-panel set-pin`). A second loopback-only listener
 // (-agent-addr, bearer-token protected) offers an API to the owner's assistant, vm-agent.
@@ -63,7 +63,6 @@ func main() {
 	go s.sampleLoop()
 	go s.tokensLoop()
 	go s.chaptersLoop()
-	go s.scoutLoop()
 	go s.limits.run()
 	go func() { // agents' browsers become watchable (browseragents.go); the panel works without it
 		if err := s.br.installAgentWatch(); err != nil {

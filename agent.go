@@ -32,17 +32,6 @@ import (
 //	pane/codexmodel               POST  switch a Codex pane's model
 //	term/new, term/close          POST  open or close a terminal session
 //	notes                         GET   the panel's notes (its notifications), newest first
-//	threads                       GET   every thread (a product lead per feature) and its state
-//	thread/open                   POST  open a thread with a brief; its lead starts on it at once
-//	thread/send                   POST  message a thread's lead
-//	thread/update                 POST  the lead keeps its record (a status of needs_you notifies the owner)
-//	scout                         POST  run the scout now: Main proposes stalled terminal tabs to take over
-//	feature                       GET   a feature's record as the panel sees it, with the whole LOG.md
-//	feature/doc                   POST  update a record file against the revision the agent read
-//	feature/log                   POST  append a dated line to LOG.md
-//	feature/team                  GET   a feature's agent team and what each member is doing
-//	feature/assign                POST  record who works on which step
-//	feature/events                GET   a feature's events after a given id (read-only: nothing is marked seen)
 
 // agentHandler returns the agent API's mux behind a bearer-token check; token is what agentToken returned.
 func (s *server) agentHandler(token string) http.Handler {
@@ -56,17 +45,6 @@ func (s *server) agentHandler(token string) http.Handler {
 	mux.HandleFunc("POST /agent/term/new", s.termNew)
 	mux.HandleFunc("POST /agent/term/close", s.termClose)
 	mux.HandleFunc("GET /agent/notes", s.notesList)
-	mux.HandleFunc("GET /agent/threads", s.agentThreads)
-	mux.HandleFunc("POST /agent/thread/open", s.agentThreadOpen)
-	mux.HandleFunc("POST /agent/scout", s.agentScout)
-	mux.HandleFunc("POST /agent/thread/send", s.agentThreadSend)
-	mux.HandleFunc("POST /agent/thread/update", s.agentThreadUpdate)
-	mux.HandleFunc("GET /agent/feature", s.agentFeature)
-	mux.HandleFunc("POST /agent/feature/doc", s.agentFeatureDoc)
-	mux.HandleFunc("POST /agent/feature/log", s.agentFeatureLog)
-	mux.HandleFunc("GET /agent/feature/team", s.agentFeatureTeam)
-	mux.HandleFunc("POST /agent/feature/assign", s.agentFeatureAssign)
-	mux.HandleFunc("GET /agent/feature/events", s.featEventsGet) // reads only: no seen or reviewed
 	want := []byte("Bearer " + token)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {

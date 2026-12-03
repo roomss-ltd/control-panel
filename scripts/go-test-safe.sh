@@ -2,7 +2,7 @@
 # Runs the panel's Go tests without the four tests that drive the machine's shared browser (TestBrowserLive,
 # TestBrowserPatches, TestBrowserDevTools, TestAgentWatch), so a run here never disturbs a live browser. Extra flags
 # may not carry -run/-skip/-list (a later flag would override the guard), and the selection is listed and checked first.
-# Usage (from the repo root): acceptance/v8/go-test-safe.sh '<run regex>|ALL' [-race|-count=N|-timeout=D|-v]...
+# Usage (from the repo root): scripts/go-test-safe.sh '<run regex>|ALL' [-race|-count=N|-timeout=D|-v]...
 set -u
 SEL=${1:?run regex, or ALL for every test except the shared-browser ones}; shift
 FORBID='^(TestBrowserLive|TestBrowserPatches|TestBrowserDevTools|TestAgentWatch)$'

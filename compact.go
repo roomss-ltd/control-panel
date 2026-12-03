@@ -298,13 +298,6 @@ var errBoxTaken = errors.New("its input box has text in it")
 // compactDo types one step into the agent's pane: never over what's in its input box.
 func (s *server) compactDo(sid, session string, pane int, act string, pct int) {
 	text := map[string]string{"note": pauseMsg(pct), "compact": compactCmd, "continue": resumeMsg}[act]
-	if act == "continue" { // a fresh context starts from the feature's source of truth, not from memory (featdoc.go)
-		plan := s.featPath(session, "PLAN.md")
-		_, e1 := os.Stat(filepath.Join(filepath.Dir(plan), "FEATURE.md"))
-		if _, e2 := os.Stat(plan); e1 == nil || e2 == nil {
-			text += fmt.Sprintf(" First re-read the feature's record in %s/ (FEATURE.md, PLAN.md: your steps are tagged with your tab's name), and keep it updated as you go: tick a step only with its evidence and result lines.", tilde(filepath.Dir(plan)))
-		}
-	}
 	var err error
 	if screen, e := s.z.dumpANSI(session, pane); e != nil {
 		err = e

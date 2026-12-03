@@ -89,8 +89,8 @@ type aiQueued struct {
 	images []string
 }
 
-// aiConv: one conversation the panel drives: Main ("") or a thread (its id). Each has its own turn in
-// progress, the messages queued behind it, the turns Hermes didn't keep, and the delegation result last woken for.
+// aiConv: the conversation the panel drives, Main (""): its turn in progress, the messages queued behind it, the
+// turns Hermes didn't keep, and the delegation result last woken for.
 type aiConv struct {
 	live   *aiLive
 	cancel context.CancelFunc
@@ -107,30 +107,17 @@ type aiSess struct {
 	items  []aiItem
 }
 
-// assistant is the panel's client for Hermes: it merges every channel's conversation into one chat, runs turns, and keeps the threads.
+// assistant is the panel's client for Hermes: it merges every channel's conversation into one chat and runs turns.
 type assistant struct {
 	base, keyFile string
 	hc            *http.Client
 	google        string // where the Google OAuth client file goes (Hermes' google-workspace skill)
 	stateFile     string // the panel chat's session and model (aisession.go)
-	threadsFile   string // the threads (threads.go)
-	leadFile      string // the product leads' playbook (vm-agent hermes/LEAD.md), sent with every thread turn
-	// the feature record a thread owns (featdoc.go), when the server has one: its plan as PLAN.md has it (nil: no
-	// PLAN.md), a lead's checklist applied to it, and what each lead turn is told of it. Called with mu held.
-	featPlan   func(t *thread) []planStep
-	featAdapt  func(t *thread, flat string) (planEdit, error) // the new PLAN.md, not yet written
-	featBlock  func(t *thread) string
-	featDone   func(t *thread, plan []byte) string // why it can't be done with that PLAN.md (nil: the current one)
-	featAttach func(t *thread) error               // whether its record can be joined to its (new) team
-	// teamBusy: which of these zellij sessions has an agent at work right now (server: the panes' states). nil: none known
-	teamBusy func(sessions []string) bool
 
 	mu       sync.Mutex
 	sess     map[string]*aiSess
-	items    []aiItem            // Main: every channel, oldest first
-	thItems  map[string][]aiItem // each thread's conversation, oldest first
-	convs    map[string]*aiConv  // "" = Main, else a thread id
-	threads  []*thread           // threads.go
+	items    []aiItem           // Main: every channel, oldest first
+	convs    map[string]*aiConv // "" = Main, the only one
 	state    aiState
 	panel    aiPanel       // the panel chat's current Hermes session and model
 	queued   int           // queue ids
@@ -141,7 +128,7 @@ type assistant struct {
 
 // newAssistant makes an assistant for the Hermes API at base, using the API key in keyFile; google is where its Google OAuth client file goes.
 func newAssistant(base, keyFile, google string) *assistant {
-	return &assistant{base: base, keyFile: keyFile, google: google, sess: map[string]*aiSess{}, convs: map[string]*aiConv{}, thItems: map[string][]aiItem{}, changed: make(chan struct{}), panel: aiPanel{Session: aiPanelSession},
+	return &assistant{base: base, keyFile: keyFile, google: google, sess: map[string]*aiSess{}, convs: map[string]*aiConv{}, changed: make(chan struct{}), panel: aiPanel{Session: aiPanelSession},
 		hc: &http.Client{Transport: &http.Transport{Proxy: nil}}} // loopback: never the agent sessions' proxy
 }
 
@@ -379,8 +366,6 @@ func channelOf(s hSession) string {
 		return "panel"
 	case strings.HasPrefix(s.ID, "agent-"): // a Claude agent's, through vm-agent's `jarvis` command
 		return "agent"
-	case strings.HasPrefix(s.ID, threadPrefix): // a product lead's (threads.go)
-		return "thread"
 	}
 	return ""
 }
@@ -453,7 +438,7 @@ func (a *assistant) refresh(ctx context.Context) {
 		a.rebuild()
 	}
 	for c, p := range pending {
-		if cv := a.conv(c); p != "" && p != cv.woke && cv.live == nil && len(cv.queue) == 0 && (c == "" || a.thread(c) != nil) {
+		if cv := a.conv(c); p != "" && p != cv.woke && cv.live == nil && len(cv.queue) == 0 {
 			cv.woke = p
 			a.start(c, aiWake, nil)
 			changed = true
@@ -494,44 +479,29 @@ func unanswered(msgs []hMessage, now time.Time) string {
 	return ""
 }
 
-// rebuild sorts every session's items into their conversation: a thread's session into its thread, the rest into Main.
+// rebuild merges every session's items, and the turns Hermes didn't keep, into Main.
 func (a *assistant) rebuild() { // a.mu held
 	var all []aiItem
-	th := map[string][]aiItem{}
-	for id, s := range a.sess {
-		if t, ok := strings.CutPrefix(id, threadPrefix); ok {
-			th[t] = append(th[t], s.items...)
-		} else {
-			all = append(all, s.items...)
-		}
+	for _, s := range a.sess {
+		all = append(all, s.items...)
 	}
-	for c, cv := range a.convs {
-		if c == "" {
-			all = append(all, cv.failed...)
-		} else {
-			th[c] = append(th[c], cv.failed...)
-		}
+	for _, cv := range a.convs {
+		all = append(all, cv.failed...)
 	}
 	for _, r := range a.panel.Resets { // where the panel chat started over
 		all = append(all, aiItem{K: "new:" + r.Session, T: r.T, Ch: "panel", Role: "event", Name: "new_chat"})
 	}
 	byT := func(x, y aiItem) int { return cmp.Compare(x.T, y.T) }
 	slices.SortStableFunc(all, byT)
-	for _, its := range th {
-		slices.SortStableFunc(its, byT)
-	}
-	a.items, a.thItems = all, th
+	a.items = all
 }
 
-// convOf: which conversation the panel drives a Hermes session for ("" Main's current one, or a thread id).
+// convOf: which conversation the panel drives a Hermes session for: Main ("") when it's Main's current one.
 func convOf(sess, panel string) (string, bool) {
-	if t, ok := strings.CutPrefix(sess, threadPrefix); ok {
-		return t, true
-	}
 	return "", sess == panel
 }
 
-// conv returns conversation c ("" is Main, else a thread id), creating it on first use (a.mu held).
+// conv returns conversation c ("" is Main, the only one), creating it on first use (a.mu held).
 func (a *assistant) conv(c string) *aiConv { // a.mu held
 	cv := a.convs[c]
 	if cv == nil {
@@ -541,12 +511,9 @@ func (a *assistant) conv(c string) *aiConv { // a.mu held
 	return cv
 }
 
-// itemsOf: a conversation's items (a.mu held).
+// itemsOf: a conversation's items: Main's, the only conversation (a.mu held).
 func (a *assistant) itemsOf(c string) []aiItem {
-	if c == "" {
-		return a.items
-	}
-	return a.thItems[c]
+	return a.items
 }
 
 // watch keeps the chats fresh: Hermes is asked every 2 s while a page shows them, every 15 s otherwise
@@ -583,7 +550,7 @@ func (a *assistant) watch() func() {
 
 // ---- sending: one turn at a time per conversation, streamed into its live turn ----
 
-// send starts a turn in conversation c (Main "" or a thread), or queues the message behind the one running
+// send starts a turn in conversation c (Main, ""), or queues the message behind the one running
 // (queued). images: data URLs, sent to the model with the text (Hermes' image_url parts).
 func (a *assistant) send(c, text string, images ...string) (queued bool, err error) {
 	a.mu.Lock()
@@ -593,9 +560,6 @@ func (a *assistant) send(c, text string, images ...string) (queued bool, err err
 
 // sendLocked is send with a.mu already held.
 func (a *assistant) sendLocked(c, text string, images ...string) (queued bool, err error) { // a.mu held
-	if c != "" && a.thread(c) == nil {
-		return false, errNoThread
-	}
 	cv := a.conv(c)
 	if cv.live == nil && len(cv.queue) == 0 { // a queue without a live turn: held while Hermes is away, this goes after it
 		a.start(c, text, images)
@@ -646,9 +610,6 @@ func (a *assistant) run(ctx context.Context, c, text string, images []string) {
 	defer a.mu.Unlock()
 	cv := a.conv(c)
 	ch := "panel"
-	if c != "" {
-		ch = "thread"
-	}
 	var away awayErr
 	if errors.As(err, &away) && ctx.Err() == nil { // Hermes is restarting or down: hold the queue, try again, say so once
 		since := cv.live.Since
@@ -660,14 +621,11 @@ func (a *assistant) run(ctx context.Context, c, text string, images []string) {
 			a.rebuild()
 		}
 		cv.held++
-		if c != "" {
-			teamNotKept(a, c, text, true)
-		}
 		cv.live, cv.cancel = nil, nil
 		time.AfterFunc(min(aiHoldWait<<min(cv.held-1, 4), time.Minute), func() { // 5 s doubling, at most a minute
 			a.mu.Lock()
 			defer a.mu.Unlock()
-			if cv := a.conv(c); cv.live == nil && (c == "" || a.thread(c) != nil) {
+			if cv := a.conv(c); cv.live == nil {
 				a.next(c)
 			}
 		})
@@ -689,12 +647,6 @@ func (a *assistant) run(ctx context.Context, c, text string, images []string) {
 		cv.failed = cv.failed[max(0, len(cv.failed)-40):]
 		a.rebuild()
 	}
-	if kept && c != "" {
-		teamAcked(a, c, text) // a team hand-off Hermes kept: its lead has it (teamdeliver.go)
-	} else if c != "" {
-		var r refusedErr
-		teamNotKept(a, c, text, errors.As(err, &r))
-	}
 	if model != "" && c == "" {
 		a.state.Model = model
 	}
@@ -709,12 +661,6 @@ func (a *assistant) next(c string) {
 	for len(cv.queue) > 0 { // what the owner sent meanwhile
 		next := cv.queue[0]
 		cv.queue = cv.queue[1:]
-		if c != "" && teamCancelQueued(a, c, next.Text) { // its comments' feature has another lead now
-			continue
-		}
-		if c != "" {
-			teamStarted(a, c, next.Text)
-		}
 		a.start(c, next.Text, next.images)
 		break
 	}
@@ -737,7 +683,7 @@ type awayErr struct{ error }
 func (e awayErr) Unwrap() error { return e.error }
 
 // stream runs one turn of conversation c on its Hermes session and mirrors its events into its live turn.
-// kept: Hermes stored it. Main's turns carry the threads' summary, a thread's the lead playbook (threads.go).
+// kept: Hermes stored it.
 func (a *assistant) stream(ctx context.Context, c, text string, images []string) (reply, model string, kept bool, err error) {
 	a.mu.Lock()
 	sess, model := a.panel.Session, a.panel.Model
@@ -745,10 +691,6 @@ func (a *assistant) stream(ctx context.Context, c, text string, images []string)
 	if sess != aiPanelSession {
 		title += " · " + strings.TrimPrefix(sess, aiPanelSession+"-")
 	}
-	if c != "" {
-		sess, title = threadPrefix+c, "Thread · "+c
-	}
-	instructions := a.instructions(c)
 	a.mu.Unlock()
 	r, err := a.do(ctx, "POST", "/api/sessions", map[string]any{"id": sess, "title": title})
 	if err != nil {
@@ -768,9 +710,6 @@ func (a *assistant) stream(ctx context.Context, c, text string, images []string)
 		msg = parts
 	}
 	body := map[string]any{"message": msg}
-	if instructions != "" {
-		body["instructions"] = instructions
-	}
 	if model != "" {
 		body["model"] = model
 	}
@@ -899,19 +838,15 @@ func (s *server) aiStream(w http.ResponseWriter, r *http.Request) {
 	a := s.ai
 	defer a.watch()()
 	tok, email := sessionToken(r), identity(r)
-	c := r.URL.Query().Get("thread") // "" Main
 	ping := time.NewTicker(pingEvery)
 	defer ping.Stop()
-	look := time.NewTicker(5 * time.Second) // the threads' states follow their teams' panes, which don't wake this
-	defer look.Stop()
-	lastKey, lastLive, lastState, lastThreads, lastQueue, lastSig, sent := "", "", "", "", "", "", false
+	lastKey, lastLive, lastState, lastQueue, lastSig, sent := "", "", "", "", "", false
 	for {
 		a.mu.Lock()
-		items := a.itemsOf(c)
-		cv := a.conv(c)
+		items := a.itemsOf("")
+		cv := a.conv("")
 		live, _ := json.Marshal(cv.live)
 		state, _ := json.Marshal(a.state)
-		threads, _ := json.Marshal(a.threadViews())
 		queue, _ := json.Marshal(cv.queue)
 		wait := a.changed
 		a.mu.Unlock()
@@ -939,9 +874,6 @@ func (s *server) aiStream(w http.ResponseWriter, r *http.Request) {
 		if string(queue) != lastQueue || !sent {
 			msg["queue"], lastQueue = json.RawMessage(queue), string(queue)
 		}
-		if string(threads) != lastThreads || !sent {
-			msg["threads"], lastThreads = json.RawMessage(threads), string(threads)
-		}
 		sent = true
 		if len(msg) > 0 {
 			if msg["kind"] == nil {
@@ -954,7 +886,6 @@ func (s *server) aiStream(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case <-wait:
-		case <-look.C:
 		case <-ping.C:
 			if !s.auth.peekSession(tok, email) {
 				return
@@ -977,7 +908,7 @@ func aiSig(its []aiItem) string {
 func (s *server) aiHistory(w http.ResponseWriter, r *http.Request) {
 	a := s.ai
 	a.mu.Lock()
-	items := a.itemsOf(r.URL.Query().Get("thread"))
+	items := a.itemsOf("")
 	a.mu.Unlock()
 	at := slices.IndexFunc(items, func(it aiItem) bool { return it.K == r.URL.Query().Get("before") })
 	if at < 0 {
@@ -988,10 +919,9 @@ func (s *server) aiHistory(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"items": items[from:at], "more": from > 0})
 }
 
-// aiSend (POST /api/ai/send) sends the owner's message (with attached photos and files) to Main or to a thread.
+// aiSend (POST /api/ai/send) sends the owner's message (with attached photos and files) to Main.
 func (s *server) aiSend(w http.ResponseWriter, r *http.Request) {
 	var b struct {
-		Thread string // "" Main
 		Text   string
 		Images []string // paths the page uploaded (/api/pane/upload): photos, which the model sees
 		Files  []string // and any other file, which JARVIS opens itself
@@ -1005,25 +935,19 @@ func (s *server) aiSend(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": err.Error()})
 		return
 	}
-	if b.Thread != "" {
-		text = "[From the owner, in the panel]\n" + text
-	}
-	queued, err := s.ai.send(b.Thread, text, images...)
+	queued, err := s.ai.send("", text, images...)
 	if err != nil {
 		writeJSON(w, 409, map[string]any{"error": err.Error()})
 		return
 	}
-	if b.Thread != "" {
-		s.ai.ownerAnswered(b.Thread)
-	}
-	s.audit.add("assistant", cmp.Or(b.Thread, "main")+" "+strconv.Quote(trunc(b.Text, 80)), clientIP(r))
+	s.audit.add("assistant", "main "+strconv.Quote(trunc(b.Text, 80)), clientIP(r))
 	writeJSON(w, 200, map[string]any{"ok": true, "queued": queued})
 }
 
 // aiUnqueue takes back a message still waiting for JARVIS to finish.
 func (s *server) aiUnqueue(w http.ResponseWriter, r *http.Request) {
-	var b struct{ ID, Thread string }
-	if err := readJSONN(r, &b, 1<<10); err != nil || !s.ai.unqueue(b.Thread, b.ID) {
+	var b struct{ ID string }
+	if err := readJSONN(r, &b, 1<<10); err != nil || !s.ai.unqueue("", b.ID) {
 		writeJSON(w, 404, map[string]any{"error": "already sent"})
 		return
 	}
@@ -1107,11 +1031,9 @@ func (s *server) aiAttach(text string, images, files []string) (string, []string
 	return text, urls, nil
 }
 
-// aiStop (POST /api/ai/stop) stops the running turn of Main or of a thread.
+// aiStop (POST /api/ai/stop) stops Main's running turn.
 func (s *server) aiStop(w http.ResponseWriter, r *http.Request) {
-	var b struct{ Thread string }
-	readJSONN(r, &b, 1<<10)
-	s.ai.stop(b.Thread)
+	s.ai.stop("")
 	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
