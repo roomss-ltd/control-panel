@@ -9,7 +9,7 @@ ship, so it keeps a small **spec file** listing the stages; the panel reads GitH
 | Piece | File |
 |---|---|
 | Spec (schema, description, examples) | `web/components/pipeline.json` |
-| Renderer | `web/parts/comp-pipeline.js`, `web/parts/pipeline.css` |
+| Renderer | `web/parts/comp-pipeline.js`, `web/parts/pipeline.css`; the branch graph `web/parts/comp-graph.js`, `web/parts/graph.css` (tests: `graph_test.js`) |
 | Resolver and routes | `pipeline.go` (tests: `pipeline_test.go`, `testdata/pipeline/`) |
 
 ## How an agent uses it
@@ -51,7 +51,8 @@ A stage is a **GitHub stage** when it has `repo` and one of:
 | `workflow` | the newest run of that workflow (file name such as `release.yml`, id, or its display name) created at or after `after`, on `branch` when given |
 
 Every other stage is a **manual stage**: it keeps the `state` (`wait` by default), `startedAt` and `endedAt` it is
-given. `note` and `url` (https only) show on every stage. Times are ISO 8601; one with no zone
+given. `note` and `url` (https only) show on every stage. `lane` (`feature`, `stage` or `main`) names the branch the
+card's graph draws a stage on; without it the page reads the lane from the stage (below). Times are ISO 8601; one with no zone
 (`2026-01-10T09:50:00`, as Python's `utcnow().isoformat()` writes it) is read as UTC. A stage is decoded strictly:
 an unknown stage field, a bad pattern, a `repo` with a `.` or `..` part, an `id` used twice, a `run` below 1 or a
 bad time is a 400 that names the field, for example `stages[2].sha: must be a commit sha`. A stage with no `id`
@@ -65,12 +66,12 @@ and `POST /api/pipeline` (an inline spec, at most 64 KB) answer:
 
 ```
 {title, live, updatedAt, error?,
- stages:[{id, label, state, startedAt, endedAt, note, url, error?,
+ stages:[{id, label, state, startedAt, endedAt, note, url, lane?, error?,
    runs:[{id, workflow, name, url, event, state, startedAt, endedAt,
      jobs:[{id, name, state, url, runner, startedAt, endedAt, steps:[{name, state, startedAt, endedAt}]}]}]}]}
 ```
 
-- Times are RFC 3339 in UTC, or empty.
+- Times are RFC 3339 in UTC, or empty. `lane` is the spec's own, and left out when the spec has none.
 - A spec file that does not exist yet, at a path inside the roots, is a 200 waiting card:
   `{live: true, waiting: true, stages: []}`. The agent sends the block before it writes the file, and a 404 on
   every poll would be a console error each time.
@@ -106,13 +107,14 @@ The owner's token is shared with the PR cards, the CI page and the owner's own `
 
 - Header: the overall state orb, the title, when the ship started (local time) and how long it has taken, counting
   up while it is live.
-- One row per stage: state, label and note, start time, duration (counting up while it runs) and a bar on the
-  card's shared time axis.
+- One row per stage: its node in the branch graph, label and note, start time, duration (counting up while it runs)
+  and a bar on the card's shared time axis.
 - A GitHub stage opens into its runs, each run into its jobs (with the runner), each job into its steps (start,
   duration, state). A row with a page on GitHub carries a small link icon beside its label. A click anywhere else on
-  the row opens it; for the keyboard the toggle is the caret and label (a button with `aria-expanded`), so the link
-  is never inside the button.
-- On a phone the card keeps the label and the duration only; the start time and the bars need a wider screen.
+  the row opens it; for the keyboard the toggle is the caret and label (a button with `aria-expanded`, with the state
+  word for screen readers), so the link is never inside the button.
+- On a phone the card keeps the graph (its lanes narrower), the label and the duration; the start time and the bars
+  need a wider screen.
 - Rows that hold a failed step open by themselves; rows the owner opens or closes stay that way across updates. A
   row's id carries its stage's and run's, so a run shown in two stages opens in one only.
 - A poll that brings nothing new leaves the rows as they are. When it does redraw them, the focus goes back to the
@@ -120,6 +122,38 @@ The owner's token is shared with the PR cards, the CI page and the owner's own `
 - Polling: every 5 s while the card is live, every 60 s for ten minutes after it ends, then never. A tick is
   skipped while the card is off the page or the tab is hidden. Before the spec file exists the card says it is
   waiting for it and checks every 5 s for ten minutes.
+
+### The branch graph
+
+The rows' first column is a git commit graph of the ship (`comp-graph.js`, shared with `cp:replay`):
+
+- **Lanes.** One vertical lane per branch in use, `main` leftmost as a git graph puts its trunk, then `stage`, then
+  the feature branch. Each lane's name heads its line, one step down per lane, and its line runs faint from there to
+  its first stage. A lane ends at its last stage, which curves into the next lane at the next stage's node: the
+  feature lane merges into stage at the merge into stage, stage into main at the merge into main.
+- **Which lane.** The spec's `lane` when it is set. Otherwise the page reads the stage: "merge into main" or "merge
+  into stage" in its id or label names the lane; a stage whose runs were started by a pull request is the feature
+  branch's; then the words (preflight or a PR: feature; production, publish, live, prove or main: main; stage or
+  staging: stage); else the lane of the stage before it (the first: feature). An inferred lane never goes back along
+  the ship, so a "smoke checks" stage after the release stays on main. For the usual ship (Preflight, PR into stage:
+  checks, Merge into stage, release-stage, Merge into main, release-production, Prove it live) that is feature,
+  feature, stage, stage, main, main, main.
+- **Nodes** are coloured by state: done green, running blue with a soft halo that breathes, failed red, waiting a
+  hollow grey ring, skipped a dashed one.
+- **Lines** are 2 px with round caps, and each one is a gradient from the colour of the node it leaves to the colour
+  of the node it reaches, mixed in OKLCH so red into green passes through amber rather than brown. A line ends at the
+  rim of each node, so a hollow node shows the card through it. A lane change is a cubic S of at most 22 px, vertical
+  at both ends. The line into a running node carries a faint dotted light moving down to it. With
+  `prefers-reduced-motion` the halo and the light stand still or go.
+- **An opened stage** forks its runs, jobs and steps to a side lane: the curve leaves the stage's node, each run, job
+  and step is a node on the side lane (a step's smaller) with its own colour, start and duration in the row, and the
+  side lane merges into the next stage's node. The side lane is the first one right of the stage's own whose branch
+  has ended by then, so it never runs over a lane still in use; the column keeps room for every stage that can open,
+  so opening one never moves the labels.
+- **How it is drawn.** One SVG behind the rows, sized to them. Each row carries an empty anchor (`data-cg="<state>
+  <lane> <kind>"`) and each lane name a `data-cg-top`; after every redraw, and whenever the rows' size changes (a
+  `ResizeObserver`), the page measures the anchors and redraws the SVG. Its markup is replaced only when it changed,
+  so a live card's polls do not restart the animations.
 
 ## Known limits
 

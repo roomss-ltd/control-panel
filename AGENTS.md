@@ -138,7 +138,7 @@ HOME=$H TMPDIR=$H/tmp ./control-panel -addr 127.0.0.1:17777 -agent-addr 127.0.0.
 | a targeted Go test | `go test -count=1 -run 'TestName\|TestOther' .` |
 | the whole Go suite | `go test .` (a few minutes) |
 | the same without the shared-browser tests | `scripts/go-test-safe.sh ALL` (or `'<regex>'`); it excludes `TestBrowserLive`, `TestBrowserPatches`, `TestBrowserDevTools`, `TestAgentWatch`, which drive one real Chromium and should not run twice at once |
-| JavaScript tests | `node --test lib_test.js sheet_test.js components_test.js rich_test.js html_test.js code_test.js replay_test.js btw-wire_test.js` (name the files) |
+| JavaScript tests | `node --test lib_test.js sheet_test.js components_test.js rich_test.js html_test.js code_test.js replay_test.js graph_test.js btw-wire_test.js` (name the files) |
 | vendored viewer libraries | `cd scripts/vendor && npm install && ./build.sh` |
 
 Do not run tests that start zellij or Chromium against your live session, and do not point a test at the real

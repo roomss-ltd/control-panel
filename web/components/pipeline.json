@@ -42,19 +42,29 @@
           "startedAt": {"type": "string", "maxLength": 40, "description": "ISO 8601 time (UTC when it has no zone)"},
           "endedAt": {"type": "string", "maxLength": 40, "description": "ISO 8601 time (UTC when it has no zone)"},
           "note": {"type": "string", "maxLength": 300},
-          "url": {"type": "string", "pattern": "^https://"}
+          "url": {"type": "string", "pattern": "^https://"},
+          "lane": {"enum": ["feature", "stage", "main"], "description": "the branch the card's graph draws the stage on: feature (preflight, the PR's checks), stage (the merge into stage, the stage release) or main (the merge into main, the production release, proving it live); read from id and label when left out, so set it when they do not name the branch"}
         }
       }
     }
   },
   "examples": [
     {"src": "~/.cache/control-panel/pipelines/example-ship.json"},
+    {"title": "Ship v1.5.0: tenant search", "stages": [
+      {"id": "preflight", "label": "Preflight", "lane": "feature", "state": "done", "startedAt": "2026-01-10T09:50:00Z", "endedAt": "2026-01-10T09:53:10Z"},
+      {"id": "pr-checks", "label": "PR into stage: checks", "lane": "feature", "state": "done", "startedAt": "2026-01-10T09:53:30Z", "endedAt": "2026-01-10T09:58:40Z", "note": "lint, unit and e2e green"},
+      {"id": "stage-merge", "label": "Merge into stage: CI and image", "lane": "stage", "state": "done", "startedAt": "2026-01-10T09:59:00Z", "endedAt": "2026-01-10T10:06:20Z", "note": "squash merged"},
+      {"id": "release-stage", "label": "Release to stage", "lane": "stage", "state": "run", "startedAt": "2026-01-10T10:06:40Z"},
+      {"id": "main-merge", "label": "Merge into main: publish", "lane": "main"},
+      {"id": "release-production", "label": "Release to production", "lane": "main"},
+      {"id": "prove", "label": "Prove it live", "lane": "main"}
+    ]},
     {"title": "Ship v1.4.0: invoice rounding", "stages": [
       {"id": "preflight", "label": "Preflight", "state": "done", "startedAt": "2026-01-10T09:50:00Z", "endedAt": "2026-01-10T09:58:30Z"},
-      {"id": "stage-merge", "label": "Stage PR checks and merge", "state": "done", "startedAt": "2026-01-10T09:59:00Z", "endedAt": "2026-01-10T10:07:10Z", "note": "squash merged, CI and image green"},
+      {"id": "stage-merge", "label": "Stage PR checks and merge", "lane": "stage", "state": "done", "startedAt": "2026-01-10T09:59:00Z", "endedAt": "2026-01-10T10:07:10Z", "note": "squash merged, CI and image green"},
       {"id": "release-stage", "label": "Release to stage", "state": "done", "startedAt": "2026-01-10T10:08:00Z", "endedAt": "2026-01-10T10:13:40Z"},
-      {"id": "release-production", "label": "Release to production", "state": "done", "startedAt": "2026-01-10T10:14:10Z", "endedAt": "2026-01-10T10:21:05Z"},
-      {"id": "prove", "label": "Prove it live", "state": "done", "startedAt": "2026-01-10T10:21:10Z", "endedAt": "2026-01-10T10:23:00Z", "note": "the new route answers in production"}
+      {"id": "release-production", "label": "Release to production", "state": "fail", "startedAt": "2026-01-10T10:14:10Z", "endedAt": "2026-01-10T10:21:05Z", "note": "the health check timed out"},
+      {"id": "prove", "label": "Prove it live", "state": "skip"}
     ]}
   ]
 }
