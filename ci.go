@@ -1,11 +1,10 @@
 package main
 
 import (
-	"bytes"
-	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -15,32 +14,24 @@ import (
 	"time"
 )
 
-// The CI view for the self-hosted GitHub Actions runners on this VM. Each runner's log is tailed for its job
-// events, its worker logs say which repo, PR and workflow a job belongs to, and from that the view builds the
-// runners' states, per-period totals, per-workflow success rates and a list of recent jobs.
+// The CI page. Its settings file (-ci-config, see docs/ci.md) names the GitHub repos whose self-hosted runners it
+// shows, how to group those runners into fleets, the AWS accounts the runner hosts live in and whose failed runs
+// raise a note. GitHub says what the runners do (ci_remote.go, ci_progress.go); AWS says how their hosts are
+// (ci_aws.go). Both are asked in the background, only while someone is looking, and the page is built from what
+// they said last.
 
-// Runner logs (runner.log, appended by ensure-runners.sh) carry one line per job event:
-//
-//	2026-09-29 19:19:15Z: Running job: <name>
-//	2026-09-29 19:19:56Z: Job <name> completed with result: <Succeeded|Failed|Canceled>
-var (
-	jobStartRe = regexp.MustCompile(`^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)Z: Running job: (.+)$`)
-	jobDoneRe  = regexp.MustCompile(`^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)Z: Job (.+) completed with result: (\w+)$`)
-	restartRe  = regexp.MustCompile(`^\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ: (Listening for Jobs|Exiting runner)`)
-	runnerName = regexp.MustCompile(`^(r|fe)(\d+)$`)
-)
-
-// Job is one CI job a runner ran or is running.
+// Job is one finished CI job: a job of a completed GitHub Actions run.
 type Job struct {
 	Runner string   `json:"runner"`
 	Name   string   `json:"name"`
-	Result string   `json:"result"` // Succeeded, Failed, Canceled, Interrupted, Running
+	Result string   `json:"result"` // Succeeded, Failed, Canceled
 	Start  int64    `json:"start"`
 	End    int64    `json:"end"`
+	ID     int64    `json:"id,omitempty"` // GitHub's job id: the link to its log
 	Meta   *JobMeta `json:"meta,omitempty"`
 }
 
-// JobMeta is the GitHub context of a job, read from the runner's _diag/Worker_*.log.
+// JobMeta is the GitHub context of a job: its run's repo, branch or pull request, workflow and who started it.
 type JobMeta struct {
 	Repo     string `json:"repo,omitempty"`
 	PR       int    `json:"pr,omitempty"`
@@ -50,85 +41,40 @@ type JobMeta struct {
 	Event    string `json:"event,omitempty"`
 	RunID    string `json:"runId,omitempty"`
 	Actor    string `json:"actor,omitempty"`
-	Title    string `json:"title,omitempty"` // PR title (gh), when known
+	Trigger  string `json:"trigger,omitempty"` // who triggered this attempt (a re-run's), when GitHub says
+	Title    string `json:"title,omitempty"`   // the run's title: a PR's title, or the commit message
 }
 
-// runnerState is what the tracker keeps per runner: how far its log has been read, its running job and its finished ones.
-type runnerState struct {
-	dir     string
-	off     int64
-	cur     *Job
-	jobs    []Job
-	matched int // jobs[:matched] have been matched to worker logs
-	workers []*workerLog
-}
-
-// workerLog is a runner's worker log file, which carries the job's GitHub context (repo, PR, branch...), parsed on demand.
-type workerLog struct {
-	at     int64
-	path   string
-	name   string // jobDisplayName
-	meta   *JobMeta
-	parsed bool
-}
-
-// interrupt closes an open job whose completion will never be logged; its duration is unknown (0).
-func (r *runnerState) interrupt() {
-	if r.cur != nil {
-		j := *r.cur
-		j.Result, j.End = "Interrupted", j.Start
-		r.jobs = append(r.jobs, j)
-		r.cur = nil
-	}
-}
-
-// feed consumes complete lines from chunk and returns how many bytes it used.
-func feed(r *runnerState, name string, chunk []byte) int {
-	used := 0
-	for {
-		i := bytes.IndexByte(chunk[used:], '\n')
-		if i < 0 {
-			return used
-		}
-		line := strings.TrimRight(string(chunk[used:used+i]), "\r")
-		used += i + 1
-		if m := jobStartRe.FindStringSubmatch(line); m != nil {
-			r.interrupt()
-			r.cur = &Job{Runner: name, Name: m[2], Result: "Running", Start: parseRunnerTime(m[1])}
-		} else if m := jobDoneRe.FindStringSubmatch(line); m != nil {
-			j := Job{Runner: name, Name: m[2], Result: m[3], End: parseRunnerTime(m[1])}
-			j.Start = j.End
-			if r.cur != nil && r.cur.Name == m[2] {
-				j.Start = r.cur.Start
-			}
-			r.cur = nil
-			r.jobs = append(r.jobs, j)
-		} else if restartRe.MatchString(line) {
-			r.interrupt()
-		}
-	}
-}
-
-// parseRunnerTime parses a runner log timestamp (UTC) to unix seconds.
-func parseRunnerTime(s string) int64 {
-	t, _ := time.Parse("2006-01-02 15:04:05", s)
-	return t.Unix()
-}
-
-// Runner is one CI runner as the CI view shows it, with the job it is on.
+// Runner is one self-hosted runner as GitHub reports it, with the job it is on.
 type Runner struct {
-	GitHubName      string         `json:"-"`
-	Fleet           string         `json:"fleet"`
-	Progress        *CIJobProgress `json:"progress,omitempty"`
-	EstimateSec     int64          `json:"estimateSec,omitempty"`
-	EstimateSamples int            `json:"estimateSamples,omitempty"`
-	Name            string         `json:"name"`
-	State           string         `json:"state"` // busy, idle, dead
-	Job             string         `json:"job,omitempty"`
-	Since           int64          `json:"since,omitempty"`
-	PID             int            `json:"pid"`
-	Meta            *JobMeta       `json:"meta,omitempty"`
-	CheckedAt       int64          `json:"checkedAt,omitempty"` // a remote runner: when GitHub last answered for it
+	Name     string         `json:"name"`
+	Repo     string         `json:"repo"`  // runners are registered per repo
+	Fleet    string         `json:"fleet"` // the label of the first fleet whose pattern matches the name, else "Other"
+	State    string         `json:"state"` // busy, idle, offline; stale when GitHub has not answered for its repo in ciStaleAfter
+	Seen     int64          `json:"seen"`  // when GitHub last listed it
+	Job      string         `json:"job,omitempty"`
+	JobID    int64          `json:"jobId,omitempty"`
+	Since    int64          `json:"since,omitempty"`
+	Meta     *JobMeta       `json:"meta,omitempty"`
+	Progress *CIJobProgress `json:"progress,omitempty"`
+}
+
+// CIFleet counts one fleet's runners by state.
+type CIFleet struct {
+	Label   string `json:"label"`
+	Busy    int    `json:"busy"`
+	Idle    int    `json:"idle"`
+	Offline int    `json:"offline"`
+	Stale   int    `json:"stale,omitempty"` // runners whose state is not known any more (see Runner.State)
+}
+
+// CIQueued is a job waiting for a runner: the labels it asks for and since when it waits.
+type CIQueued struct {
+	Job    string   `json:"job"`
+	ID     int64    `json:"id,omitempty"`
+	Labels []string `json:"labels"`
+	Since  int64    `json:"since"`
+	Meta   *JobMeta `json:"meta,omitempty"`
 }
 
 // Totals summarises a set of jobs: how many, how many failed, minutes used and the success rate.
@@ -137,7 +83,7 @@ type Totals struct {
 	Failed  int     `json:"failed"`
 	Minutes float64 `json:"minutes"`
 	Success float64 `json:"success"` // % of Succeeded among Succeeded+Failed
-	other   int     // Canceled/Interrupted: counted in Jobs, excluded from Success
+	other   int     // Canceled: counted in Jobs, excluded from Success
 }
 
 // NameStat summarises the jobs of one name: count, success rate and average duration.
@@ -156,100 +102,187 @@ type WorkflowStat struct {
 	Jobs    []NameStat `json:"jobs"`
 }
 
-// CI is the whole CI view: runners, totals per period and per workflow, and the recent jobs.
+// CI is the whole CI view: the AWS accounts, the runner fleets, the queue, recent jobs and totals.
 type CI struct {
-	Runners    []Runner       `json:"runners"`
-	Day        Totals         `json:"day"`
-	Week       Totals         `json:"week"`
-	All        Totals         `json:"all"`
-	ByWorkflow []WorkflowStat `json:"byWorkflow"`
-	Recent     []Job          `json:"recent"` // completed jobs, newest first
-	FailedDay  int            `json:"failedDay"`
-	Err        string         `json:"err,omitempty"`
+	Configured  bool           `json:"configured"`
+	Config      string         `json:"config,omitempty"` // the settings file it reads ("": none, see newCITracker)
+	Accounts    []CIAccount    `json:"accounts"`
+	Fleets      []CIFleet      `json:"fleets"`
+	Runners     []Runner       `json:"runners"`
+	Queue       []CIQueued     `json:"queue"`
+	Day         Totals         `json:"day"`
+	Week        Totals         `json:"week"`
+	All         Totals         `json:"all"` // every job the panel has seen finish (the last runs of each repo, then on)
+	ByWorkflow  []WorkflowStat `json:"byWorkflow"`
+	Recent      []Job          `json:"recent"` // the newest 30 finished jobs of each repo, newest first
+	Notify      []Job          `json:"-"`      // the jobs of runs notify.actors started that ended since the panel started: the only ones notes.go announces
+	FailedDay   int            `json:"failedDay"`
+	GHCallsHour int            `json:"ghCallsHour"` // GitHub calls that cost quota in the last hour (ciGHBudget caps it)
+	GHAt        int64          `json:"ghAt,omitempty"`
+	Err         string         `json:"err,omitempty"`
 }
 
-// ciTracker follows the self-hosted runners by reading their log files, plus GitHub for the PR titles, job progress and any remote runners.
+// ciSettings is the settings file: the repos to ask GitHub about, the fleets, the AWS accounts and who gets notes.
+type ciSettings struct {
+	Repos  []string       `json:"repos"`
+	Fleets []ciFleetCfg   `json:"fleets"`
+	AWS    []ciAWSAccount `json:"aws"`
+	Notify struct {
+		Actors []string `json:"actors"` // GitHub logins whose failed runs raise a note; none by default
+	} `json:"notify"`
+}
+
+// ciFleetCfg groups the runners whose name matches Match under Label.
+type ciFleetCfg struct {
+	Label string `json:"label"`
+	Match string `json:"match"`
+	re    *regexp.Regexp
+}
+
+// ciTracker keeps the CI page's state: the settings, and what GitHub and AWS said last.
 type ciTracker struct {
-	extraDirs []string
-	progress  *ciProgressCache
-	remote    *ciRemote // nil: no runners on other hosts
-	dir       string
-	mu        sync.Mutex
-	runners   map[string]*runnerState
-	titles    *prTitles // nil: no PR titles
+	path  string       // the settings file; "" reads none
+	spawn func(func()) // starts a background fetch (go f()); tests run it inline
+	start time.Time    // when the panel started: jobs that ended before are history, never news (see CI.Notify)
+
+	mu     sync.Mutex
+	stamp  [2]int64 // the settings file's mtime and size as last read
+	set    *ciSettings
+	setErr string
+	gh     ciGitHub
+	aws    map[string]*ciAWSState
 }
 
-// poll reads what the runners logged since the last call and returns the CI view as of now; alive says whether a runner's process is running.
-func (c *ciTracker) poll(now time.Time, alive func(pid int, dir string) bool) CI {
+// ciDefaultConfig is where the settings file lives unless -ci-config says otherwise.
+func ciDefaultConfig(home string) string { return filepath.Join(home, ".config/control-panel/ci.json") }
+
+// newCITracker makes the CI tracker for the panel's settings. A test panel (-insecure-no-access) never reads the
+// owner's default settings file, so it never asks GitHub or AWS on its own; it reads one only when -ci-config
+// names another path.
+func newCITracker(cfg config) *ciTracker {
+	path := cfg.ciCfg
+	if cfg.insecure && path != "" && filepath.Clean(path) == ciDefaultConfig(cfg.home) {
+		path = ""
+	}
+	return &ciTracker{path: path, spawn: func(f func()) { go f() }, start: time.Now(), aws: map[string]*ciAWSState{}}
+}
+
+// poll re-reads the settings when they changed, starts whatever background fetches are due and returns the CI
+// view as of now. connected says whether a browser has the panel open: GitHub and AWS are asked only then (and
+// GitHub, rarely, when notify names someone).
+func (c *ciTracker) poll(now time.Time, connected bool) CI {
+	for _, f := range c.kick(now, connected) {
+		c.spawn(f)
+	}
+	return c.view(now)
+}
+
+// kick decides which fetches are due and returns them, to be started outside the lock.
+func (c *ciTracker) kick(now time.Time, connected bool) []func() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.runners == nil {
-		c.runners = map[string]*runnerState{}
+	c.reloadLocked()
+	if c.set == nil {
+		return nil
 	}
-	var out CI
-	pids, err := filepath.Glob(filepath.Join(c.dir, "*", "runner.pid"))
-	if err != nil || len(pids) == 0 {
-		if _, err := os.Stat(c.dir); err != nil {
-			out.Err = err.Error()
-		}
+	var fs []func()
+	if f := c.kickGitHubLocked(now, connected); f != nil {
+		fs = append(fs, f)
 	}
-	for _, dir := range c.extraDirs {
-		more, _ := filepath.Glob(filepath.Join(dir, "*", "runner.pid"))
-		pids = append(pids, more...)
+	if connected {
+		fs = append(fs, c.kickAWSLocked(now)...)
 	}
-	var all []Job
-	seen := map[string]bool{}
-	for _, pf := range pids {
-		if seen[pf] {
-			continue
-		}
-		seen[pf] = true
-		dir := filepath.Dir(pf)
-		name := filepath.Base(filepath.Dir(pf))
-		if !runnerName.MatchString(name) && !awsRunnerName.MatchString(name) {
-			continue
-		}
-		r := c.runners[dir]
-		if r == nil {
-			r = &runnerState{dir: dir}
-			c.runners[dir] = r
-		}
-		c.read(r, name)
-		c.match(r, filepath.Join(dir, "_diag"))
-		b, _ := os.ReadFile(pf)
-		pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
-		st := Runner{Name: name, GitHubName: registeredRunnerName(dir, name), PID: pid, State: "idle", Fleet: "Original"}
-		if awsRunnerName.MatchString(name) {
-			st.Fleet = "AWS"
-		}
-		switch {
-		case pid <= 0 || !alive(pid, dir):
-			st.State = "dead"
-			r.interrupt()
-		case r.cur != nil:
-			st.State, st.Job, st.Since, st.Meta = "busy", r.cur.Name, r.cur.Start, c.withTitle(r.cur.Meta)
-			if c.progress != nil {
-				st.Progress = c.progress.get(st)
-			}
-		}
-		out.Runners = append(out.Runners, st)
-		all = append(all, r.jobs...)
-	}
-	if c.remote != nil {
-		rs, msg := c.remote.get(now)
-		out.Runners = append(out.Runners, rs...)
-		if msg != "" && out.Err == "" {
-			out.Err = msg
-		}
-	}
-	sort.Slice(out.Runners, func(i, j int) bool { return runnerLess(out.Runners[i].Name, out.Runners[j].Name) })
+	return fs
+}
 
-	for i := range out.Runners {
-		if out.Runners[i].State == "busy" {
-			out.Runners[i].EstimateSec, out.Runners[i].EstimateSamples = ciDurationEstimate(out.Runners[i], all)
+// reloadLocked reads the settings file when its mtime or size changed. A missing file means "not configured",
+// which is not an error; a file that does not parse is.
+func (c *ciTracker) reloadLocked() {
+	fi, err := os.Stat(c.path)
+	if c.path == "" || errors.Is(err, os.ErrNotExist) {
+		c.set, c.setErr, c.stamp = nil, "", [2]int64{}
+		return
+	}
+	if err != nil {
+		c.set, c.setErr, c.stamp = nil, err.Error(), [2]int64{}
+		return
+	}
+	stamp := [2]int64{fi.ModTime().UnixNano(), fi.Size()}
+	if stamp == c.stamp {
+		return
+	}
+	c.stamp = stamp
+	set, err := readCISettings(c.path)
+	if err != nil {
+		c.set, c.setErr = nil, "CI settings "+tilde(c.path)+": "+err.Error()
+		return
+	}
+	c.set, c.setErr = set, ""
+	c.gh.liveAt, c.gh.doneAt = time.Time{}, time.Time{} // new settings: ask again at once
+	for _, st := range c.aws {
+		st.at = time.Time{}
+	}
+}
+
+// ciProfileRe and ciRegionRe are what an aws CLI profile name and a region look like.
+var (
+	ciProfileRe = regexp.MustCompile(`^[A-Za-z0-9_.+-]{1,64}$`)
+	ciRegionRe  = regexp.MustCompile(`^[a-z]{2}(-[a-z]+)+-[0-9]{1,2}$`)
+)
+
+// readCISettings reads and checks the settings file.
+func readCISettings(path string) (*ciSettings, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var s ciSettings
+	if err := json.Unmarshal(b, &s); err != nil {
+		return nil, err
+	}
+	for _, r := range s.Repos {
+		if !repoRe.MatchString(r) {
+			return nil, fmt.Errorf("repo %q is not owner/name", r)
 		}
 	}
+	for i := range s.Fleets {
+		if s.Fleets[i].re, err = regexp.Compile(s.Fleets[i].Match); err != nil {
+			return nil, fmt.Errorf("fleet %q: %v", s.Fleets[i].Label, err)
+		}
+	}
+	for _, a := range s.AWS {
+		if !ciProfileRe.MatchString(a.Profile) || !ciRegionRe.MatchString(a.Region) {
+			return nil, fmt.Errorf("aws %q: profile %q or region %q is not valid", a.Label, a.Profile, a.Region)
+		}
+	}
+	return &s, nil
+}
 
+// view builds the CI page from what GitHub and AWS said last.
+func (c *ciTracker) view(now time.Time) CI {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := CI{Configured: c.set != nil, Config: c.path, Err: c.setErr}
+	if c.set == nil {
+		return out
+	}
+	c.viewGitHubLocked(now, &out)
+	c.viewAWSLocked(now, &out)
+	return out
+}
+
+// fleetOf is the label of the first fleet whose pattern matches a runner's name, else "Other".
+func (s *ciSettings) fleetOf(name string) string {
+	for _, f := range s.Fleets {
+		if f.re.MatchString(name) {
+			return f.Label
+		}
+	}
+	return "Other"
+}
+
+// ciTotals fills the per-period totals and the per-workflow stats from every finished job seen.
+func ciTotals(out *CI, all []Job, now time.Time) {
 	dayCut, weekCut := now.Add(-24*time.Hour).Unix(), now.Add(-7*24*time.Hour).Unix()
 	type agg struct {
 		n, ok, bad int
@@ -304,12 +337,6 @@ func (c *ciTracker) poll(now time.Time, alive func(pid int, dir string) bool) CI
 		}
 		return a.Count > b.Count || (a.Count == b.Count && a.Name < b.Name)
 	})
-	sort.Slice(all, func(i, j int) bool { return all[i].Start > all[j].Start })
-	out.Recent = all[:min(len(all), 200)]
-	for i := range out.Recent {
-		out.Recent[i].Meta = c.withTitle(out.Recent[i].Meta)
-	}
-	return out
 }
 
 // getAgg returns m[k], allocating a zero value on first use.
@@ -318,137 +345,6 @@ func getAgg[K comparable, V any](m map[K]*V, k K) *V {
 		m[k] = new(V)
 	}
 	return m[k]
-}
-
-// workerNameRe matches a worker log's file name and captures its start time.
-var workerNameRe = regexp.MustCompile(`^Worker_(\d{8}-\d{6})-utc\.log$`)
-
-// match attaches GitHub context to new jobs and the running one: the worker log of the same job
-// name that started closest to the job, within 2 min.
-func (c *ciTracker) match(r *runnerState, diag string) {
-	ents, err := os.ReadDir(diag)
-	if err != nil {
-		return
-	}
-	known := map[string]bool{}
-	for _, w := range r.workers {
-		known[w.path] = true
-	}
-	for _, e := range ents {
-		m := workerNameRe.FindStringSubmatch(e.Name())
-		p := filepath.Join(diag, e.Name())
-		if m == nil || known[p] {
-			continue
-		}
-		t, err := time.Parse("20060102-150405", m[1])
-		if err == nil {
-			r.workers = append(r.workers, &workerLog{at: t.Unix(), path: p})
-		}
-	}
-	find := func(j *Job) *JobMeta {
-		var best *workerLog
-		for _, w := range r.workers {
-			d := w.at - j.Start
-			if d < -120 || d > 120 {
-				continue
-			}
-			if !w.parsed {
-				w.name, w.meta, w.parsed = workerMeta(w.path)
-			}
-			if w.parsed && w.name == j.Name && (best == nil || abs64(w.at-j.Start) < abs64(best.at-j.Start)) {
-				best = w
-			}
-		}
-		if best == nil {
-			return nil
-		}
-		return best.meta
-	}
-	for ; r.matched < len(r.jobs); r.matched++ {
-		r.jobs[r.matched].Meta = find(&r.jobs[r.matched])
-	}
-	if r.cur != nil && r.cur.Meta == nil {
-		r.cur.Meta = find(r.cur)
-	}
-}
-
-// abs64 returns the absolute value of n.
-func abs64(n int64) int64 {
-	if n < 0 {
-		return -n
-	}
-	return n
-}
-
-// Patterns that pick values out of a worker log: GitHub context key/value pairs, the job's name and a PR merge ref.
-var (
-	ghKVRe    = regexp.MustCompile(`"k":\s*"(\w+)",\s*"v":\s*"([^"]*)"`)
-	jobNameRe = regexp.MustCompile(`"jobDisplayName":\s*"((?:[^"\\]|\\.)*)"`)
-	prRefRe   = regexp.MustCompile(`^refs/pull/(\d+)/`)
-)
-
-// workerMeta reads a job's display name and GitHub context from the head of its worker log
-// (the job message sits in the first ~25 KB). ok is false until the job message is there.
-func workerMeta(path string) (name string, m *JobMeta, ok bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", nil, false
-	}
-	defer f.Close()
-	b := make([]byte, 128<<10)
-	n, _ := f.ReadAt(b, 0)
-	b = b[:n]
-	kv := map[string]string{}
-	for _, x := range ghKVRe.FindAllSubmatch(b, -1) {
-		if _, seen := kv[string(x[1])]; !seen {
-			kv[string(x[1])] = string(x[2])
-		}
-	}
-	jm := jobNameRe.FindSubmatch(b)
-	if jm == nil || kv["event_name"] == "" {
-		return "", nil, false
-	}
-	json.Unmarshal([]byte(`"`+string(jm[1])+`"`), &name)
-	m = &JobMeta{Repo: trunc(kv["repository"], 100), Branch: trunc(kv["head_ref"], 120), Base: trunc(kv["base_ref"], 120),
-		Workflow: trunc(kv["workflow"], 80), Event: trunc(kv["event_name"], 40), RunID: trunc(kv["run_id"], 20), Actor: trunc(kv["actor"], 60)}
-	if pm := prRefRe.FindStringSubmatch(kv["ref"]); pm != nil {
-		m.PR, _ = strconv.Atoi(pm[1])
-	} else {
-		m.Branch, m.Base = trunc(kv["ref_name"], 120), ""
-	}
-	return trunc(name, 200), m, true
-}
-
-// withTitle returns meta with its PR title filled in (a copy: cached metas stay title-free).
-func (c *ciTracker) withTitle(m *JobMeta) *JobMeta {
-	if m == nil || m.PR == 0 || c.titles == nil {
-		return m
-	}
-	cp := *m
-	cp.Title = c.titles.get(m.Repo, m.PR)
-	return &cp
-}
-
-// read appends whatever the log gained since the last poll; a shrunk file was rotated, so start over.
-func (c *ciTracker) read(r *runnerState, name string) {
-	f, err := os.Open(filepath.Join(r.dir, "runner.log"))
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return
-	}
-	if fi.Size() < r.off {
-		r.off = 0
-	}
-	if fi.Size() == r.off {
-		return
-	}
-	buf := make([]byte, min(fi.Size()-r.off, 8<<20))
-	n, _ := f.ReadAt(buf, r.off)
-	r.off += int64(feed(r, name, buf[:n]))
 }
 
 // addJob counts j in t.
@@ -472,37 +368,18 @@ func pct(a, b int) float64 {
 	return float64(a) / float64(b) * 100
 }
 
-// runnerLess orders runner names: backend (r1, r2...) before frontend (fe1...), by number within each, anything else last by name.
-func runnerLess(a, b string) bool {
-	ma, mb := runnerName.FindStringSubmatch(a), runnerName.FindStringSubmatch(b)
-	if ma == nil || mb == nil {
-		if (ma == nil) != (mb == nil) {
-			return ma != nil
-		}
+// ciNameNumRe splits a runner name into its stem and trailing number.
+var ciNameNumRe = regexp.MustCompile(`^(.*?)(\d+)$`)
+
+// ciNameLess orders runner names by stem, then by their trailing number (be-2 before be-10).
+func ciNameLess(a, b string) bool {
+	ma, mb := ciNameNumRe.FindStringSubmatch(a), ciNameNumRe.FindStringSubmatch(b)
+	if ma == nil || mb == nil || ma[1] != mb[1] {
 		return a < b
-	}
-	if ma[1] != mb[1] {
-		return ma[1] == "r" // backend runners first
 	}
 	na, _ := strconv.Atoi(ma[2])
 	nb, _ := strconv.Atoi(mb[2])
 	return na < nb
-}
-
-// prTitles looks PR titles up with gh in the background, one at a time, cached for 30 min
-// (failures too, so a broken gh isn't hammered).
-type prTitles struct {
-	mu    sync.Mutex
-	m     map[string]titleEntry
-	queue chan prRef
-	fetch func(repo string, pr int) (string, error)
-}
-
-// titleEntry is a cached PR title (or the fact that it is being fetched).
-type titleEntry struct {
-	title   string
-	at      time.Time
-	pending bool
 }
 
 // prRef names a pull request: repo is owner/name, pr its number.
@@ -514,52 +391,13 @@ type prRef struct {
 // repoRe is what an owner/repo name looks like; anything else is never passed to gh.
 var repoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 
-// newPRTitles makes a PR-title cache that looks titles up in the background with fetch.
-func newPRTitles(fetch func(string, int) (string, error)) *prTitles {
-	p := &prTitles{m: map[string]titleEntry{}, queue: make(chan prRef, 256), fetch: fetch}
-	go func() {
-		for r := range p.queue {
-			title, err := p.fetch(r.repo, r.pr)
-			p.mu.Lock()
-			k := r.repo + "#" + strconv.Itoa(r.pr)
-			e := p.m[k]
-			e.pending, e.at = false, time.Now()
-			if err == nil {
-				e.title = trunc(title, 200)
-			}
-			p.m[k] = e
-			p.mu.Unlock()
-		}
-	}()
-	return p
-}
-
-// get returns the cached title ("" until fetched) and queues a fetch when missing or stale.
-func (p *prTitles) get(repo string, pr int) string {
-	if !repoRe.MatchString(repo) || pr <= 0 {
-		return ""
-	}
-	k := repo + "#" + strconv.Itoa(pr)
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	e, ok := p.m[k]
-	if !e.pending && (!ok || time.Since(e.at) > 30*time.Minute) {
-		select {
-		case p.queue <- prRef{repo, pr}:
-			e.pending = true
-			p.m[k] = e
-		default:
+// ciLower returns the lowercased logins as a set.
+func ciLower(logins []string) map[string]bool {
+	m := map[string]bool{}
+	for _, l := range logins {
+		if l = strings.ToLower(strings.TrimSpace(l)); l != "" {
+			m[l] = true
 		}
 	}
-	return e.title
-}
-
-// ghTitle asks GitHub (through gh) for a PR's title.
-func ghTitle(repo string, pr int) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "gh", "api", "repos/"+repo+"/pulls/"+strconv.Itoa(pr), "--jq", ".title")
-	cmd.Env = cleanEnv(os.Environ())
-	out, err := cmd.Output()
-	return strings.TrimSpace(string(out)), err
+	return m
 }

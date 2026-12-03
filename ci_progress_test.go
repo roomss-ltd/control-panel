@@ -1,139 +1,74 @@
 package main
 
 import (
-	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestPollBothRunnerFleets(t *testing.T) {
-	legacy := setupRunners(t, map[string]string{"r1": "2026-11-04 12:00:00Z: Listening for Jobs\n"})
-	aws := setupRunners(t, map[string]string{"aws-vm-be-heavy": "2026-11-04 12:22:45Z: Running job: publish (backend)\n"})
-	c := &ciTracker{dir: legacy, extraDirs: []string{aws, aws}}
-	got := c.poll(time.Now(), func(pid int, dir string) bool {
-		return pid == 4242 && (strings.HasPrefix(dir, legacy) || strings.HasPrefix(dir, aws))
-	})
-	if len(got.Runners) != 2 || got.Runners[0].Name != "r1" || got.Runners[1].Fleet != "AWS" || got.Runners[1].State != "busy" {
-		t.Fatalf("both fleets, no duplicates: %+v", got.Runners)
+func TestCIRecentFromRuns(t *testing.T) {
+	pages := map[string]string{
+		"repos/example-org/app/actions/runs?status=completed&per_page=30": `{"workflow_runs":[
+			{"id":1,"run_attempt":1,"name":"CI","display_title":"Speed up totals","event":"pull_request","head_branch":"feat/x","actor":{"login":"octocat"},"triggering_actor":{"login":"octocat"},"pull_requests":[{"number":7,"base":{"ref":"stage"}}]},
+			{"id":2,"run_attempt":1,"name":"Nightly","display_title":"Nightly","event":"schedule","head_branch":"main","actor":{"login":"octocat"},"triggering_actor":{"login":"octocat"},"pull_requests":[]}]}`,
+		"repos/example-org/app/actions/runs/1/jobs?per_page=100": `{"jobs":[
+			{"id":11,"name":"test","runner_name":"aws-ec2-be-1","status":"completed","conclusion":"success","started_at":"2026-11-05T10:00:00Z","completed_at":"2026-11-05T10:04:00Z"},
+			{"id":12,"name":"deploy","runner_name":"","status":"completed","conclusion":"skipped","started_at":"2026-11-05T10:04:00Z","completed_at":"2026-11-05T10:04:00Z"}]}`,
+		"repos/example-org/app/actions/runs/2/jobs?per_page=100": `{"jobs":[
+			{"id":21,"name":"suite","runner_name":"aws-ec2-be-2","status":"completed","conclusion":"failure","started_at":"2026-11-05T11:00:00Z","completed_at":"2026-11-05T11:02:00Z"},
+			{"id":22,"name":"suite (slow)","runner_name":"aws-ec2-be-3","status":"completed","conclusion":"cancelled","started_at":"2026-11-05T11:00:00Z","completed_at":"2026-11-05T11:01:00Z"}]}`,
+		"repos/example-org/web/actions/runs?status=completed&per_page=30": `{"workflow_runs":[{"id":3,"run_attempt":1,"name":"CI","display_title":"Docs","event":"push","head_branch":"main","actor":{"login":"octocat"},"triggering_actor":{"login":"octocat"},"pull_requests":[]}]}`,
+		"repos/example-org/web/actions/runs/3/jobs?per_page=100":          `{"jobs":[{"id":31,"name":"build","runner_name":"aws-ec2-web-1","status":"completed","conclusion":"success","started_at":"2026-11-05T12:00:00Z","completed_at":"2026-11-05T12:10:00Z"}]}`,
 	}
-	f, _ := os.OpenFile(filepath.Join(aws, "aws-vm-be-heavy", "runner.log"), os.O_APPEND|os.O_WRONLY, 0600)
-	f.WriteString("2026-11-04 12:50:00Z: Job publish (backend) completed with result: Succeeded\n")
-	f.Close()
-	got = c.poll(time.Now(), func(int, string) bool { return true })
-	if got.Runners[1].State != "idle" || got.All.Jobs != 1 {
-		t.Fatalf("completion lost: %+v", got)
+	ciFakeGH(t, pages)
+	now := time.Date(2026, 11, 5, 13, 0, 0, 0, time.UTC)
+	got := ciTestTracker(t, `{"repos":["example-org/app","example-org/web"]}`).poll(now, true)
+	var rows []string
+	for _, j := range got.Recent {
+		rows = append(rows, j.Meta.Repo+" "+j.Name+" "+j.Result+" "+j.Runner)
 	}
-}
-
-func TestCIProgressMatchesJobNotRunStateOrOldAttempt(t *testing.T) {
-	r := Runner{Name: "aws-vm-be-heavy", Job: "publish (backend)", Since: 1000, Meta: &JobMeta{Repo: "owner/repo", RunID: "123"}}
-	c := newCIProgressCache(func(string, string) ([]ciGitHubJob, error) { t.Error("fresh cache should not fetch"); return nil, nil })
-	c.entries["owner/repo/123"] = ciProgressEntry{checked: time.Now(), attempt: time.Now(), jobs: []ciGitHubJob{
-		{Name: r.Job, Runner: r.Name, Status: "completed", Started: time.Unix(500, 0)},
-		{Name: r.Job, Runner: r.Name, Status: "in_progress", Started: time.Unix(1000, 0), Steps: []CIJobStep{{Name: "Build", Status: "completed", Conclusion: "success"}, {Name: "Scan", Status: "in_progress"}, {Name: "Tag", Status: "pending"}}},
-	}}
-	p := c.get(r)
-	if p.Status != "in_progress" || p.Completed != 1 || p.Total != 3 || p.CheckedAt == 0 {
-		t.Fatalf("progress: %+v", p)
+	want := "example-org/web build Succeeded aws-ec2-web-1|example-org/app suite Failed aws-ec2-be-2|example-org/app suite (slow) Canceled aws-ec2-be-3|example-org/app test Succeeded aws-ec2-be-1"
+	if strings.Join(rows, "|") != want {
+		t.Fatalf("recent (newest ending first, skipped jobs left out):\n%s\nwant\n%s", strings.Join(rows, "|"), want)
 	}
-	if c.get(Runner{Meta: &JobMeta{Repo: "owner/repo", RunID: "123; bad"}}) != nil {
-		t.Fatal("invalid ref")
+	j := got.Recent[3]
+	if j.ID != 11 || j.End-j.Start != 240 || j.Meta.PR != 7 || j.Meta.Base != "stage" || j.Meta.Branch != "feat/x" || j.Meta.Workflow != "CI" ||
+		j.Meta.RunID != "1" || j.Meta.Actor != "octocat" || j.Meta.Title != "Speed up totals" || j.Meta.Event != "pull_request" {
+		t.Fatalf("job: %+v %+v", j, j.Meta)
 	}
-}
-
-func TestCIProgressFailureRetainsLastReceipt(t *testing.T) {
-	r := Runner{Name: "aws-vm-be-heavy", Job: "publish", Since: 1000, Meta: &JobMeta{Repo: "owner/repo", RunID: "1"}}
-	c := newCIProgressCache(func(string, string) ([]ciGitHubJob, error) {
-		return nil, errors.New("private credential must not appear")
-	})
-	c.entries["owner/repo/1"] = ciProgressEntry{checked: time.Unix(1000, 0), jobs: []ciGitHubJob{{Name: r.Job, Runner: r.Name, Started: time.Unix(1000, 0), Status: "in_progress"}}}
-	c.get(r)
-	for i := 0; i < 100; i++ {
-		time.Sleep(time.Millisecond)
-		p := c.get(r)
-		if p.Error != "" {
-			if p.CheckedAt != 1000 || p.Status != "in_progress" || strings.Contains(p.Error, "credential") {
-				t.Fatalf("unsafe/stale metadata: %+v", p)
-			}
-			return
-		}
+	if got.Day.Jobs != 4 || got.Day.Failed != 1 || got.FailedDay != 1 || got.Day.Minutes != 17 || int(got.Day.Success) != 66 {
+		t.Fatalf("day: %+v", got.Day)
 	}
-	t.Fatal("async failure not recorded")
-}
-
-func TestCIDurationNeedsComparableSuccessfulHistory(t *testing.T) {
-	r := Runner{Name: "aws-vm-be-heavy", Job: "publish", Meta: &JobMeta{Repo: "owner/repo", Workflow: "aws-image"}}
-	var jobs []Job
-	for i, d := range []int64{100, 200, 300} {
-		jobs = append(jobs, Job{Runner: r.Name, Name: r.Job, Result: "Succeeded", Start: int64(i + 1), End: int64(i+1) + d, Meta: r.Meta})
+	var wf []string
+	for _, w := range got.ByWorkflow {
+		wf = append(wf, w.Name+":"+itoa(w.Count)+":"+itoa(int(w.Success)))
 	}
-	if n, samples := ciDurationEstimate(r, jobs[:2]); n != 0 || samples != 2 {
-		t.Fatal(n, samples)
-	}
-	if n, samples := ciDurationEstimate(r, jobs); n != 200 || samples != 3 {
-		t.Fatal(n, samples)
-	}
-	jobs[0].Result = "Failed"
-	if n, _ := ciDurationEstimate(r, jobs); n != 0 {
-		t.Fatal("included failed run")
-	}
-	jobs[0].Result = "Succeeded"
-	jobs[0].Runner = "r1"
-	if n, _ := ciDurationEstimate(r, jobs); n != 0 {
-		t.Fatal("included legacy fleet")
+	if strings.Join(wf, " ") != "CI:2:100 Nightly:2:0" {
+		t.Fatalf("by workflow: %v", wf)
 	}
 }
 
-func TestAWSProcessGrouping(t *testing.T) {
-	for _, mode := range []string{"path", "env", "cwd"} {
-		var cmd, env []byte
-		cwd := ""
-		switch mode {
-		case "path":
-			cmd = []byte("/home/runner/ci-aws/runners/aws-vm-be-heavy/bin/Runner.Listener\x00run")
-		case "env":
-			env = []byte("RUNNER_NAME=aws-vm-be-heavy\x00")
-		case "cwd":
-			cwd = "/home/runner/ci-aws/runners/aws-vm-be-heavy/_work/app"
-		}
-		key, _ := groupKey(cmd, env, "bash", "init", 1, "", "", "", cwd)
-		if key != "runner:aws-vm-be-heavy" {
-			t.Fatal(mode, key)
-		}
+func TestCIQueuedWait(t *testing.T) {
+	pages := map[string]string{
+		"repos/example-org/app/actions/runs?status=in_progress&per_page=100": `{"workflow_runs":[{"id":5,"run_attempt":1,"name":"CI","head_branch":"feat/y","actor":{"login":"octocat"},"triggering_actor":{"login":"octocat"},"pull_requests":[{"number":8,"base":{"ref":"stage"}}]}]}`,
+		"repos/example-org/app/actions/runs?status=queued&per_page=100":      `{"workflow_runs":[{"id":6,"run_attempt":1,"name":"Deploy","head_branch":"main"},{"id":4,"run_attempt":1,"name":"CI","head_branch":"stale"}]}`,
+		"repos/example-org/app/actions/runs/5/jobs?per_page=100": `{"jobs":[
+			{"id":51,"name":"lint","runner_name":"aws-ec2-be-1","status":"in_progress","started_at":"2026-11-05T10:01:00Z","created_at":"2026-11-05T10:00:00Z"},
+			{"id":52,"name":"test","status":"queued","labels":["self-hosted","aws-heavy"],"created_at":"2026-11-05T10:00:00Z"}]}`,
+		"repos/example-org/app/actions/runs/6/jobs?per_page=100": `{"jobs":[{"id":61,"name":"ship","status":"queued","labels":["aws-light"],"created_at":"2026-11-05T10:20:00Z"},
+			{"id":62,"name":"approve","status":"waiting","labels":["aws-light"],"created_at":"2026-11-05T10:20:00Z"}]}`,
+		// run 4 is queued with no jobs (a run GitHub never started): nothing waits for a runner
 	}
-}
-
-func TestRegisteredLegacyRunnerProgress(t *testing.T) {
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, ".runner"), []byte("\xef\xbb\xbf"+`{"agentName":"cube-r1"}`), 0600)
-	if got := registeredRunnerName(dir, "r1"); got != "cube-r1" {
-		t.Fatal(got)
+	ciFakeGH(t, pages)
+	got := ciTestTracker(t, `{"repos":["example-org/app"]}`).poll(time.Now(), true)
+	if len(got.Queue) != 2 {
+		t.Fatalf("queue: %+v", got.Queue)
 	}
-	r := Runner{Name: "r1", GitHubName: "cube-r1", Job: "test", Since: 1000, Meta: &JobMeta{Repo: "owner/repo", RunID: "1"}}
-	c := newCIProgressCache(nil)
-	c.entries["owner/repo/1"] = ciProgressEntry{checked: time.Now(), attempt: time.Now(), jobs: []ciGitHubJob{{Name: "test", Runner: "cube-r1", Started: time.Unix(1000, 0), Status: "in_progress"}}}
-	if got := c.get(r); got.Status != "in_progress" {
-		t.Fatalf("%+v", got)
+	a, b := got.Queue[0], got.Queue[1]
+	if a.Job != "test" || a.ID != 52 || strings.Join(a.Labels, ",") != "self-hosted,aws-heavy" || a.Since != time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC).Unix() || a.Meta.PR != 8 {
+		t.Fatalf("longest wait first, with its labels and run: %+v %+v", a, a.Meta)
 	}
-}
-
-func TestAWSRunnerAliveRelativeScript(t *testing.T) {
-	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "run.sh"), []byte("#!/bin/bash\nwhile :; do read -r -t 1 ignored || true; done\n"), 0700)
-	cmd := exec.Command("bash", "./run.sh")
-	cmd.Dir = dir
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	defer func() { cmd.Process.Kill(); cmd.Wait() }()
-	if !runnerAlive(cmd.Process.Pid, dir) {
-		t.Fatal("keeper-run relative script classified dead")
-	}
-	if runnerAlive(cmd.Process.Pid, dir+"/wrong") {
-		t.Fatal("wrong runner accepted")
+	if b.Job != "ship" || b.Meta.Workflow != "Deploy" || b.Since-a.Since != 20*60 {
+		t.Fatalf("second: %+v", b)
 	}
 }

@@ -95,9 +95,9 @@ func TestNotesAnnounceCIFailuresAndFullDisks(t *testing.T) {
 		return Resources{MemTotal: 100, MemAvail: memAvail, Disks: []Disk{{Mount: "/data", Used: diskUsed, Size: 100}}}
 	}
 	now := time.Unix(1000, 0)
-	n.observe(now, Terminals{}, CI{Recent: []Job{job(1, "Failed")}}, res(50, 50), said)
-	n.observe(now, Terminals{}, CI{Recent: []Job{job(2, "Failed"), job(1, "Failed")}}, res(93, 5), said)
-	n.observe(now, Terminals{}, CI{Recent: []Job{job(3, "Succeeded"), job(2, "Failed"), job(1, "Failed")}}, res(94, 5), said)
+	n.observe(now, Terminals{}, CI{Notify: []Job{job(1, "Failed")}}, res(50, 50), said)
+	n.observe(now, Terminals{}, CI{Notify: []Job{job(2, "Failed"), job(1, "Failed")}}, res(93, 5), said)
+	n.observe(now, Terminals{}, CI{Notify: []Job{job(3, "Succeeded"), job(2, "Failed"), job(1, "Failed")}}, res(94, 5), said)
 	n.observe(now, Terminals{}, CI{}, res(80, 50), said)
 	n.observe(now, Terminals{}, CI{}, res(91, 50), said)
 	want := strings.Join([]string{

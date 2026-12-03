@@ -8,7 +8,6 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -20,7 +19,7 @@ import (
 )
 
 // Reading the machine's state from /proc: CPU, memory, disks, network, and every process grouped into the app it belongs
-// to (a CI runner, a zellij pane, a daemon), for the Resources page, the balancer and the notifications.
+// to (a zellij pane, a daemon), for the Resources page, the balancer and the notifications.
 
 // clkTck is the kernel's clock ticks per second.
 // ponytail: Linux CLK_TCK is 100 on every mainstream kernel; read sysconf if that ever changes.
@@ -215,33 +214,19 @@ func parseHexAddr(s string) (netip.AddrPort, bool) {
 	return netip.AddrPortFrom(addr.Unmap(), uint16(port)), true
 }
 
-// runnerDirRe finds a CI runner's folder in a path and captures the runner's name.
-var runnerDirRe = regexp.MustCompile(`/(?:ci-cd-jobs|ci-aws/runners)/((?:r|fe)\d+|aws-vm-[a-z0-9-]+)/`)
-
 // groupKey decides which app a process belongs to, first match wins:
-//  1. a CI runner (by path, or RUNNER_NAME env in job steps);
-//  2. a zellij pane's root shell (parent is the zellij server);
-//  3. a root process (ppid ≤ 2: init, kthreadd, or daemonized) → CI's when it runs in a runner's folder (a job's
-//     redis-server, which wipes its env), else its own name, even if it inherited a pane's env (e.g. the Docker VM
-//     started from a shell);
-//  4. otherwise its parent's group.
+//  1. a zellij pane's root shell (parent is the zellij server);
+//  2. a root process (ppid ≤ 2: init, kthreadd, or daemonized) → its own name, even if it inherited a pane's env
+//     (e.g. the Docker VM started from a shell);
+//  3. otherwise its parent's group.
 //
 // zsession, when set, is the pane's current session name (see zellijSessions); env
 // ZELLIJ_SESSION_NAME keeps the name the session had when the pane was opened.
-func groupKey(cmdline, environ []byte, comm, parentComm string, ppid int, parentKey, parentLabel, zsession, cwd string) (key, label string) {
-	if m := runnerDirRe.FindSubmatch(cmdline); m != nil {
-		return "runner:" + string(m[1]), "CI runner " + string(m[1])
-	}
+func groupKey(cmdline, environ []byte, comm, parentComm string, ppid int, parentKey, parentLabel, zsession string) (key, label string) {
 	var zs, zp string
 	for _, kv := range bytes.Split(environ, []byte{0}) {
 		k, v, _ := strings.Cut(string(kv), "=")
 		switch k {
-		case "RUNNER_NAME":
-			n := v[strings.LastIndexByte(v, '-')+1:]
-			if awsRunnerName.MatchString(v) {
-				n = v
-			}
-			return "runner:" + n, "CI runner " + n
 		case "ZELLIJ_SESSION_NAME":
 			zs = v
 		case "ZELLIJ_PANE_ID":
@@ -255,9 +240,6 @@ func groupKey(cmdline, environ []byte, comm, parentComm string, ppid int, parent
 		return "pane:" + zs + ":" + zp, zs + " · pane " + zp
 	}
 	if ppid <= 2 || parentKey == "" {
-		if m := runnerDirRe.FindStringSubmatch(cwd + "/"); m != nil {
-			return "runner:" + m[1], "CI runner " + m[1]
-		}
 		l := rootLabel(comm, cmdline)
 		return l, l
 	}
@@ -364,7 +346,7 @@ type Proc struct {
 	Conns int     `json:"conns"`
 }
 
-// ProcGroup is the processes of one app (a CI runner, a zellij pane, a daemon), added up.
+// ProcGroup is the processes of one app (a zellij pane, a daemon), added up.
 type ProcGroup struct {
 	Key   string  `json:"key"`
 	Label string  `json:"label"`
@@ -495,7 +477,7 @@ func defaultSockDir() string {
 	return dirs[len(dirs)-1]
 }
 
-// keyOf is the group key of a pid seen by the last sample ("pane:dev-1:4", "runner:r1", …).
+// keyOf is the group key of a pid seen by the last sample ("pane:dev-1:4", "dockerd", …).
 // Call it from the goroutine that samples.
 func (s *sysSampler) keyOf(pid int) string {
 	if pi := s.procs[pid]; pi != nil {
@@ -730,8 +712,7 @@ func (s *sysSampler) sample(now time.Time, sock sockScan) Resources {
 			}
 		}
 		cmdline := s.read(base + "cmdline")
-		cwd, _ := os.Readlink(s.root + "/" + base + "cwd")
-		key, label := groupKey(cmdline, s.read(base+"environ"), st.Comm, pcomm, st.PPID, pk, pl, zs[st.PPID], cwd)
+		key, label := groupKey(cmdline, s.read(base+"environ"), st.Comm, pcomm, st.PPID, pk, pl, zs[st.PPID])
 		cmd := strings.TrimSpace(string(bytes.ReplaceAll(cmdline, []byte{0}, []byte{' '})))
 		if cmd == "" {
 			cmd = "[" + st.Comm + "]"

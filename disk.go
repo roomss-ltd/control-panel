@@ -360,23 +360,16 @@ func (x *duIndex) view(p string) (DiskView, error) {
 // ---- deletion ----
 
 // deleteGuard: protect holds paths that keep the panel, its tunnel, SSH and Claude working (they, what's
-// in them and what holds them can't be deleted); in ciDir only a runner's _work and _diag can go.
+// in them and what holds them can't be deleted).
 type deleteGuard struct {
 	protect []string
-	ciDir   string
 }
 
-// protected refuses a path that is, holds or sits in something the panel, its tunnel, SSH, Claude or a CI runner needs.
+// protected refuses a path that is, holds or sits in something the panel, its tunnel, SSH or Claude needs.
 func (g deleteGuard) protected(p string) error {
 	for _, q := range g.protect {
 		if p == q || strings.HasPrefix(q, p+"/") || strings.HasPrefix(p, q+"/") {
 			return fmt.Errorf("%s is protected: the panel, its tunnel, SSH or Claude need it", tilde(q))
-		}
-	}
-	if g.ciDir != "" && (p == g.ciDir || strings.HasPrefix(g.ciDir, p+"/") || strings.HasPrefix(p, g.ciDir+"/")) {
-		parts := strings.Split(strings.TrimPrefix(p, g.ciDir+"/"), "/")
-		if p == g.ciDir || strings.HasPrefix(g.ciDir, p+"/") || len(parts) < 2 || (parts[1] != "_work" && parts[1] != "_diag") {
-			return errors.New("CI runners need their own files: only a runner's _work and _diag can be cleaned")
 		}
 	}
 	return nil
@@ -491,7 +484,7 @@ func (s *server) secretPaths() []string {
 // deleteGuard builds the list of paths Files and Disk must never delete, resolved through symlinks.
 func (s *server) deleteGuard() deleteGuard {
 	h := s.cfg.home
-	g := deleteGuard{ciDir: s.cfg.ciDir, protect: []string{
+	g := deleteGuard{protect: []string{
 		filepath.Join(h, ".ssh"), filepath.Join(h, ".cloudflared"), filepath.Dir(s.cfg.pinFile), filepath.Dir(s.cfg.auditFile),
 		filepath.Join(h, ".claude/sessions"), filepath.Join(h, ".claude/settings.json"), filepath.Join(h, ".claude/.credentials.json"),
 		filepath.Join(h, ".claude.json"), filepath.Join(h, ".local/bin"), filepath.Join(h, ".zshrc"),
@@ -507,9 +500,6 @@ func (s *server) deleteGuard() deleteGuard {
 	}
 	for i, p := range g.protect {
 		g.protect[i] = real(p)
-	}
-	if g.ciDir != "" {
-		g.ciDir = real(g.ciDir)
 	}
 	return g
 }

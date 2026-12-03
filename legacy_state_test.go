@@ -11,7 +11,7 @@ import (
 
 // legacyServer starts a panel on the state folder dir, as main does.
 func legacyServer(dir string) *server {
-	s := newServer(config{addr: "127.0.0.1:0", auditFile: filepath.Join(dir, "audit.jsonl"), ciDir: filepath.Join(dir, "ci"),
+	s := newServer(config{addr: "127.0.0.1:0", auditFile: filepath.Join(dir, "audit.jsonl"),
 		statusDir: filepath.Join(dir, "status"), home: dir, pinFile: filepath.Join(dir, "pin")})
 	s.sys.sockDir = filepath.Join(dir, "zellij-sockets")
 	os.MkdirAll(s.sys.sockDir, 0o755)
