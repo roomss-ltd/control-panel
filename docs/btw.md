@@ -91,7 +91,9 @@ Threads start from the two review surfaces beside a **Claude pane's** chat: only
   (`asAnchor`: a known kind, finite numbers in range, strings on one line and capped, nothing else kept) and opens
   btw.js's popover there, empty, its box focused (Ask: "Explain this passage." in it, the panel's own words). The
   owner types; Enter makes the mark with their words, saves it, and starts the thread anchored `{path, kind:"mark",
-  markId, quote, label}` (`label`: the element and its words, for the popover's header) with them; Claude's reply
+  markId, quote, label}` (`label`: the mark in words for the popover's header and the marks list, `asLabel`: the
+  marked text or the element's words, quoted, then the heading it is under, `“£907.80” · Team plan pricing`; never
+  the element's tag, which only the model reads) with them; Claude's reply
   comes back into that same popover. Shift+Enter adds a line, Escape drops a new comment. The thread's context
   (`asBtwFirst`) is the page's path, the mark's id in `<page>.comments.json` (where its position and shape are),
   and to answer in the thread, changing the page only when the owner asks; what the mark is on, the marked text
@@ -187,12 +189,16 @@ messages (Retry is not one). A `clientId` (`[A-Za-z0-9_-]{1,64}`) makes a retrie
 
 ## The popover (`web/parts/btw.js`)
 
-`BTW.open({id | thread, anchor, context, ctx, at, below, onChange, start, text, onClose})` opens the popover at a `DOMRect`, kept inside
+`BTW.open({id | thread, anchor, context, ctx, at, below, onChange, start, text, pending, onClose})` opens the popover at a `DOMRect`, kept inside
 the viewport: under it, else above it but never over `below` (an element to leave clear, such as the code editor's
 bar), else at the foot of the view. On a phone (640 px wide or less) it is a bottom sheet. It reads as a Figma
 comment thread:
 
-- **Header:** the anchor in one muted line (its `label`, else `path:L3-8` or the quote), then **Resolve** (a check
+- **First words at once:** `pending` is the owner's words that just started the thread (the code editor's Ask and
+  Edit, a page mark whose first turn still runs), shown as their entry before the fork's transcript has them, then
+  replaced by the real one. A thread started from the popover itself shows them the same way.
+- **Header:** the anchor in one muted line (its `label`, else `path:L3-8` or the quote; an `anchor` given with a
+  thread is the opener's newer label for it), then **Resolve** (a check
   circle; filled green once resolved), **⋯** and close. The ⋯ menu holds **Send outcome to main chat** (the comment
   and the last reply, sent through `ctx.send`), **Copy link** and **Delete thread** (a second click confirms).
 - **Entries,** no bubbles: a round avatar (the owner's initials from the sign-in address, `Y` without one; Claude's

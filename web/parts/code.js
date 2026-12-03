@@ -489,7 +489,7 @@
       // leaves BTW's placing only that room (or, with none, the foot of the view).
       const near = kind === 'edit' && at ? new DOMRect(at.left, at.top, at.width, innerHeight) : at;
       return BTW.start(b.anchor, b.text, ctx, b.context).then(
-        (t) => { moved(); BTW.open({ thread: t, ctx, at: near, below: bar, onChange: moved }); },
+        (t) => { moved(); BTW.open({ thread: t, ctx, at: near, below: bar, onChange: moved, pending: b.text }); },
         (e) => { toast(`No side thread (${e.message}): sent to the chat`); ctx.send?.(msg); });
     }
 

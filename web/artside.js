@@ -98,7 +98,7 @@ function asHead() {
 }
 function asList() {
   const box = $('#art-side .as-list');
-  box.innerHTML = AS.marks.length ? AS.marks.map((m, i) => `<button type="button" class="as-it${m.done ? ' done' : ''}" data-mark="${esc(m.id)}"><span class="n">${i + 1}</span><span class="as-b"><span>${esc(m.text || '(a drawing)')}</span><small>${esc(m.quote ? '“' + m.quote + '”' : m.target || '')}</small></span></button>`).join('')
+  box.innerHTML = AS.marks.length ? AS.marks.map((m, i) => `<button type="button" class="as-it${m.done ? ' done' : ''}" data-mark="${esc(m.id)}"><span class="n">${i + 1}</span><span class="as-b"><span>${esc(m.text || '(a drawing)')}</span><small>${esc(asLabel(m))}</small></span></button>`).join('')
     : '<div class="empty">Pick a tool above and mark the page.</div>';
 }
 async function asClick(e) {
@@ -310,8 +310,7 @@ function asCompose(raw, html, rect) {
   if (!asBtw()) return asPop({ draft: m, ask, at, onClose: end });
   asPopClose();
   const path = AS.path;
-  BTW.open({ anchor: { path: asFull(path), kind: 'mark', markId: m.id, ...(m.quote ? { quote: m.quote } : {}), label: asBtwFirst(m, '', '').label },
-    ctx: asBtwCtx(m.id), at, onChange: asThreadSeen, onClose: end, text: ask ? AS_ASK : '', start: (words) => asStartThread(path, m, words, h, ask) });
+  BTW.open({ anchor: asBtwAnchor(path, m), ctx: asBtwCtx(m.id), at, onChange: asThreadSeen, onClose: end, text: ask ? AS_ASK : '', start: (words) => asStartThread(path, m, words, h, ask) });
 }
 // asMake: the owner's words make the new mark m (again after a thread that couldn't start: the same mark, their new
 // words), saved and shown at once. ask: it came from Ask, and kept its question. Returns the mark.
@@ -338,7 +337,7 @@ async function asStartThread(path, m0, words, html, ask) {
   asPins();
   asHead();
   try {
-    const t = await BTW.start({ path: asFull(path), kind: 'mark', markId: m.id, ...(m.quote ? { quote: m.quote } : {}), label: first.label }, first.text, asBtwCtx(m.id), first.context);
+    const t = await BTW.start(asBtwAnchor(path, m), first.text, asBtwCtx(m.id), first.context);
     const mk = path === AS.path && AS.marks.find((x) => x.id === m.id);
     if (mk) { AS.threads[t.id] = t; mk.thread = t.id; asSave(); asShow(); } // deleted while it started: the thread runs on, on no mark
     return t;
@@ -468,7 +467,7 @@ const asFence = (text) => '`'.repeat(Math.max(2, ...(String(text).match(/`+/g) |
 // (btw.go puts it before the words): the page, the mark's id in the marks file (a drawing's shape and place are only
 // there), and to answer in the thread, changing the page only when the owner asks. What came from the page (what the
 // mark is on, the marked text, that element's HTML from review.js) is fenced as page data: the page is an agent's
-// HTML, and words in it are not the owner's. label: the mark in the popover's header, its element and words. Pure.
+// HTML, and words in it are not the owner's. label: the mark in the popover's header, in words (asLabel). Pure.
 function asBtwFirst(m, html, path) {
   const el = String(m.target || 'the page'), q = String(m.quote || '').replace(/\s+/g, ' ').trim();
   const page = [`${asWhat(m)} on: ${el}`, q ? `The text they marked: "${q}"` : '', html ? `That element's HTML:\n${html}` : ''].filter(Boolean).join('\n');
@@ -479,8 +478,21 @@ function asBtwFirst(m, html, path) {
     `The mark, with its position and shape: id ${m.id} in ${path}.comments.json`,
     m.ask ? 'It is a question: answer it here, not in the marks file; the page needs no change for it.' : 'Answer here, in this thread, not in the marks file. Change the page only if the owner\'s comment asks for a change.',
   ].join('\n');
-  return { text: m.text || '(no words: see the mark)', context, label: (q ? `${el.split(' ')[0]} “${q}”` : el).slice(0, 90) };
+  return { text: m.text || '(no words: see the mark)', context, label: asLabel(m) };
 }
+// asLabel(m) is mark m in words, for a popover's header and the marks list: the text it marks (else the words of the
+// element it is on), quoted, then the heading it is under: “£907.80” · Team plan pricing. Never the element's tag:
+// that is for the model (m.target, review.js's describe: <td.n> "£907.80" under "Team plan pricing"), and an arrow is
+// about the element it points at, the last one named. Pure.
+function asLabel(m) {
+  const d = /^.*<[^<>]*>(?: "(.*?)")?(?: under "(.*)")?$/.exec(String(m.target || '')) || [];
+  const cut = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s);
+  const words = String(m.quote || '').replace(/\s+/g, ' ').trim() || d[1] || '';
+  const on = { pen: 'Drawing over ', arrow: 'Arrow to ', box: 'Box around ' }[m.kind] || '';
+  return cut([words ? `${on}“${cut(words, 56)}”` : asWhat(m), d[2]].filter(Boolean).join(' · '), 90);
+}
+// a mark's side thread is about this: the page, the mark, and the mark in words
+const asBtwAnchor = (path, m) => ({ path: asFull(path), kind: 'mark', markId: m.id, ...(m.quote ? { quote: m.quote } : {}), label: asLabel(m) });
 // the popover's chat: this pane's, its "Send to main chat" sending what the popover shows (asSendThread; a promise of
 // whether it went, which the popover shows)
 const asBtwCtx = (id) => ({ key: AS.ctx?.key, session: AS.ctx?.session, pane: AS.ctx?.pane, send: (t) => asSendThread(id, t) });
@@ -491,7 +503,11 @@ function asOpenMark(id, r) {
   const m = typeof id === 'string' && AS.marks.find((x) => x.id === id);
   if (!m || asTyping()) return;
   const at = asAt(r);
-  if (m.thread && window.BTW) { asPopClose(); return BTW.open({ id: m.thread, thread: AS.threads[m.thread], ctx: asBtwCtx(m.id), onChange: asThreadSeen, at }); }
+  if (m.thread && window.BTW) {
+    const t = AS.threads[m.thread];
+    asPopClose();
+    return BTW.open({ id: m.thread, thread: t, anchor: asBtwAnchor(AS.path, m), ctx: asBtwCtx(m.id), onChange: asThreadSeen, at, pending: t?.state === 'running' && !t.turns ? m.text : '' });
+  }
   asPop({ id: m.id, at });
 }
 // the popover learnt a thread's state: its pin follows at once. A deleted thread takes its mark with it.
@@ -688,7 +704,7 @@ function asThreadMarks(marks, threads, seen) {
   return { states, done };
 }
 
-if (typeof module === 'object') module.exports = { mergeMarks, asThreadMarks, asBtwFirst, asText, asAnchor, asPopHTML, AS };
+if (typeof module === 'object') module.exports = { mergeMarks, asThreadMarks, asBtwFirst, asLabel, asText, asAnchor, asPopHTML, AS };
 else {
   // The page is an agent's HTML, and its scripts share review.js's window: they can post anything review.js posts, at
   // any moment (a click or key anywhere in the panel activates the page's window too). So all it can say is where:

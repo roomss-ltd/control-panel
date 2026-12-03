@@ -269,7 +269,9 @@ claude.ai or any other outside page unless the owner asks for a link: they read 
   contains a line of three). Always use the cp: prefix.
 - JSON bodies are strict JSON: double quotes, no comments, no trailing commas. Fill every required field; leave
   out what you do not know instead of inventing it.
-- HTML and text bodies take optional attributes on the opening line: ˋˋˋcp:snap title="Pricing" height=480
+- HTML and text bodies take optional attributes on the opening line: ˋˋˋcp:snap title="Pricing"
+- Leave a snap's height out: the frame fits its content. Set it only for content that must scroll or animate in
+  a fixed box.
 - One component per fence, as many as help. Put a sentence before it: what it shows and what you need.
 - Paths may be absolute, ~/..., or relative to the repository you are working in.
 - artifact, file, code and replay read a file from disk when the block arrives (a pipeline too, through its

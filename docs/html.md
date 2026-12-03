@@ -16,7 +16,7 @@ blocks, specs in `web/components/`, renderers in `web/parts/`).
 ## Snap
 
 ````
-```cp:snap title="Two button styles" height=320
+```cp:snap title="Two button styles"
 <style>…</style><button>…</button>
 ```
 ````
@@ -39,8 +39,10 @@ blocks, specs in `web/components/`, renderers in `web/parts/`).
   Content that still follows the frame (a `100vh` wrapper inside a body margin, a `space-between` column) is caught
   as a report that grew by exactly as much as the frame did; that report is not sent, so the frame stays put. It goes
   right after a leading `<!DOCTYPE …>` so a full document keeps standards mode
-  (`document.compatMode === 'CSS1Compat'`), or first in a fragment. The panel takes the message only from that
-  frame's own window and sets the height, up to 1200 px; `height=` fixes it instead (120–2000).
+  (`document.compatMode === 'CSS1Compat'`), or first in a fragment, after a `<!DOCTYPE html>` of its own: in quirks
+  mode the body is as tall as the frame, so content stretched to it (a flex row of cards) would follow the frame. The panel takes the message only from that
+  frame's own window and sets the height, up to 1200 px; `height=` fixes it instead (120–2000), only for content that
+  must scroll or animate in a fixed box: the skill tells Claude to leave it out.
 - **Header.** The title, **Open beside chat** (the artefact panel, comments on, through `artSide(path, title,
   ctx.side)`: a tab of the side panel in a pane chat), **Copy HTML** and **Full screen** (an overlay with the same
   frame; Esc or its Close button, with an Esc hint beside it, closes it).
