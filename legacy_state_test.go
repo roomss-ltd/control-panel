@@ -36,7 +36,7 @@ func TestLegacyStateFromDeployedPanel(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "jarvis-files", "features", "legacy-done", "FEATURE.md"), "# Shipped\nIt works.\n")
 	writeFile(t, filepath.Join(dir, "jarvis-files", "features", "legacy-done", "PLAN.md"), "- [x] Ship it\n")
 
-	s := newServer(config{addr: "127.0.0.1:0", auditFile: filepath.Join(dir, "audit.jsonl"), ciDir: filepath.Join(dir, "ci"),
+	s := newServer(config{addr: "127.0.0.1:0", auditFile: filepath.Join(dir, "audit.jsonl"),
 		statusDir: filepath.Join(dir, "status"), home: dir, pinFile: filepath.Join(dir, "pin")})
 	s.sys.sockDir = filepath.Join(dir, "zellij-sockets")
 	os.MkdirAll(s.sys.sockDir, 0o755)

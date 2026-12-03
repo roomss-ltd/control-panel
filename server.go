@@ -42,7 +42,7 @@ var webFS embed.FS
 // directory.
 type config struct {
 	addr, cfTeam, cfAUD                        string
-	pinFile, auditFile, ciDir, statusDir, home string
+	pinFile, auditFile, ciCfg, statusDir, home string
 	agentAddr, agentTokenFile                  string
 	aiURL, aiKeyFile                           string // the assistant (vm-agent): Hermes API server and its key
 	hermesEnv                                  string // Hermes' .env: the Telegram settings Connections writes
@@ -172,11 +172,11 @@ func newServer(cfg config) *server {
 		hist:      newHistory("/proc", 360),
 		du:        newDuIndex(cfg.home, filepath.Join(filepath.Dir(cfg.auditFile), "du.json")),
 		fsx:       newFsIndex(cfg.home, "/tmp"),
-		ci:        &ciTracker{dir: cfg.ciDir, extraDirs: []string{filepath.Join(cfg.home, "ci-aws", "runners")}, titles: newPRTitles(ghTitle), progress: newCIProgressCache(ghCIJobs), remote: &ciRemote{repos: awsRunnerRepos(filepath.Join(cfg.home, "ci-aws", "runners")), gh: ghSlurp}},
+		ci:        newCITracker(cfg),
 		limits:    newLimiter(filepath.Join(filepath.Dir(cfg.pinFile), "limits.json"), onlineCPUs(), realProcOps()),
 		z:         z,
 		term:      newTermTracker(z, filepath.Join(claude, "sessions"), newTranscripts(filepath.Join(claude, "projects")), &agentsTracker{dir: cfg.statusDir}),
-		actor:     &actor{ciDir: cfg.ciDir, run: runCmd},
+		actor:     &actor{},
 		clients:   map[*client]bool{},
 		lastWrite: map[string]time.Time{},
 		uploadDir: filepath.Join(filepath.Dir(cfg.auditFile), "uploads"),
@@ -641,11 +641,10 @@ func (s *server) me(w http.ResponseWriter, r *http.Request) {
 // ---- actions ----
 
 // action handles POST /api/action/{name}, the allowlisted actions that need no PIN beyond the session: kill a
-// process, restart a CI runner. Each is audited.
+// process. Each is audited.
 func (s *server) action(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		PID    int
-		Runner string
+		PID int
 	}
 	readJSON(r, &body)
 	name := r.PathValue("name")
@@ -655,9 +654,6 @@ func (s *server) action(w http.ResponseWriter, r *http.Request) {
 	case "kill":
 		what = fmt.Sprintf("kill %d (%s)", body.PID, trunc(procCmdline(body.PID), 80))
 		do = func() error { return s.actor.kill(body.PID) }
-	case "restart-runner":
-		what = "restart runner " + body.Runner
-		do = func() error { return s.actor.restartRunner(body.Runner) }
 	default:
 		writeJSON(w, 404, map[string]any{"error": "no such action"})
 		return
@@ -899,7 +895,7 @@ func (s *server) tick(now time.Time, st *sampleState) {
 		}
 	}
 	if now.Sub(st.ciAt) >= 5*time.Second {
-		st.ci, st.ciAt = s.ci.poll(now, runnerAlive), now
+		st.ci, st.ciAt = s.ci.poll(now, len(clients) > 0), now
 	}
 	busy := 0
 	for _, r := range st.ci.Runners {

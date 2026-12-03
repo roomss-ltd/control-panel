@@ -32,7 +32,7 @@ func main() {
 	fs.StringVar(&cfg.cfAUD, "cf-aud", "", "AUD tag of the Cloudflare Access application protecting the panel (required unless -insecure-no-access)")
 	fs.StringVar(&cfg.pinFile, "pin-file", filepath.Join(home, ".config/control-panel/pin"), "file holding the hash of the login PIN (written by the set-pin subcommand)")
 	fs.StringVar(&cfg.auditFile, "audit-file", filepath.Join(home, ".local/state/control-panel/audit.jsonl"), "file the audit log of sign-ins and actions is appended to (JSON lines)")
-	fs.StringVar(&cfg.ciDir, "ci-dir", filepath.Join(home, "projects/ci-cd-jobs"), "directory with one subfolder per self-hosted GitHub Actions runner (and ensure-runners.sh); the CI page lists and controls them")
+	fs.StringVar(&cfg.ciCfg, "ci-config", ciDefaultConfig(home), "the CI page's settings file (JSON: the repos, runner fleets, AWS accounts and who gets failure notes; see docs/ci.md); a missing file leaves the page unconfigured, and -insecure-no-access ignores the default path")
 	fs.StringVar(&cfg.statusDir, "status-dir", "/tmp/claude-tab-status", "directory where the claude-tab-status zellij plugin writes one <session>.json status file per session")
 	fs.BoolVar(&cfg.insecure, "insecure-no-access", false, "skip the Cloudflare Access checks; for local testing only, never expose the panel this way")
 	fs.StringVar(&cfg.agentAddr, "agent-addr", "127.0.0.1:7778", "loopback address of the API for the owner's assistant (vm-agent); empty turns it off")

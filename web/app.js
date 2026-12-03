@@ -1218,98 +1218,6 @@ async function askDelete(it) {
 }
 
 
-// ---------- CI ----------
-const RESULT_PILL = { Succeeded: 'ok', Failed: 'bad', Canceled: 'warn', Interrupted: 'warn', Running: 'busy' };
-const RESULT_IC = { Succeeded: 'check-circle-f', Failed: 'x-circle-f', Canceled: 'alert-triangle', Interrupted: 'alert-triangle' };
-const gh = (m, path) => `https://github.com/${esc(m.repo)}/${path}`;
-const ext = (href, text, cls = '') => `<a class="${cls}" href="${href}" target="_blank" rel="noopener noreferrer">${text}</a>`;
-
-function prCell(m) {
-  if (!m) return '<span class="faint">–</span>';
-  if (m.pr) return ext(gh(m, 'pull/' + m.pr), ic('hierarchy') + '#' + m.pr, 'pr') + (m.title ? `<span class="ptitle">${esc(m.title)}</span>` : '');
-  return `<span class="muted">${esc(m.event === 'workflow_dispatch' ? 'manual run' : m.event === 'schedule' ? 'scheduled' : m.event || '')}</span>`;
-}
-const branchCell = (m) => m?.branch ? `<span class="mono">${ic('hierarchy3')}${esc(m.branch)}</span>${m.base ? `<span class="faint"> → ${esc(m.base)}</span>` : ''}` : '<span class="faint">–</span>';
-
-// Step count is a checklist, not a percentage of runtime or transferred bytes.
-function ciProgress(r) {
-  const p = r.progress, elapsed = Math.max(0, now() - r.since);
-  const start = new Date(r.since * 1000).toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
-  const typical = r.estimateSec || 0;
-  const remaining = typical ? (elapsed < typical ? `~${fmtDur(typical - elapsed)} remaining` : 'Longer than typical; finish time unknown') : 'Remaining time unknown — not enough comparable runs';
-  const estimate = typical ? `Median ${fmtDur(typical)} from ${r.estimateSamples} successful runs; estimate only` : 'At least 3 successful runs of this job are needed for an estimate';
-  const step = p?.steps?.find((s) => s.status === 'in_progress');
-  const stepAt = step?.started_at ? Date.parse(step.started_at) / 1000 : 0;
-  const stale = p?.checkedAt && now() - p.checkedAt > 60;
-  const freshness = p?.checkedAt ? `GitHub checked ${ago(p.checkedAt)}${stale ? ' · stale' : ''}` : 'Fetching GitHub job progress…';
-  const steps = (p?.steps || []).map((s) => `<div class="ci-step"><span class="pill ${s.status === 'in_progress' ? 'busy' : s.conclusion === 'failure' ? 'bad' : s.conclusion === 'success' ? 'ok' : ''}">${esc(s.conclusion || s.status.replaceAll('_', ' '))}</span><span>${esc(s.name)}</span></div>`).join('');
-  return `<div class="card ci-progress" data-runner-progress="${esc(r.name)}">
-    <div class="head"><b>${esc(r.name)} · ${esc(r.job)}</b>${r.meta?.runId ? ext(gh(r.meta, 'actions/runs/' + encodeURIComponent(r.meta.runId)), 'Open GitHub run ↗') : ''}</div>
-    <div class="ci-timing"><div><span class="faint">Started</span><br><time>${start}</time></div><div><span class="faint">Elapsed</span><br><b>${fmtDur(elapsed)}</b></div><div title="${esc(estimate)}"><span class="faint">Estimate</span><br>${esc(remaining)}</div></div>
-    <div class="ci-current">${step ? `<span class="pill busy">Current step</span> ${esc(step.name)}${stepAt > 0 ? `<span class="faint"> · ${fmtDur(now() - stepAt)} in this step</span>` : ''}` : p?.status === 'completed' ? 'GitHub job completed; waiting for the local runner receipt' : 'Waiting for current-step metadata'}</div>
-    ${p?.total ? `<progress max="${p.total}" value="${p.completed}" aria-label="Completed job steps"></progress><div class="faint">${p.completed} / ${p.total} steps finished · steps have different durations</div>` : ''}
-    <div class="faint ${stale || p?.error ? 'warn' : ''}">${esc(freshness)}${p?.error ? ` · ${esc(p.error)}` : ''}</div>
-    <div class="faint">A running step does not prove bytes are moving. Transfer progress is not reported by this workflow.</div>
-    ${steps ? `<details data-ci-steps="${esc(r.name)}"><summary>View job steps</summary>${steps}</details>` : ''}
-  </div>`;
-}
-
-function viewCI(c) {
-  const t = (x) => x || { jobs: 0, failed: 0, minutes: 0, success: 0 };
-  const day = t(c.day), week = t(c.week), all = t(c.all);
-  const tiles = '<div class="grid">' +
-    tile('Jobs · 24 h', day.jobs, `${week.jobs} in 7 d · ${all.jobs} total`, '', '', 'layers') +
-    tile('Runner time · 24 h', fmtDur(day.minutes * 60), `${fmtDur(week.minutes * 60)} in 7 d`, '', '', 'stopwatch') +
-    tile('Success · 24 h', day.jobs ? fmtPct(day.success) : '–', `${week.jobs ? fmtPct(week.success) : '–'} over 7 d`, '', day.success < 90 && day.jobs ? 'warn' : 'ok', 'check-circle') +
-    tile('Failed · 24 h', day.failed, `${week.failed} in 7 d`, '', day.failed ? 'bad' : '', 'x-circle') +
-    '</div>';
-  const runners = c.runners || [];
-  const busyRunners = runners.filter((r) => r.state === 'busy');
-  const busy = busyRunners.length;
-  const dead = runners.filter((r) => r.state === 'dead' || r.state === 'offline' || r.state === 'stale').length;
-  const cards = runners.map((r) => {
-    const m = r.meta;
-    const pill = r.state === 'busy' ? 'busy' : r.state === 'dead' || r.state === 'offline' ? 'bad' : r.state === 'stale' ? 'warn' : '';
-    const job = r.state === 'busy' ? shim(r.job) : r.state === 'dead' ? 'Process not running' : r.state === 'offline' ? 'GitHub says it is offline: the host or runner is disconnected' : r.state === 'stale' ? 'GitHub not answering: last known state shown is out of date' : '<span class="faint">Waiting for jobs</span>';
-    const where = r.state === 'busy' && m ? `<div class="rwhere">${m.pr ? `<span class="pr">#${m.pr}</span>` : ''}${m.branch ? `<span class="mono">${esc(m.branch)}</span>` : ''}</div>` : '';
-    return `<div class="card runner ${esc(r.state)}">
-      <div class="head"><b>${ic('server')}${esc(r.name)}</b><span class="pill ${pill}">${esc(r.state)}</span></div>
-      <div class="faint">${esc(r.fleet || 'Original')} runners</div><div class="job">${job}</div>${where}
-      <div class="foot"><span>${r.state === 'busy' && r.since ? fmtDur(now() - r.since) : r.pid ? 'pid ' + r.pid : ''}${r.checkedAt ? ` <span class="faint${now() - r.checkedAt > 60 ? ' err' : ''}">· GitHub ${ago(r.checkedAt)}</span>` : ''}</span>
-      ${r.fleet?.startsWith('AWS') ? '<span class="faint" title="Managed by the AWS CI keeper">managed</span>' : `<button class="icon-btn sm" data-act="restart" data-runner="${esc(r.name)}" data-busy="${r.state === 'busy' ? esc(r.job) : ''}" aria-label="Restart runner ${esc(r.name)}" title="Restart runner ${esc(r.name)}">${ic('arrow-rotate')}</button>`}</div></div>`;
-  }).join('');
-  const progressCards = busyRunners.filter((r) => r.since).map(ciProgress).join('');
-  const rows = busyRunners.map((r) => {
-    const m = r.meta;
-    const job = `${m?.workflow ? `<span class="faint">${esc(m.workflow)} · </span>` : ''}${m?.runId ? ext(gh(m, 'actions/runs/' + encodeURIComponent(m.runId)), esc(r.job)) : esc(r.job)}`;
-    return `<div class="rrow busy">
-      <div class="rn"><b>${esc(r.name)}</b></div>
-      <div class="rpr">${prCell(m)}</div>
-      <div class="rbr">${branchCell(m)}</div>
-      <div class="rjob">${job}</div>
-      <div class="rt num">${fmtDur(now() - r.since)}</div></div>`;
-  }).join('');
-  const types = (c.byWorkflow || []).map((w) => `<div class="wf-h"><b>${esc(w.name)}</b><span class="muted">${plural(w.count, 'run')}</span><span class="spacer"></span><span class="${w.success < 90 ? 'warn' : 'okc'}">${fmtPct(w.success)} ok</span></div>` +
-    (w.jobs || []).map((n) => `<div class="li"><div class="main"><div class="t">${esc(n.name)}</div><div class="d">avg ${fmtDur(n.avgSec)}</div></div>
-      <div class="side"><div>${plural(n.count, 'run')}</div><div class="${n.success < 90 ? 'warn' : ''}">${fmtPct(n.success)} ok</div></div></div>`).join('')).join('');
-  const recent = (c.recent || []).map((j) => {
-    const m = j.meta;
-    const where = [m?.pr ? '#' + m.pr : m?.branch, j.runner, ago(j.end || j.start)].filter(Boolean).map(esc).join(' · ');
-    const dur = j.result === 'Interrupted' ? 'interrupted' : fmtDur(j.end - j.start);
-    const href = m?.repo && (m.pr ? gh(m, 'pull/' + m.pr) : m.runId ? gh(m, 'actions/runs/' + encodeURIComponent(m.runId)) : '');
-    const tag = href ? `a class="li" href="${href}" target="_blank" rel="noopener noreferrer" title="${m.pr ? 'Open PR #' + m.pr : 'Open the run'} on GitHub"` : 'div class="li"';
-    return `<${tag}>${RESULT_IC[j.result] ? `<span class="res-ic ${esc(j.result)}" title="${esc(j.result)}">${ic(RESULT_IC[j.result])}</span>` : `<span class="res-dot ${esc(j.result)}" title="${esc(j.result)}"></span>`}
-      <div class="main"><div class="t">${esc(j.name)}</div><div class="d">${m?.workflow ? esc(m.workflow) + ' · ' : ''}${where}</div></div>
-      <div class="side"><span class="pill ${RESULT_PILL[j.result] || ''}">${j.result === 'Succeeded' ? dur : esc(j.result.toLowerCase()) + (j.result === 'Interrupted' ? '' : ' · ' + dur)}</span></div></${href ? 'a' : 'div'}>`;
-  }).join('');
-  return (c.err ? `<div class="card err">${esc(c.err)}</div>` : '') + tiles +
-    `<div>${sec('Runners', `${busy} busy · ${runners.length - busy - dead} idle${dead ? ` · <span class="err">${dead} down</span>` : ''}`, '', 'server')}<div class="runners">${cards || '<div class="card empty">No runners found</div>'}</div></div>` +
-    `<div>${sec('Active jobs', busy ? `${busy} running now` : 'nothing running', '', 'play-circle3')}
-      ${busy ? `<div class="card flush"><div class="rtable"><div class="rrow rhead"><div>Runner</div><div>Pull request</div><div>Branch</div><div>Job</div><div class="rt">Running</div></div>${rows}</div></div>${progressCards}` : '<div class="card empty">No CI jobs are running right now.</div>'}</div>` +
-    `<div class="cols"><div>${sec('Job types', 'by workflow · all time', '', 'layers')}<div class="card flush scroll" data-keep-scroll="ci-types">${types || '<div class="empty">No jobs yet</div>'}</div></div>` +
-    `<div>${sec('Recent jobs', `${(c.recent || []).length} completed`, '', 'history')}<div class="card flush scroll" data-keep-scroll="ci-recent"><div class="list">${recent || '<div class="empty">No jobs yet</div>'}</div></div></div></div>`;
-}
-
 // ---------- Terminals ----------
 const TSTATE = {
   asking: ['warn', 'Needs answer'], waiting: ['wait', 'Waiting for you'], working: ['busy', 'Working'], background: ['busy', 'Background'],
@@ -3939,7 +3847,7 @@ $('#new-form').addEventListener('submit', async (e) => {
   finally { ok.disabled = false; }
 });
 
-const VIEWS = { res: viewRes, ci: viewCI, term: (d) => viewTerm(d) }; // viewTerm: terms.js, loaded after this file
+const VIEWS = { res: viewRes, ci: (d) => viewCI(d), term: (d) => viewTerm(d) }; // viewCI: parts/ci.js, viewTerm: terms.js, loaded after this file
 
 // ---------- interactions ----------
 $('#view').addEventListener('click', (e) => {
@@ -3982,12 +3890,6 @@ function openAction(d) {
     $('#modal-title').textContent = `Kill process ${d.pid}?`;
     $('#modal-msg').textContent = `${d.cmd}\n\nIt gets SIGTERM now and SIGKILL after 5 s if it's still running.`;
     $('#modal-ok').textContent = 'Kill';
-    $('#modal-ok').className = 'btn danger';
-  } else if (d.act === 'restart') {
-    pending = { name: 'restart-runner', body: { runner: d.runner }, done: `Runner ${d.runner} restarted` };
-    $('#modal-title').textContent = `Restart runner ${d.runner}?`;
-    $('#modal-msg').textContent = d.busy ? `It's running "${d.busy}" — that job will be cancelled.` : 'It is idle; it will reconnect to GitHub in a few seconds.';
-    $('#modal-ok').textContent = 'Restart';
     $('#modal-ok').className = 'btn danger';
   } else return;
   $('#modal-err').textContent = '';

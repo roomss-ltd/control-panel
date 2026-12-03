@@ -75,13 +75,10 @@ func TestDiskIndexPersists(t *testing.T) {
 
 func TestCheckDeleteGuards(t *testing.T) {
 	x, root := diskFixture(t)
-	ci := filepath.Join(root, "ci")
-	os.MkdirAll(filepath.Join(ci, "r1/_work/repo"), 0o755)
-	os.MkdirAll(filepath.Join(ci, "r1/bin"), 0o755)
 	os.MkdirAll(filepath.Join(root, "real"), 0o755)
 	os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "via"))
 	os.WriteFile(filepath.Join(root, "real/f"), nil, 0o644)
-	g := deleteGuard{protect: []string{filepath.Join(root, "big/inner")}, ciDir: ci}
+	g := deleteGuard{protect: []string{filepath.Join(root, "big/inner")}}
 	for _, c := range []struct {
 		path string
 		ok   bool
@@ -93,9 +90,6 @@ func TestCheckDeleteGuards(t *testing.T) {
 		{filepath.Join(root, "big/inner/blob"), false}, // inside one
 		{filepath.Join(root, "via/f"), false},          // through a symlinked folder
 		{filepath.Join(root, "missing"), false},        // nothing there
-		{filepath.Join(ci, "r1/bin"), false},           // a runner's own files
-		{filepath.Join(ci, "r1"), false},               // a whole runner
-		{filepath.Join(ci, "r1/_work/repo"), true},     // its build cache
 		{filepath.Join(root, "notes.txt"), true},       // a file
 		{filepath.Join(root, "link"), true},            // a symlink (only the link goes)
 		{filepath.Join(root, "tiny"), true},            // a folder

@@ -45,7 +45,7 @@ func newTestServer(t *testing.T) *testEnv {
 	writeFile(t, filepath.Join(statusDir, "dev-1.json"), dev1Status)
 	s := newServer(config{
 		addr: "127.0.0.1:0", cfTeam: testTeam, cfAUD: testAUD, pinFile: pinFile,
-		auditFile: filepath.Join(dir, "audit.jsonl"), ciDir: filepath.Join(dir, "ci"),
+		auditFile: filepath.Join(dir, "audit.jsonl"),
 		statusDir: statusDir, home: dir,
 	})
 	v, key, clk := newTestAccess(t)

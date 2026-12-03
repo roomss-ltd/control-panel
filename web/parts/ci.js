@@ -1,0 +1,154 @@
+'use strict';
+// ci.js: the CI page (ci.go). viewCI(c) turns the CI view from /api/stream into the page, top to bottom: the AWS
+// accounts and their runner hosts; the runner fleets, each busy runner with its job and step progress; the jobs
+// waiting for a runner; the last jobs that finished; totals by period and by workflow; and, in small print, how much
+// of its GitHub budget the page used this hour. app.js's VIEWS calls it at draw time, so it can live here.
+{
+  const RESULT = { Succeeded: 'ok', Failed: 'bad', Canceled: 'warn' };
+  const SSM = { Online: 'ok', ConnectionLost: 'bad', Inactive: 'warn' };
+  const HOST = { running: 'ok', pending: 'busy', stopping: 'warn', stopped: '', 'shutting-down': 'warn', terminated: 'bad' };
+  const EXAMPLE = `{
+  "repos": ["example-org/app", "example-org/infra"],
+  "fleets": [{"label": "Stage host", "match": "^aws-ec2-"},
+             {"label": "Production · build", "match": "^aws-production-build-"}],
+  "aws": [{"label": "Stage", "profile": "example-stage", "region": "us-east-2",
+           "filters": [{"Name": "tag:Purpose", "Values": ["github-runner"]}]}],
+  "notify": {"actors": ["example-user"]}
+}`;
+
+  // a GitHub page of the repo a job ran in; repo and ids come from the settings and GitHub's numbers
+  const gh = (m, path) => `https://github.com/${m.repo}/${path}`;
+  const link = (href, html, cls = '') => `<a class="${cls}" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${html}</a>`;
+  const repoShort = (repo) => esc(String(repo || '').split('/').pop());
+  // where a job ran from: its pull request (linked) or its branch
+  const where = (m) => {
+    if (!m) return '';
+    if (m.pr) return link(gh(m, 'pull/' + m.pr), '#' + m.pr, 'ci-pr') + (m.base ? `<span class="faint"> → ${esc(m.base)}</span>` : '');
+    return m.branch ? `<span class="mono">${esc(m.branch)}</span>` : '';
+  };
+  const jobLink = (m, id, name) => (m?.runId ? link(gh(m, `actions/runs/${m.runId}` + (id ? `/job/${id}` : '')), esc(name)) : esc(name));
+  const utc = (t) => new Date(t * 1000).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+
+  // ---- not set up ----
+  function howTo(c) {
+    const msg = c.config
+      ? `Write the CI settings to <code>${esc(c.config)}</code>: the repos whose runners to show, the fleets to group them by name, the AWS accounts that host them, and whose failed runs raise a note. The page picks the file up within seconds; docs/ci.md says more.`
+      : 'This panel runs with <code>-insecure-no-access</code>, so it does not read the default CI settings file (a test panel must not ask GitHub or AWS on the owner\'s behalf). Start it with <code>-ci-config &lt;file&gt;</code> to show one.';
+    return `<div class="card ci-how"><div class="ci-how-h">${ic('info-circle')}<b>CI is not set up here</b></div><p class="muted">${msg}</p><pre class="mono">${esc(EXAMPLE)}</pre></div>`;
+  }
+
+  // ---- AWS ----
+  function host(h) {
+    const cpu = h.cpu == null ? '<span class="faint">no CPU data</span>' : `<span class="ci-cpu"><span class="num">${fmtPct(h.cpu)}</span>${bar(h.cpu, h.cpu >= 90 ? 'bad' : h.cpu >= 70 ? 'warn' : '')}</span>`;
+    const exp = h.expired
+      ? `<div class="ci-warn">${ic('alert-triangle')}ExpiresAt ${esc(utc(h.expires))} passed ${esc(ago(h.expires))}: the host is past the date it was meant to be gone by</div>`
+      : h.expires ? `<div class="faint ci-exp">expires ${esc(utc(h.expires))}</div>` : '';
+    return `<div class="ci-host">
+      <div class="ci-host-n"><b>${esc(h.name || h.id)}</b><span class="mono faint">${esc(h.id)} · ${esc(h.type)}</span></div>
+      <span class="pill ${HOST[h.state] ?? ''}">${esc(h.state)}</span>
+      <span class="pill ${SSM[h.ssm] || 'warn'}" title="The SSM agent's last ping">SSM ${esc(h.ssm || 'not registered')}</span>
+      ${cpu}
+      <span class="faint ci-up">${h.launched ? 'launched ' + esc(ago(h.launched)) : ''}</span>${exp}</div>`;
+  }
+
+  function account(a) {
+    const id = a.account ? `<span class="mono">${esc(a.account)}</span> · ` : '';
+    const hosts = (a.hosts || []).map(host).join('');
+    const body = a.err && !hosts ? '' : hosts || (a.checkedAt ? '<div class="empty">No instance matches the filters.</div>' : '<div class="empty">Asking AWS…</div>');
+    return `<div class="card ci-acct${a.err ? ' has-err' : ''}">
+      <div class="ci-acct-h"><b>${ic('server')}${esc(a.label)}</b><span class="faint">${id}${esc(a.region)}</span><span class="spacer"></span>
+        <span class="faint" title="aws CLI profile">${esc(a.profile)}${a.checkedAt ? ' · ' + esc(ago(a.checkedAt)) : ''}</span></div>
+      ${a.err ? `<div class="ci-err">${ic('alert-triangle')}<span>${esc(a.err)}</span></div>` : ''}${body}</div>`;
+  }
+
+  // ---- runners ----
+  function busyRow(r) {
+    const m = r.meta, p = r.progress;
+    const step = p?.steps?.find((s) => s.status === 'in_progress');
+    const steps = (p?.steps || []).map((s) => `<div class="ci-stp"><span class="pill ${s.status === 'in_progress' ? 'busy' : s.conclusion === 'failure' ? 'bad' : s.conclusion === 'success' ? 'ok' : ''}">${esc((s.conclusion || s.status).replaceAll('_', ' '))}</span><span>${esc(s.name)}</span></div>`).join('');
+    return `<div class="ci-run">
+      <div class="ci-run-h"><b class="mono">${esc(r.name)}</b><span class="faint">${repoShort(r.repo)}</span>
+        <span class="ci-run-job">${m?.workflow ? `<span class="faint">${esc(m.workflow)} · </span>` : ''}${r.since ? jobLink(m, r.jobId, r.job) : shim(r.job)}</span>
+        <span class="ci-run-w">${where(m)}</span><span class="num" title="${r.since ? esc('started ' + utc(r.since)) : ''}">${r.since ? fmtDur(now() - r.since) : ''}</span></div>
+      ${p?.total ? `<div class="ci-run-p"><progress max="${p.total}" value="${p.completed}" aria-label="Steps finished"></progress>
+        <span class="faint">${p.completed} / ${p.total} steps</span>${step ? `<span class="ci-now">${shim(step.name)}</span>` : ''}</div>` : ''}
+      ${steps ? `<details data-ci-steps="${esc(r.repo + '/' + r.name)}"><summary class="faint">Steps</summary>${steps}</details>` : ''}</div>`;
+  }
+
+  // the stem a fleet's runner names share, up to a dash: said once in its header, left off its chips
+  const stem = (names) => {
+    let p = names.length > 1 ? names[0] : '';
+    for (const n of names) while (!n.startsWith(p)) p = p.slice(0, -1);
+    return p.slice(0, p.lastIndexOf('-') + 1);
+  };
+
+  function fleets(c) {
+    const runners = c.runners || [];
+    if (!runners.length) return `<div class="card empty">${c.ghAt ? 'GitHub lists no runners for these repos.' : 'Asking GitHub…'}</div>`;
+    return '<div class="ci-fleets">' + (c.fleets || []).map((f) => {
+      const mine = runners.filter((r) => r.fleet === f.label);
+      const rest = mine.filter((r) => r.state !== 'busy'), st = stem(rest.map((r) => r.name));
+      const chips = rest.map((r) => `<span class="ci-chip${r.state === 'offline' ? ' off' : ''}" title="${esc(r.name + ' · ' + r.repo + ' · ' + r.state)}">${esc(r.name.slice(st.length))}</span>`).join('');
+      return `<div class="card ci-fleet">
+        <div class="ci-fleet-h"><b>${esc(f.label)}</b><span class="pill ${f.busy ? 'busy' : ''}">${f.busy} busy</span><span class="muted">${f.idle} idle</span>${f.offline ? `<span class="bad">${f.offline} offline</span>` : ''}${st ? `<span class="spacer"></span><span class="mono faint">${esc(st)}…</span>` : ''}</div>
+        ${mine.filter((r) => r.state === 'busy').map(busyRow).join('')}${chips ? `<div class="ci-chips">${chips}</div>` : ''}</div>`;
+    }).join('') + '</div>';
+  }
+
+  // ---- queue ----
+  function queue(c) {
+    const q = c.queue || [];
+    if (!q.length) return '<div class="card empty">No job is waiting for a runner.</div>';
+    return '<div class="card flush"><div class="list">' + q.map((j) => `<div class="li">
+      <div class="main"><div class="t">${jobLink(j.meta, j.id, j.job)}</div>
+        <div class="d">${repoShort(j.meta?.repo)}${j.meta?.workflow ? ' · ' + esc(j.meta.workflow) : ''} ${where(j.meta)}</div></div>
+      <div class="ci-labels">${(j.labels || []).map((l) => `<span class="ci-chip">${esc(l)}</span>`).join('')}</div>
+      <div class="side"><b class="${now() - j.since > 600 ? 'ci-late' : ''}">${fmtDur(now() - j.since)}</b><div>waiting</div></div></div>`).join('') + '</div></div>';
+  }
+
+  // ---- recent ----
+  function recent(c) {
+    const jobs = (c.recent || []).slice(0, 30);
+    if (!jobs.length) return `<div class="empty">${c.ghAt ? 'No finished jobs yet.' : 'Asking GitHub…'}</div>`;
+    return '<div class="list">' + jobs.map((j) => {
+      const m = j.meta || {};
+      return `<div class="li"><span class="pill ci-res ${RESULT[j.result] || ''}">${esc(j.result.toLowerCase())}</span>
+        <div class="main"><div class="t">${m.workflow ? `<span class="muted">${esc(m.workflow)} · </span>` : ''}${jobLink(m, j.id, j.name)}</div>
+          <div class="d">${repoShort(m.repo)} · ${where(m) || '–'}${j.runner ? ` · <span class="mono">${esc(j.runner)}</span>` : ''}${m.actor ? ' · ' + esc(m.actor) : ''}</div></div>
+        <div class="side"><div class="num">${fmtDur(j.end - j.start)}</div><div>${esc(ago(j.end))}</div></div></div>`;
+    }).join('') + '</div>';
+  }
+
+  // ---- totals ----
+  function totals(c) {
+    const t = (x) => x || { jobs: 0, failed: 0, minutes: 0, success: 0 };
+    const day = t(c.day), week = t(c.week), all = t(c.all);
+    return '<div class="grid">' +
+      tile('Jobs · 24 h', day.jobs, `${week.jobs} in 7 d · ${all.jobs} seen`, '', '', 'layers') +
+      tile('Runner time · 24 h', fmtDur(day.minutes * 60), `${fmtDur(week.minutes * 60)} in 7 d`, '', '', 'stopwatch') +
+      tile('Success · 24 h', day.jobs ? fmtPct(day.success) : '–', `${week.jobs ? fmtPct(week.success) : '–'} over 7 d`, '', day.success < 90 && day.jobs ? 'warn' : 'ok', 'check-circle') +
+      tile('Failed · 24 h', day.failed, `${week.failed} in 7 d`, '', day.failed ? 'bad' : '', 'x-circle') + '</div>';
+  }
+
+  function byWorkflow(c) {
+    const rows = (c.byWorkflow || []).map((w) => `<div class="wf-h"><b>${esc(w.name)}</b><span class="muted">${plural(w.count, 'job')}</span><span class="spacer"></span><span class="${w.success < 90 ? 'warn' : 'okc'}">${fmtPct(w.success)} ok</span></div>` +
+      (w.jobs || []).map((n) => `<div class="li"><div class="main"><div class="t">${esc(n.name)}</div><div class="d">avg ${fmtDur(n.avgSec)}</div></div>
+        <div class="side"><div>${plural(n.count, 'run')}</div><div class="${n.success < 90 ? 'warn' : ''}">${fmtPct(n.success)} ok</div></div></div>`).join('')).join('');
+    return rows || '<div class="empty">No jobs yet</div>';
+  }
+
+  window.viewCI = (c) => {
+    if (!c.configured) return (c.err ? `<div class="card ci-err">${ic('alert-triangle')}<span>${esc(c.err)}</span></div>` : '') + howTo(c);
+    const runners = c.runners || [];
+    const busy = runners.filter((r) => r.state === 'busy').length, off = runners.filter((r) => r.state === 'offline').length;
+    const accts = c.accounts || [];
+    return (c.err ? `<div class="card ci-err">${ic('alert-triangle')}<span>${esc(c.err)}</span></div>` : '') +
+      (accts.length ? `<div>${sec('Accounts', `${plural(accts.length, 'AWS account')} · runner hosts`, '', 'server')}<div class="ci-accts">${accts.map(account).join('')}</div></div>` : '') +
+      `<div>${sec('Runner fleets', `${busy} busy · ${runners.length - busy - off} idle${off ? ` · <span class="bad">${off} offline</span>` : ''}`, '', 'layers-alt')}${fleets(c)}</div>` +
+      `<div>${sec('Queue', (c.queue || []).length ? `${(c.queue || []).length} waiting for a runner` : 'nothing waiting', '', 'clock-circle')}${queue(c)}</div>` +
+      `<div>${sec('Recent', 'the last 30 finished jobs', '', 'history')}<div class="card flush scroll" data-keep-scroll="ci-recent">${recent(c)}</div></div>` +
+      `<div>${sec('Totals', 'jobs seen finishing', '', 'activity')}${totals(c)}</div>` +
+      `<div>${sec('By workflow', 'jobs seen finishing', '', 'layers')}<div class="card flush scroll" data-keep-scroll="ci-types">${byWorkflow(c)}</div></div>` +
+      `<p class="faint ci-foot">GitHub: ${c.ghCallsHour || 0} of 1,200 calls this hour${c.ghAt ? ' · last answered ' + esc(ago(c.ghAt)) : ''} · settings <span class="mono">${esc(c.config || '')}</span></p>`;
+  };
+}

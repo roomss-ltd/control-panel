@@ -179,7 +179,7 @@ func (n *notifier) observe(now time.Time, tm Terminals, ci CI, res Resources, sa
 		x.Exit = &prev
 	}
 
-	for _, j := range ci.Recent {
+	for _, j := range ci.Notify {
 		id := j.Runner + "@" + strconv.FormatInt(j.Start, 10)
 		jobs[id] = true
 		if !n.primed || n.jobs[id] || j.Result != "Failed" {

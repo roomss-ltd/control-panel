@@ -128,26 +128,21 @@ func TestGroupKey(t *testing.T) {
 		comm, parentComm      string
 		ppid                  int
 		parentKey, key, label string
-		cwd                   string
 	}{
-		{"runner by path wins over pane env", "/home/dev/projects/ci-cd-jobs/fe2/bin/Runner.Listener\x00run\x00", pane, "Runner.Listener", "bash", 1, "", "runner:fe2", "CI runner fe2", ""},
-		{"job step by RUNNER_NAME", "python\x00-m\x00pytest\x00", "HOME=/x\x00RUNNER_NAME=ci-r4\x00", "python", "bash", 99, "bash", "runner:r4", "CI runner r4", ""},
-		{"pane root shell", "zsh\x00", pane, "zsh", "zellij", 5, "zellij", "pane:dev-1:10", "dev-1 · pane 10", ""},
-		{"descendant inherits parent group", "claude\x00", pane, "claude", "zsh", 7, "pane:dev-1:10", "pane:dev-1:10", "dev-1 · pane 10", ""},
-		{"daemonized from a pane groups by name", "/usr/bin/qemu-system-x86_64\x00", pane, "qemu-system-x86", "init", 1, "init", "qemu-system-x86", "qemu-system-x86", ""},
-		{"root interpreter labelled by script", "node\x00" + homeDir + "/.local/bin/mytool\x00server\x00", "", "node", "init", 1, "init", "node ~/.local/bin/mytool", "node ~/.local/bin/mytool", ""},
-		{"root bash -c labelled by command", "bash\x00-c\x00cd r1 && exec ./run.sh\x00", "", "bash", "init", 1, "init", "bash -c cd r1 && exec ./run.sh", "bash -c cd r1 && exec ./run.sh", ""},
-		{"root python flags skipped", "python3\x00-u\x00-m\x00http.server\x00", "", "python3", "init", 1, "init", "python3 -m http.server", "python3 -m http.server", ""},
-		{"kernel thread", "", "", "kworker/0:1", "kthreadd", 2, "kthreadd", "kworker/0:1", "kworker/0:1", ""},
-		{"a job's daemon, env wiped, by its folder", "redis-server 127.0.0.1:6390\x00", "", "redis-server", "init", 1, "init", "runner:r5", "CI runner r5", "/home/dev/projects/ci-cd-jobs/r5/_work/app/app"},
-		{"a pane's process in a runner's folder stays the pane's", "zsh\x00", pane, "zsh", "zellij", 5, "zellij", "pane:dev-1:10", "dev-1 · pane 10", "/home/dev/projects/ci-cd-jobs/r1"},
+		{"pane root shell", "zsh\x00", pane, "zsh", "zellij", 5, "zellij", "pane:dev-1:10", "dev-1 · pane 10"},
+		{"descendant inherits parent group", "claude\x00", pane, "claude", "zsh", 7, "pane:dev-1:10", "pane:dev-1:10", "dev-1 · pane 10"},
+		{"daemonized from a pane groups by name", "/usr/bin/qemu-system-x86_64\x00", pane, "qemu-system-x86", "init", 1, "init", "qemu-system-x86", "qemu-system-x86"},
+		{"root interpreter labelled by script", "node\x00" + homeDir + "/.local/bin/mytool\x00server\x00", "", "node", "init", 1, "init", "node ~/.local/bin/mytool", "node ~/.local/bin/mytool"},
+		{"root bash -c labelled by command", "bash\x00-c\x00cd r1 && exec ./run.sh\x00", "", "bash", "init", 1, "init", "bash -c cd r1 && exec ./run.sh", "bash -c cd r1 && exec ./run.sh"},
+		{"root python flags skipped", "python3\x00-u\x00-m\x00http.server\x00", "", "python3", "init", 1, "init", "python3 -m http.server", "python3 -m http.server"},
+		{"kernel thread", "", "", "kworker/0:1", "kthreadd", 2, "kthreadd", "kworker/0:1", "kworker/0:1"},
 	}
 	for _, c := range cases {
 		parentLabel := c.parentKey
 		if c.parentKey == "pane:dev-1:10" {
 			parentLabel = "dev-1 · pane 10"
 		}
-		k, l := groupKey([]byte(c.cmdline), []byte(c.environ), c.comm, c.parentComm, c.ppid, c.parentKey, parentLabel, "", c.cwd)
+		k, l := groupKey([]byte(c.cmdline), []byte(c.environ), c.comm, c.parentComm, c.ppid, c.parentKey, parentLabel, "")
 		if k != c.key || l != c.label {
 			t.Errorf("%s: got %q,%q want %q,%q", c.name, k, l, c.key, c.label)
 		}
