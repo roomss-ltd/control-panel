@@ -117,8 +117,6 @@ type server struct {
 	chapters *chapters // one line per stretch of each chat, for the history rail (chapters.go)
 	stt      *stt      // the chat boxes' dictation (stt.go)
 
-	scout   scout    // stalled sessions JARVIS offers to take over (scout.go)
-	sup     *featSup // the feature supervisor's memory (featsup.go)
 	digests *digests // the agents' messages to each other, made readable (digest.go)
 
 	cfg    config
@@ -187,18 +185,8 @@ func newServer(cfg config) *server {
 	s.tokens = newTokScan(filepath.Join(claude, "projects"), filepath.Join(filepath.Dir(cfg.auditFile), "tokens.json"))
 	s.ai = newAssistant(cmp.Or(cfg.aiURL, "http://127.0.0.1:8642"), cmp.Or(cfg.aiKeyFile, filepath.Join(cfg.home, ".config/vm-agent/api-key")), filepath.Join(cfg.home, ".hermes/google_client_secret.json"))
 	s.ai.stateFile = filepath.Join(filepath.Dir(cfg.auditFile), "assistant.json")
-	s.ai.threadsFile = filepath.Join(filepath.Dir(cfg.auditFile), "threads.json")
-	s.ai.leadFile = filepath.Join(cfg.home, ".hermes/LEAD.md")
-	s.ai.teamBusy = s.teamBusy
 	s.ai.loadPanel()
-	s.ai.loadThreads()
 	s.chapters = newChapters(filepath.Join(filepath.Dir(cfg.auditFile), "chapters.json"))
-	s.scout.file = scoutFile(s.ai.threadsFile)
-	s.sup = newFeatSup(filepath.Join(filepath.Dir(cfg.auditFile), "featsup.json"))
-	for _, dir := range s.sup.Homes { // a requirements promote cut short by a restart
-		s.recoverPromoteTxn(dir)
-	}
-	s.hookRecord()
 	s.digests = newDigests(filepath.Join(filepath.Dir(cfg.auditFile), "digests.json"))
 	s.stt = newSTT(filepath.Dir(cfg.auditFile))
 	if cfg.aiURL != "" {
@@ -406,35 +394,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /api/ai/telegram", s.withSession(s.aiTelegram))
 	mux.HandleFunc("POST /api/ai/telegram", s.withSession(s.aiTelegram))
 	mux.HandleFunc("POST /api/ai/restart", s.withSession(s.aiRestart))
-	mux.HandleFunc("POST /api/ai/thread", s.withSession(s.aiThreadNew))
-	mux.HandleFunc("POST /api/ai/thread/archive", s.withSession(s.aiThreadArchive))
-	mux.HandleFunc("GET /api/ai/thread/files", s.withSession(s.aiThreadFiles))
 	mux.HandleFunc("GET /api/ai/chapters", s.withSession(s.aiChapters))
-	mux.HandleFunc("GET /api/ai/thread/team", s.withSession(s.aiThreadTeam))
-	mux.HandleFunc("POST /api/ai/scout", s.withSession(s.aiScout))
-	mux.HandleFunc("POST /api/term/feature/answer", s.withSession(s.termFeatureAnswer))
-	mux.HandleFunc("POST /api/term/feature/accept", s.withSession(s.termFeatureAccept))
-	mux.HandleFunc("POST /api/term/feature/promote", s.withSession(s.termFeaturePromote))
-	mux.HandleFunc("POST /api/term/feature/discard", s.withSession(s.termFeatureDiscard))
-	mux.HandleFunc("POST /api/term/feature/bind", s.withSession(s.termFeatureBind))
-	mux.HandleFunc("POST /api/term/feature/approve", s.withSession(s.termFeatureApprove))
-	mux.HandleFunc("POST /api/term/feature/verify", s.withSession(s.termFeatureVerify))
-	mux.HandleFunc("POST /api/term/feature/release", s.withSession(s.termFeatureRelease))
 	mux.HandleFunc("GET /api/ai/digests", s.withSession(s.aiDigests))
-	mux.HandleFunc("GET /api/term/features", s.withSession(s.termFeatures))
-	mux.HandleFunc("GET /api/term/feature", s.withSession(s.termFeature))
-	mux.HandleFunc("POST /api/term/feature/report", s.withSession(s.termFeatureReport))
-	mux.HandleFunc("POST /api/term/feature/doc", s.withSession(s.termFeatureDoc))
-	mux.HandleFunc("POST /api/term/feature/brief", s.withSession(s.termFeatureBrief))
-	mux.HandleFunc("GET /api/term/feature/events", s.withSession(s.featEventsGet))
-	mux.HandleFunc("POST /api/term/feature/seen", s.withSession(s.featSeenPost))
-	mux.HandleFunc("POST /api/term/feature/reviewed", s.withSession(s.featReviewedPost))
-	mux.HandleFunc("POST /api/term/feature/ticket/reply", s.withSession(s.featTicketReply))
-	mux.HandleFunc("POST /api/term/feature/message", s.withSession(s.featMessagePost))
-	mux.HandleFunc("GET /api/term/feature/message", s.withSession(s.featMessageGet))
-	s.registerV8(mux) // routes other files add through v8Register (featv8.go)
 	mux.HandleFunc("POST /api/stt", s.withSession(s.sttPost))
-	mux.HandleFunc("GET /api/nav", s.withSession(s.navInfo))
 	mux.HandleFunc("POST /api/ai/google", s.withSession(s.aiGoogle))
 	hermes := s.withSession(hermesProxy("http://127.0.0.1:9119").ServeHTTP)
 	for _, p := range []string{"/hermes/", "/assets/", "/fonts/", "/fonts-terminal/", "/ds-assets/"} { // the dashboard's lazy chunks ask for its absolute asset paths, unprefixed
@@ -819,40 +781,12 @@ type sampleState struct {
 	ci           CI
 }
 
-// observeTeams runs the agent-team bookkeeping for one tick: what changed in the agents (notes.go), what each
-// thread's team needs (featsup.go), and its lead told of both (threads.go, teamDeliver). It is the tick's one
-// entry for that, and the tests'.
+// observeTeams runs the notes bookkeeping for one tick: what changed in the agents, CI and the machine (notes.go).
+// It is the tick's one entry for that, and the tests'.
 func (s *server) observeTeams(now time.Time, tm Terminals, ci CI, res Resources) {
-	teams := map[string]bool{}
-	s.ai.mu.Lock()
-	for _, t := range s.ai.threads {
-		if t.Status != "archived" {
-			teams[t.Team] = true
-		}
-	}
-	s.ai.mu.Unlock()
-	s.notes.setTeams(teams)
 	s.notes.observe(now, tm, ci, res, func(p TPane) string {
 		return lastSaid(cmp.Or(p.Agent.path, s.term.tr.path(p.Agent.sid)))
 	})
-	s.supervise(now, tm)
-	s.reopenStale()
-	s.teamDeliver(now)
-}
-
-// reopenStale checks every done feature against its record as it is now, and reopens any whose record no longer passes the done gate.
-func (s *server) reopenStale() {
-	var teams []string
-	s.ai.mu.Lock()
-	for _, t := range s.ai.threads {
-		if t.Status == "done" && t.Team != "" {
-			teams = append(teams, t.Team)
-		}
-	}
-	s.ai.mu.Unlock()
-	for _, team := range teams {
-		s.featReopen(team)
-	}
 }
 
 // tick takes one sample of the machine, terminals and CI, runs the team bookkeeping, and sends each open stream
@@ -878,7 +812,7 @@ func (s *server) tick(now time.Time, st *sampleState) {
 	if wantView["res"] {
 		res.Limits = s.limits.list()
 	}
-	tm := s.term.update(now, s.sys.liveSessions(), res, s.sys.keyOf, wantView["term"] || s.scout.full.Swap(false)) // or the scout asked for a full read (scout.go)
+	tm := s.term.update(now, s.sys.liveSessions(), res, s.sys.keyOf, wantView["term"])
 	s.compactStep(now, tm)
 	s.cards.warmAll(tm, s.prCard)
 	for _, ss := range tm.Sessions { // each agent's lines, as they change

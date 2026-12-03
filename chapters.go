@@ -57,8 +57,8 @@ type stretch struct {
 	key, text string
 }
 
-// notOwner matches the turns that aren't the owner talking: agents and the team writing in, Main briefing a thread
-var notOwner = regexp.MustCompile(`^\[(?:From the Claude agent|From the Codex agent|Team update|From Main JARVIS|Brief from Main JARVIS|Thread context)`)
+// notOwner matches the turns that aren't the owner talking: the Claude and Codex agents writing in
+var notOwner = regexp.MustCompile(`^\[(?:From the Claude agent|From the Codex agent)`)
 
 // stretches returns a chat's finished, not yet summed-up stretches, newest first.
 func stretches(items []aiItem, done map[string]string, live bool, now time.Time) []stretch {
@@ -99,7 +99,7 @@ func stretches(items []aiItem, done map[string]string, live bool, now time.Time)
 	return out
 }
 
-// chaptersFill sums up what's due in every chat: Main, then each thread. One pass at a time.
+// chaptersFill sums up what's due in Main. One pass at a time.
 func (s *server) chaptersFill(ctx context.Context) {
 	c := s.chapters
 	c.mu.Lock()
@@ -119,9 +119,6 @@ func (s *server) chaptersFill(ctx context.Context) {
 	a.mu.Lock()
 	var due []stretch
 	due = append(due, stretches(a.items, done, a.conv("").live != nil, time.Now())...)
-	for id, its := range a.thItems {
-		due = append(due, stretches(its, done, a.conv(id).live != nil, time.Now())...)
-	}
 	a.mu.Unlock()
 
 	for len(due) > 0 && ctx.Err() == nil {

@@ -14,12 +14,12 @@ import (
 	"time"
 )
 
-// digests holds readable versions of the agents' messages. The messages agents send each other (Main briefing a lead,
-// a team update, a Claude agent writing in) are written for agents: long, dense, full of IDs. The owner reads them in
+// digests holds readable versions of the agents' messages. The messages agents send each other (a Claude or Codex
+// agent writing in to Main) are written for agents: long, dense, full of IDs. The owner reads them in
 // the panel, so each one gets a readable version, written once in the background by a small model through `claude -p`
 // (as chapters.go): the point in a headline, then short labelled bullets in plain words. Kept in digests.json by the
 // message's key; the page shows it in place of the original, which stays one click away. The agents are told to write
-// this way too (SOUL.md, LEAD.md); this covers what they wrote before, and whatever they still get wrong.
+// this way too (SOUL.md); this covers what they wrote before, and whatever they still get wrong.
 type digests struct {
 	mu   sync.Mutex
 	file string
@@ -58,7 +58,7 @@ func digestDue(its []aiItem, done map[string]string) []stretch {
 	var out []stretch
 	for i := len(its) - 1; i >= 0; i-- {
 		it := its[i]
-		if it.Role != "user" || it.K == "" || done[it.K] != "" || !notOwner.MatchString(it.Text) || strings.HasPrefix(it.Text, "[Thread context]") {
+		if it.Role != "user" || it.K == "" || done[it.K] != "" || !notOwner.MatchString(it.Text) {
 			continue
 		}
 		body := it.Text
@@ -73,7 +73,7 @@ func digestDue(its []aiItem, done map[string]string) []stretch {
 	return out
 }
 
-// digestsFill writes the readable versions that are due for every chat: Main, then each thread. One pass at a time.
+// digestsFill writes the readable versions that are due in Main. One pass at a time.
 func (s *server) digestsFill(ctx context.Context) {
 	d := s.digests
 	d.mu.Lock()
@@ -92,9 +92,6 @@ func (s *server) digestsFill(ctx context.Context) {
 	a := s.ai
 	a.mu.Lock()
 	due := digestDue(a.items, done)
-	for _, its := range a.thItems {
-		due = append(due, digestDue(its, done)...)
-	}
 	a.mu.Unlock()
 
 	for len(due) > 0 && ctx.Err() == nil {
@@ -118,7 +115,7 @@ func (s *server) digestsFill(ctx context.Context) {
 	}
 }
 
-// digestPrompt is how a message is made readable (the same rules the agents are given in SOUL.md and LEAD.md)
+// digestPrompt is how a message is made readable (the same rules the agents are given in SOUL.md)
 const digestPrompt = `Below are numbered messages that AI agents sent each other about the owner's software work. The owner reads them in a chat feed and finds them unreadable: dense, full of IDs, hashes, file paths and jargon. Rewrite each one for a busy person scrolling a feed. Keep every fact that matters; drop nothing the owner would need, invent nothing.
 
 Format each as Markdown:

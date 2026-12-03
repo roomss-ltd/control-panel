@@ -26,3 +26,16 @@ func TestStretches(t *testing.T) {
 		t.Fatalf("a live turn keeps the last stretch open: %+v", got)
 	}
 }
+
+// A scratch instance (QA/UI harness) can switch the background model jobs off: the chapters/digests loop doesn't run.
+func TestV8BackgroundModelsOff(t *testing.T) {
+	t.Setenv("CP_NO_BACKGROUND_MODELS", "1")
+	s := newTestServer(t).s
+	done := make(chan struct{})
+	go func() { s.chaptersLoop(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the chapters/digests loop runs with CP_NO_BACKGROUND_MODELS=1")
+	}
+}
