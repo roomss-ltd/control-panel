@@ -77,12 +77,11 @@ body.nav-mini .nav-btn[aria-current].fanned .nav-mk { background: none; box-shad
 }
 
 /* No shape behind a nav row in any state (hover, the page you are on, the collapsed rail's open fan): the icon
-   itself shows the state. The page you are on: the accent colour and a soft glow; hover: the icon brightens and
-   grows a little. Keyboard focus keeps its ring (accessibility). */
+   itself shows the state. The page you are on: the accent colour only (no glow: on a square glyph a glow reads as
+   a tile); hover: the icon brightens and grows a little. Keyboard focus keeps its ring (accessibility). */
 .nav-btn, .nav-btn[aria-current="page"], .nav-btn:not([aria-current]):hover,
 body.nav-mini .nav-btn[aria-current="page"], body.nav-mini .nav-btn.fanned { background: none; box-shadow: none; }
-.nav-mk .i { transition: transform .15s ease, filter .2s ease; }
-.nav-btn[aria-current="page"] .nav-mk .i { filter: drop-shadow(0 0 0.375rem rgba(169, 180, 255, .55)); }
+.nav-mk .i { transition: transform .15s ease; }
 @media (hover: hover) { .nav-btn:not([aria-current]):hover .nav-mk .i { transform: scale(1.12); } }
 body.nav-mini .nav-btn.fanned .nav-mk .i { transform: scale(1.12); }
 @media (prefers-reduced-motion: reduce) { .nav-mk .i { transition: none; } }
