@@ -521,6 +521,9 @@
       const d = document.createElement('dialog');
       d.className = 'rp-dlg';
       st.fig.append(Object.assign(document.createElement('p'), { className: 'rp-msg rp-away', textContent: 'Shown in the large view.' }));
+      // in a pane's chat the large view is a tab beside it (web/parts/sidetabs.js); closing the tab brings the card back
+      const tab = window.SIDETABS?.hold(st.root, { id: st.url, title: st.data.title || st.card?.title, icon: 'history', done: () => big(st, false) });
+      if (tab) { st.big = tab; return draw(st); }
       d.append(st.root);
       document.body.append(d);
       d.addEventListener('close', () => big(st, false));

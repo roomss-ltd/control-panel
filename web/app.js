@@ -2991,7 +2991,8 @@ document.addEventListener('click', (e) => {
   setTimeout(() => {
     const box = D.key ? D.mode === 'chat' && $('#dr-text') : (TV.peek && $('#tp-text')) || (S.view === 'ai' && $('#ai-text'));
     if (!box?.offsetParent || box.disabled || typingIn(document.activeElement) || getSelection().toString() ||
-      $('dialog[open], #menu:not([hidden]), #cpop:not([hidden])') || e.target.closest?.('#dr-prompt, [role=listbox], [role=tablist]')) return;
+      $('dialog[open], #menu:not([hidden]), #cpop:not([hidden])') || e.target.closest?.('#dr-prompt, [role=listbox], [role=tablist]') ||
+      document.activeElement?.closest?.('#side-tabs')) return; // the tabs beside the chat keep the focus they took (web/parts/sidetabs.js)
     box.focus({ preventScroll: true });
   });
 }, true); // ahead of the views' own handlers, which stop the click (a row, Open the chat)

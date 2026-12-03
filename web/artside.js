@@ -15,6 +15,7 @@ const AS_TOOLS = [['pin', 'comment', 'Comment: click anywhere on the page'], ['h
 
 // ctx: {kind: 'pane', key, session, pane} | {kind: 'main'}
 function artSide(path, title, ctx) {
+  if (window.SIDETABS?.art(path, title, ctx)) return; // a pane chat's page opens as a tab beside it (web/parts/sidetabs.js)
   let el = $('#art-side');
   if (!el) {
     document.body.insertAdjacentHTML('beforeend', `<aside id="art-side" class="art-side" aria-label="Artefact"><div class="as-grip" role="separator" aria-orientation="vertical" aria-label="Drag to resize; double-click to reset" title="Drag to resize · double-click to reset"></div><button type="button" class="as-strip" data-as="show" title="Show the artefact" aria-label="Show the artefact">${ic('angle-left')}<span></span></button><header class="as-h"></header><div class="as-tools" role="toolbar" aria-label="Annotate"></div><div class="as-list" hidden></div><div class="as-body"></div></aside>`);

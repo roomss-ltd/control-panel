@@ -1,0 +1,74 @@
+/* sidetabs.css: the side panel of tabs beside a pane's chat (sidetabs.js). It sits where the artefact panel sat
+   (app.css .art-side: same width, --art-w, and the same push on the chat), flat like the chat's header (chrome.css):
+   the page's colour, hairlines, small type, no tiles. */
+body.st-open main { margin-right: var(--art-w); }
+body.st-open .drawer { right: var(--art-w); }
+body.st-min { --art-w: 2.75rem !important; }
+.st { position: fixed; top: 0; right: 0; bottom: 0; width: var(--art-w); z-index: 16; display: flex; flex-direction: column; background: var(--bg); border-left: 1px solid var(--border); animation: slide-in-r .3s var(--spring); padding-top: env(safe-area-inset-top); }
+body.st-max .st { width: 100vw; z-index: 40; }
+
+/* the tab strip, where a panel's title row is: tabs on the left (they scroll sideways when there are more than fit),
+   the panel's buttons on the right */
+.st-bar { display: flex; align-items: stretch; flex: 0 0 auto; min-width: 0; height: 2.375rem; border-bottom: 1px solid var(--border); }
+.st-tabs { display: flex; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.st-tabs::-webkit-scrollbar { display: none; }
+.st-tw { position: relative; display: flex; align-items: center; flex: 0 0 auto; max-width: 13rem; border-right: 1px solid var(--border); color: var(--faint); }
+.st-tw:hover { color: var(--muted); background: var(--surface); }
+.st-tw.on { color: var(--text); background: var(--surface); }
+.st-tw.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: #a9b4ff; }
+.st-tab { display: flex; align-items: center; gap: 0.375rem; min-width: 0; height: 100%; padding: 0 0.25rem 0 0.75rem; border: 0; background: none; color: inherit; font: inherit; font-size: 0.75rem; cursor: pointer; }
+.st-tab span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-tab .i { flex: none; width: 0.875rem; height: 0.875rem; }
+.st-tab:focus-visible { outline: 1px solid #a9b4ff; outline-offset: -2px; }
+.st-x { flex: none; display: grid; place-items: center; width: 1.25rem; height: 1.25rem; margin-right: 0.375rem; padding: 0; border: 0; background: none; color: inherit; cursor: pointer; opacity: 0; }
+.st-x .i { width: 0.75rem; height: 0.75rem; }
+.st-tw:hover .st-x, .st-tw.on .st-x, .st-x:focus-visible { opacity: 1; }
+.st-x:hover { color: var(--text); background: var(--surface-3); }
+/* unsaved edits: a dot where the close button is, until the pointer is on the tab */
+.st-tw.dirty:not(:hover) .st-x { opacity: 1; }
+.st-tw.dirty:not(:hover) .st-x .i { display: none; }
+.st-tw.dirty:not(:hover) .st-x::before { content: ""; width: 0.4375rem; height: 0.4375rem; border-radius: 50%; background: currentColor; }
+.st-acts { display: flex; align-items: center; gap: 0.125rem; flex: 0 0 auto; padding: 0 0.375rem; }
+
+/* a tab's body: one per file or code tab, kept while hidden; the artefact's is artside.js's own panel, moved in.
+   They lie on top of each other, every chat's, and only the active one is visible (.st-off: laid out, unseen). */
+.st-stack { position: relative; flex: 1; min-height: 0; }
+.st-art, .st-pane, .st-p { position: absolute; inset: 0; display: flex; flex-direction: column; min-width: 0; }
+.st-off { visibility: hidden; }
+.st-p > .code-ed { flex: 1; height: auto; }
+.st-fh { display: flex; align-items: center; gap: 0.375rem; flex: 0 0 auto; min-width: 0; min-height: 2.25rem; padding: 0.25rem 0.375rem 0.25rem 0.75rem; border-bottom: 1px solid var(--border); font-size: 0.75rem; color: var(--faint); }
+.st-fp { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
+.st-lead { display: flex; flex: 0 0 auto; }
+.st-fv { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.st-p.st-node { display: block; overflow: auto; padding: 0.75rem; }
+.st-node .rp-runc { min-height: 100%; }
+
+/* artside.js's panel inside a tab: in the flow, its title, its own grip and its panel buttons left to the strip; its
+   "Comments go straight to …" line, New version, the annotate tools and the page stay */
+.st .art-side { position: relative; inset: auto; width: auto; flex: 1; min-height: 0; z-index: auto; border: 0; box-shadow: none; animation: none; padding-top: 0; }
+.st .as-grip, .st .as-strip, .st .as-h > .i, .st .as-t b, .st .as-h > .icon-btn { display: none; }
+.st .as-h { padding: 0.375rem 0.5rem 0.375rem 0.75rem; }
+
+/* the drag handle, and the strip the panel tucks into (Hide) */
+.st-grip { position: absolute; left: -0.25rem; top: 0; bottom: 0; width: 0.5rem; cursor: col-resize; z-index: 1; touch-action: none; }
+.st-grip::after { content: ""; position: absolute; left: 0.1875rem; top: 50%; width: 0.125rem; height: 2.5rem; margin-top: -1.25rem; border-radius: 1px; background: var(--border); transition: background .15s; }
+.st-grip:hover::after, body.art-drag .st-grip::after { background: #9a7bff; }
+body.art-drag .st iframe { pointer-events: none; }
+body.st-max .st-grip { display: none; }
+.st-show { display: none; }
+body.st-min .st > :not(.st-show):not(.st-grip) { display: none; }
+body.st-min .st-show { display: flex; flex-direction: column; align-items: center; gap: 0.5rem; flex: 1; padding: 0.75rem 0; border: 0; background: none; color: var(--muted); cursor: pointer; }
+body.st-min .st-show:hover { color: var(--text); background: var(--surface-2); }
+body.st-min .st-show span { writing-mode: vertical-rl; font-size: 0.8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-height: 70vh; }
+
+/* a phone: the panel takes the screen over the chat (app.css sets --art-w to 100vw), the strip scrolls sideways */
+@media (max-width: 899px) {
+  body.st-open main { margin-right: 0; }
+  body.st-open .drawer { right: 0; }
+  .st { border-left: 0; }
+  .st-grip { display: none; }
+  .st-tw { max-width: 10rem; }
+  .st-x { opacity: 1; }
+  .st-acts [data-st="max"] { display: none; } /* it is full screen already */
+  .st-fh .btn span { display: none; }
+}
