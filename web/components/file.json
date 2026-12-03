@@ -4,12 +4,13 @@
   "body": "json",
   "summary": "Files handed to the owner, any type: PDF, Word, Excel, PowerPoint, CSV, Markdown, images, audio, video, code. Each opens in the viewer beside the chat; media plays inline.",
   "when": [
-    "you produced or found a file the owner should open or download",
+    "you produced or found a file the owner should open or download: write it first, the card reads it from disk",
     "you hand over several outputs at once (a report, its spreadsheet, a recording)",
     "you made audio, video or images the owner should play or look at"
   ],
   "avoid": [
     "an HTML page for review (artifact)",
+    "a path you have not checked exists",
     "a span of code (code)"
   ],
   "maxBytes": 8192,

@@ -4,8 +4,8 @@
   "body": "json",
   "summary": "A span of a file in the repository, coloured, read live from disk, with Open in editor (editable beside the chat, selection to ask or edit).",
   "when": [
-    "pointing at the lines you changed or are asking about",
-    "a file the owner may want to edit"
+    "pointing at the lines you changed or are asking about: path relative to the repository (or absolute), lines as \"40-72\"",
+    "a file the owner may want to edit (open: true puts it in the editor beside the chat)"
   ],
   "avoid": [
     "a snippet that is not in a file (use a normal fenced code block)"

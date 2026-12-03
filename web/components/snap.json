@@ -7,7 +7,7 @@
     "height": {"type": "integer", "minimum": 120, "maximum": 2000, "description": "fixed height in px; default: fits the content up to 1200"}}},
   "summary": "A live HTML canvas in the chat for a quick visual: a design preview, a small interactive explainer, a layout or colour study, a one-off visualisation.",
   "when": [
-    "something is faster to see than read and needs no review",
+    "something is faster to see than read and needs no review: the block's body is the HTML itself (a fragment or a whole document), never a path",
     "trying out 2-3 design options side by side",
     "a small interactive explainer or a one-off visualisation the other components can't draw"
   ],

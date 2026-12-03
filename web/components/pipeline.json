@@ -7,7 +7,7 @@
     "you run a deploy or release (for example a /deploy skill): at the start write ~/.cache/control-panel/pipelines/<id>.json with every planned stage in state wait, then send {\"src\": \"<that path>\"} once",
     "as the ship goes on, rewrite that file (a temp file, then rename): add each stage's repo plus sha (the merge commit; branch keeps only that branch's runs), run (a dispatched run id) or workflow plus after (and branch: a tag's workflow runs are on the tag)",
     "on the stages you do yourself (preflight, proving it live) set state, startedAt and endedAt; mark a GitHub stage skip or done when no workflow will run for it",
-    "you report how a past deploy went"
+    "you report how a past deploy went: send its stages inline instead of src, each a label with its repo and sha (the merge commit) or run id; the panel reads every workflow's jobs and steps from GitHub"
   ],
   "avoid": [
     "a single CI run (link it)",
