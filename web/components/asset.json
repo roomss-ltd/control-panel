@@ -47,7 +47,8 @@
                   "type": "boolean"
                 },
                 "logo": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "description": "draws a small diamond before the text"
                 }
               }
             }
@@ -76,10 +77,14 @@
               "type": "string"
             },
             "open": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^(pane:|file:|page:|control:|url:(https?://|/hermes/)|(res|ci|term|files|browser|ai)$)",
+              "description": "pane:<session>:<pane>, file:<path>[#L<from>-<to>], page:<res|ci|term|files|browser|ai>, control:<tab>"
             },
             "url": {
-              "type": "string"
+              "type": "string",
+              "pattern": "^(https?://|/hermes/)",
+              "description": "a link, opened in a new tab"
             }
           }
         }

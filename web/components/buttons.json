@@ -27,7 +27,7 @@
           },
           "open": {
             "type": "string",
-            "pattern": "^(pane:|file:|page:|control:|url:|(res|ci|term|files|browser|ai)$)",
+            "pattern": "^(pane:|file:|page:|control:|url:(https?://|/hermes/)|(res|ci|term|files|browser|ai)$)",
             "description": "pane:<session>:<pane>, file:<path>[#L<from>-<to>], page:<res|ci|term|files|browser|ai>"
           },
           "url": {

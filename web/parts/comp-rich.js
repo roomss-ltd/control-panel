@@ -13,6 +13,10 @@
   };
   const icon = (name) => (/^[a-z0-9-]{1,40}$/.test(name) ? ic(name) : ''); // a model-chosen name goes into an href
   const http = (u) => /^https?:\/\//.test(u);
+  // target(t): t when it is an open target the registry knows (DESIGN §2.5), else null. Model data reaches
+  // data-cpc-open only through here: a url must be http(s) or the panel's own /hermes/, never javascript:, data: or
+  // //host. The same rule is each spec's pattern, but a part must stay safe even when handed unvalidated data.
+  const target = (t) => (typeof t === 'string' && /^((pane|file|page|control):|url:(https?:\/\/|\/hermes\/)|(res|ci|term|files|browser|ai)$)/.test(t) ? t : null);
 
   // ---- buttons: [{label, send | open | url, style, icon}] or {title, buttons: [...]} ----
   // send answers for the owner; open is a chat, file or page target; url becomes "url:<url>". "Other", or a button
@@ -24,11 +28,13 @@
     const said = String(ctx?.reply ?? '').trim();
     const spent = said !== '';
     const html = list.map((b) => {
-      const cls = `ai-btn${b.style ? ' ' + b.style : ''}`;
+      const cls = `ai-btn${b.style === 'primary' || b.style === 'danger' ? ' ' + b.style : ''}`; // an allowlist: style lands in the markup
       const ico = b.icon ? icon(b.icon) : b.open?.startsWith('pane:') ? ic('terminal-square') : b.open ? ic('arrow-right') : b.url ? ic('arrow-up-right') : '';
       const label = esc(b.label);
-      if (b.url) return `<button type="button" class="${cls}" data-cpc-open="${esc('url:' + b.url)}">${label}${ico}</button>`;
-      if (b.open) return `<button type="button" class="${cls}" data-cpc-open="${esc(b.open)}">${ico}${label}</button>`;
+      const to = b.url ? target('url:' + b.url) : b.open ? target(b.open) : undefined;
+      if (to === null) return `<button type="button" class="${cls}" disabled>${ico}${label}</button>`; // a target we do not open
+      if (b.url) return `<button type="button" class="${cls}" data-cpc-open="${esc(to)}">${label}${ico}</button>`;
+      if (b.open) return `<button type="button" class="${cls}" data-cpc-open="${esc(to)}">${ico}${label}</button>`;
       const send = String(b.send ?? b.label);
       if (OTHER.test(b.label.trim()) || OTHER.test(send.trim()) || !send.trim()) return `<button type="button" class="${cls}" data-cpc-focus${spent ? ' disabled' : ''}>${ico}${label}</button>`;
       const chosen = spent && said === send.trim();
@@ -175,8 +181,9 @@
   // dotted, logo}], actions: [{label, icon: "down" | "up", send | open | url}], stats: [{label, value, sub, pct}]}
   function uxAsset(s) {
     const act = (a) => { const label = (/^(down|up)$/.test(a.icon) ? uxIc(a.icon, 'ux-i4') : '') + esc(a.label);
-      if (a.url && http(a.url)) return `<button type="button" class="ux-pill" data-cpc-open="${esc('url:' + a.url)}">${label}</button>`;
-      if (a.open) return `<button type="button" class="ux-pill" data-cpc-open="${esc(a.open)}">${label}</button>`;
+      const to = a.url ? target('url:' + a.url) : a.open ? target(a.open) : undefined; // the buttons' rule: never falls through to send
+      if (to === null) return `<button type="button" class="ux-pill" disabled>${label}</button>`;
+      if (to) return `<button type="button" class="ux-pill" data-cpc-open="${esc(to)}">${label}</button>`;
       return `<button type="button" class="ux-pill"${a.send ? ` data-cpc-send="${esc(a.send)}"` : ''}>${label}</button>`; };
     const actions = uxArr(s.actions);
     const meta = (Array.isArray(s.meta) ? s.meta : []).map((m) => (typeof m === 'object' && m
@@ -217,8 +224,9 @@
   const TOOLTIP = { backgroundColor: 'rgba(18,21,25,.94)', borderColor: 'rgba(255,255,255,.1)', borderWidth: 1, padding: 10, cornerRadius: 10, titleColor: '#e7e9ec', bodyColor: '#c9ced6', boxPadding: 4 };
   const axis = () => ({ grid: { color: 'rgba(255,255,255,.05)', drawTicks: false }, border: { display: false }, ticks: { color: '#8b94a1', padding: 8 } });
   // chartConfig(spec): the Chart.js config for every type but venn: the panel's dark theme first, then the block's
-  // own choices on top: stacked on both axes, datasets[].color as border and fill (20% opacity for line and radar),
-  // every other dataset key as Chart.js reads it, and options deep-merged, so a legend tweak keeps the themed axes.
+  // own choices on top: stacked on both axes, datasets[].color as border and fill (20% opacity for line and radar;
+  // ignored on pie, doughnut and polarArea, where backgroundColor as an array colours the slices), every other
+  // dataset key as Chart.js reads it, and options deep-merged, so a legend tweak keeps the themed axes.
   function chartConfig(spec) {
     const type = spec.type || 'line', round = ROUND.includes(type);
     if (!spec.datasets) throw new Error(`a ${type} chart needs "datasets"`);
@@ -227,11 +235,11 @@
       const pointed = type === 'line' || type === 'radar' || type === 'scatter';
       const base = round ? { borderColor: '#0a0c0f', borderWidth: 2, hoverOffset: 8, backgroundColor: d.data.map((_, j) => RICH_COLORS[j % RICH_COLORS.length] + 'dd') }
         : pointed ? { borderColor: c, backgroundColor: c + '26', pointBackgroundColor: c, pointRadius: type === 'scatter' ? 4 : 2.5, pointHoverRadius: 5, borderWidth: 2, tension: 0.35, fill: type === 'radar' }
-          : { backgroundColor: c + 'cc', hoverBackgroundColor: c, borderRadius: 6, borderSkipped: false, maxBarThickness: 46 };
-      if (color) {
+          : { backgroundColor: c + 'cc', hoverBackgroundColor: c, borderRadius: 6, borderSkipped: spec.stacked ? 'middle' : false, maxBarThickness: 46 }; // 'middle': a stack rounds only its two ends, so it reads as one bar
+      if (color && !round) { // a round chart's slices keep the palette and the dark separators: one colour would make one undivided disc
         Object.assign(base, { borderColor: color, backgroundColor: type === 'line' || type === 'radar' ? alpha(color, 0.2) : color });
         if (pointed) base.pointBackgroundColor = color;
-        if (!round && !pointed) base.hoverBackgroundColor = color;
+        else base.hoverBackgroundColor = color;
       }
       return { ...base, ...d };
     });
@@ -252,7 +260,8 @@
     const data = spec.sets ? ChartVenn.extractSets(spec.sets, { label: spec.title || '' })
       : { labels: spec.areas.map((a) => a.sets.join(' ∩ ')), datasets: [{ label: spec.title || '', data: spec.areas.map((a) => ({ sets: a.sets, value: a.value })) }] };
     Object.assign(data.datasets[0], { backgroundColor: RICH_COLORS.map((c) => c + '40'), borderColor: RICH_COLORS, borderWidth: 2 });
-    return { data, options: deepMerge({ maintainAspectRatio: false, animation: { duration: 900 }, plugins: { legend: { display: false }, tooltip: TOOLTIP } }, spec.options) };
+    // the set labels sit outside the circles: side padding keeps them on a narrow canvas (a tall one is bound by height)
+    return { data, options: deepMerge({ maintainAspectRatio: false, animation: { duration: 900 }, layout: { padding: { left: 48, right: 48 } }, plugins: { legend: { display: false }, tooltip: TOOLTIP } }, spec.options) };
   }
   async function chartMount(el, spec) {
     const type = spec.type || 'line';

@@ -21,12 +21,33 @@ In the Claude chat they are written as ```` ```cp:<name> ```` fences. In J.A.R.V
 The parts only use the registry's action attributes; no element carries a `data-ai*` attribute.
 
 - A button's `send` becomes `data-cpc-send` (the text goes to the chat as the owner's reply).
-- `open` becomes `data-cpc-open` with the same target (`pane:`, `file:`, `page:`, `control:`, or a bare page name);
-  a `url` becomes `data-cpc-open="url:<url>"`. The `sec` page target is gone.
+- `open` becomes `data-cpc-open` with the same target, and a `url` becomes `data-cpc-open="url:<url>"`, but only
+  for a target the registry opens. One helper in `comp-rich.js`, `target()`, decides for buttons and asset actions
+  alike. It accepts:
+  - `pane:…`, `file:…`, `page:…` and `control:…`;
+  - the bare page names `res`, `ci`, `term`, `files`, `browser` and `ai`;
+  - `url:` followed by `https://…`, `http://…` or `/hermes/…` (a button's or action's `url` is checked as
+    `url:<url>`).
+
+  Anything else (`javascript:`, `data:`, `//host`, a `url:` with any other scheme) draws a **disabled** button with
+  no `data-cpc-*` attribute at all: a refused `url` or `open` never falls through to `send`. The `sec` page target
+  is gone.
+- A button's `style` reaches its class only as `primary` or `danger`; any other value is dropped.
+- The parts check these in code even though the specs carry the same rules as `pattern`s: a renderer stays safe
+  when it is handed data that was never validated.
 - "Other", or a button with nothing to send, becomes `data-cpc-focus`: it focuses the composer.
 - In J.A.R.V.I.S, once the owner has replied (`ctx.reply`), a buttons group is spent and the matching button is
   marked chosen. The Claude chat has no `reply`, so its buttons stay live.
-- Table `pane` cells open that chat with `data-cpc-open="pane:…"`; asset actions follow the same rules as buttons.
+- Table `pane` cells open that chat with `data-cpc-open="pane:…"`.
+
+## Where the specs differ from DESIGN.md §2.10
+
+- `buttons` `open` and `asset` `actions[].open` take the pattern
+  `^(pane:|file:|page:|control:|url:(https?://|/hermes/)|(res|ci|term|files|browser|ai)$)`. §2.10's buttons
+  pattern accepted any `url:` payload, and the asset `open` had no pattern.
+- `asset` `actions[].url` takes `^(https?://|/hermes/)`, the same as a button's `url` (§2.10 had none).
+- `asset` `meta[].logo` is a **boolean**, where §2.10 says string: the renderer only ever drew the small diamond
+  for it, never the text, so a string invited a letter that would not show.
 
 ## What changed on the way
 
@@ -36,7 +57,14 @@ The parts only use the registry's action attributes; no element carries a `data-
 - **`datasets[].color`** sets the border colour and the fill: the colour at 20% opacity for line and radar charts,
   the colour itself for bars and the rest. Hex and `rgb()` colours get the opacity; a named colour is used whole.
   Every other dataset key passes through to Chart.js unchanged, and wins over the theme.
+- **Stacked bars** round only the two ends of each stack (Chart.js `borderSkipped: 'middle'`), so a stack reads as
+  one bar instead of a pile of pills.
+- **`color` on a pie, doughnut or polarArea is ignored**: the slices keep the palette and their dark separators
+  (one colour made one undivided disc). To colour the slices, pass `backgroundColor` as an array; it passes through.
 - **`polarArea`** draws: the old renderer lower-cased the type, which Chart.js does not know.
+- **Narrow chats** (a phone, a split drawer): a card keeps its own fixed width and scrolls sideways instead of being
+  squeezed or centred past the left edge; round and venn charts keep a minimum width; venn leaves side room for its
+  set labels (`web/parts/rich.css`, `vennConfig`).
 - **Failures are visible.** A Mermaid syntax error, a Chart.js error, a chart missing its data, or a card the
   server could not render (any non-2xx from `/api/ai/card`, with the server's message) makes `mount` reject, and the
   registry shows its error card instead of a silent fall-back to a code block.
@@ -48,8 +76,9 @@ The parts only use the registry's action attributes; no element carries a `data-
 
 ## Tests
 
-- `node --test rich_test.js`: the deep merge, `stacked`, `color`, the button actions, and that each of the nine
-  specs parses and has every spec field. Validating every example against its schema is the registry's
+- `node --test rich_test.js`: the deep merge, `stacked`, `color`, the button actions, the injection payload
+  (`style:'x" onmouseover=…'`, `javascript:` and `//host` targets on buttons and asset actions: no attribute, no
+  such target, a disabled button), and that each of the nine specs parses and has every spec field. Validating every example against its schema is the registry's
   `components_test.js`.
 - The screenshots called every part directly with each spec example (the wave-1 harness in `DESIGN.md` §3.1), in a
   host inside `#ai` and in a pane chat's drawer.

@@ -50,6 +50,8 @@ test('stacked sets stacked on both axes, and options can still override one', ()
   assert.strictEqual(o.options.scales.x.stacked, true);
   assert.strictEqual(o.options.scales.y.stacked, false);
   assert.strictEqual(chartConfig({ type: 'pie', stacked: true, datasets: [{ data: [1] }] }).options.scales.x, undefined, 'round charts have no axes to stack');
+  assert.strictEqual(c.data.datasets[0].borderSkipped, 'middle', 'a stack rounds only its ends');
+  assert.strictEqual(chartConfig({ type: 'bar', datasets: [{ data: [1] }] }).data.datasets[0].borderSkipped, false);
 });
 
 test('datasets[].color is the border and the fill (20% for line and radar); other keys pass through', () => {
@@ -66,6 +68,8 @@ test('datasets[].color is the border and the fill (20% for line and radar); othe
   assert.deepStrictEqual([bar.borderColor, bar.backgroundColor, bar.hoverBackgroundColor], ['#0f0', '#0f0', '#0f0']);
   const plain = chartConfig({ datasets: [{ data: [1] }, { data: [2] }] }).data.datasets;
   assert.strictEqual(plain[1].borderColor, RICH_COLORS[1], 'without color the theme palette is used');
+  const pie = chartConfig({ type: 'pie', datasets: [{ data: [1, 2], color: '#ff0000' }] }).data.datasets[0];
+  assert.deepStrictEqual([pie.borderColor, pie.backgroundColor], ['#0a0c0f', [RICH_COLORS[0] + 'dd', RICH_COLORS[1] + 'dd']], 'a round chart ignores color');
   assert.strictEqual(alpha('#abc', 0.2), '#aabbcc33');
   assert.strictEqual(alpha('teal', 0.2), 'teal');
 });
@@ -121,4 +125,31 @@ test('every example of the render parts draws with no data-ai attribute', () => 
   const t = PARTS.get('table').render(spec('table').examples[0], {});
   assert.match(t, /data-cpc-open="pane:example-session:2"/);
   assert.match(t, /<i style="width:63%">/);
+});
+
+test('model data never injects an attribute or a javascript: target (buttons and asset)', () => {
+  const style = 'x" onmouseover="alert(1)';
+  const buttons = PARTS.get('buttons').render([
+    { label: 'a', style, url: 'javascript:alert(1)', open: 'javascript:alert(1)' }, { label: 'b', style, open: 'javascript:alert(1)' },
+    { label: 'c', open: 'url:javascript:x' }, { label: 'd', url: '//host' }, { label: 'e', open: 'url://host' },
+  ], {});
+  const asset = PARTS.get('asset').render({ name: 'n', actions: [
+    { label: 'a', url: 'javascript:alert(1)', send: 'leak' }, { label: 'b', open: 'javascript:alert(1)' },
+    { label: 'c', open: 'url:javascript:x' }, { label: 'd', url: '//host', send: 'leak' },
+  ] }, {});
+  for (const h of [buttons, asset]) {
+    assert.doesNotMatch(h, /\son\w+=/, 'no injected attribute');
+    assert.doesNotMatch(h, /javascript:/i);
+    assert.doesNotMatch(h, /data-cpc-open="[^"]*\/\/host/);
+    assert.doesNotMatch(h, /data-cpc-(open|send)/, 'a refused target is a disabled button, never a fall-through to send');
+  }
+  const tags = [...buttons.matchAll(/<button[^>]*>/g)].map((m) => m[0]);
+  assert.strictEqual(tags.length, 5);
+  for (const t of tags) assert.strictEqual(t, '<button type="button" class="ai-btn" disabled>');
+  // the targets the registry opens still get through
+  const ok = PARTS.get('buttons').render([{ label: 'h', url: '/hermes/x' }, { label: 'p', open: 'ci' }, { label: 'f', open: 'file:~/a.go#L1-2' }, { label: 'u', open: 'url:https://example.com' }], {});
+  for (const t of ['url:/hermes/x', 'ci', 'file:~/a.go#L1-2', 'url:https://example.com']) assert.ok(ok.includes(`data-cpc-open="${t}"`), t);
+  const a = PARTS.get('asset').render({ name: 'n', actions: [{ label: 'w', url: 'https://example.com' }, { label: 'p', open: 'pane:s:1' }] }, {});
+  assert.match(a, /data-cpc-open="url:https:\/\/example.com"/);
+  assert.match(a, /data-cpc-open="pane:s:1"/);
 });
