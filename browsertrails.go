@@ -19,7 +19,7 @@ import (
 )
 
 // Trails: what each agent's browser did, kept a week (1 GB in all at most, the oldest first; a pinned one stays), so
-// the owner can replay a session or compare two, and an agent can look up what the others already saw (cube-browser
+// the owner can replay a session or compare two, and an agent can look up what the others already saw (vm_browser
 // history, in the wrapper) instead of opening the same pages again. One folder per Chromium run of a session,
 // trails/<launch>/<run>/:
 //   - meta.json: who (the agent's pane, its project), when, how much;

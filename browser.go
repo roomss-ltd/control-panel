@@ -28,7 +28,7 @@ import (
 )
 
 // The Browser: a Chromium on the VM, shown in the page. The panel runs the owner's own (headless, a persistent
-// profile so logins stay, driven over a pipe no other process can reach) and watches the agents' (their cube-browser
+// profile so logins stay, driven over a pipe no other process can reach) and watches the agents' (their vm_browser
 // sessions, each its own Chromium with a localhost debugging port: browseragents.go). A tab is streamed as JPEG
 // frames (Page.startScreencast) over a websocket, and the page's mouse, wheel, touch and keys come back the same way.
 // Console messages, exceptions and failed requests are kept per tab: the Problems drawer, and what an annotation
@@ -255,10 +255,10 @@ func newBrowser(s *server, stateDir, home string) *browser {
 
 // ---- the owner's Chromium ----
 
-// chromiumPath: the newest Chromium Playwright installed (the Cube image's, then this user's cache), else one on PATH.
+// chromiumPath: the newest Chromium Playwright installed (vm_browser's, then this user's cache), else one on PATH.
 func chromiumPath(home string) string {
 	var found []string
-	for _, root := range []string{"/opt/cube/browser-binaries", filepath.Join(home, ".cache/ms-playwright")} {
+	for _, root := range []string{"/opt/vm_browser/browser-binaries", filepath.Join(home, ".cache/ms-playwright")} {
 		m, _ := filepath.Glob(filepath.Join(root, "chromium-*", "chrome-linux64", "chrome"))
 		found = append(found, m...)
 	}

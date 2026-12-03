@@ -565,6 +565,20 @@ func TestSockDirFollowsTmpdir(t *testing.T) {
 	want := filepath.Join(d, fmt.Sprintf("zellij-%d", os.Getuid()), "contract_version_1")
 	os.MkdirAll(want, 0o700)
 	t.Setenv("TMPDIR", d)
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("ZELLIJ_SOCKET_DIR", "")
+	if got := defaultSockDir(); got != want {
+		t.Fatalf("socket dir %q, want %q", got, want)
+	}
+}
+
+// With a systemd login session zellij keeps its sockets under $XDG_RUNTIME_DIR/zellij, not the temp dir.
+func TestSockDirFollowsXDGRuntimeDir(t *testing.T) {
+	d := t.TempDir()
+	want := filepath.Join(d, "zellij", "contract_version_1")
+	os.MkdirAll(want, 0o700)
+	t.Setenv("XDG_RUNTIME_DIR", d)
+	t.Setenv("ZELLIJ_SOCKET_DIR", "")
 	if got := defaultSockDir(); got != want {
 		t.Fatalf("socket dir %q, want %q", got, want)
 	}

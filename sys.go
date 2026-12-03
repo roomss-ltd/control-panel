@@ -479,8 +479,16 @@ func newSysSampler(procRoot string) *sysSampler {
 
 // defaultSockDir finds zellij's session socket dir; looked up on use, since zellij may start after the panel.
 func defaultSockDir() string {
-	// where zellij puts them: its temp dir ($TMPDIR, else /tmp), like os.TempDir
-	dirs, _ := filepath.Glob(filepath.Join(os.TempDir(), fmt.Sprintf("zellij-%d", os.Getuid()), "contract_version_*"))
+	// where zellij puts them: $ZELLIJ_SOCKET_DIR, else $XDG_RUNTIME_DIR/zellij (set by every systemd login),
+	// else its temp dir ($TMPDIR, else /tmp) like os.TempDir
+	base := os.Getenv("ZELLIJ_SOCKET_DIR")
+	if base == "" && os.Getenv("XDG_RUNTIME_DIR") != "" {
+		base = filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "zellij")
+	}
+	if base == "" {
+		base = filepath.Join(os.TempDir(), fmt.Sprintf("zellij-%d", os.Getuid()))
+	}
+	dirs, _ := filepath.Glob(filepath.Join(base, "contract_version_*"))
 	if len(dirs) == 0 {
 		return ""
 	}

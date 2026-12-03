@@ -1,5 +1,5 @@
-// Tests for browseragents.go and the trails: an agent's browser started through the cube-browser wrapper is
-// registered, watched and recorded. Skipped when cube-browser is not on this machine.
+// Tests for browseragents.go and the trails: an agent's browser started through the vm_browser wrapper is
+// registered, watched and recorded. Skipped when vm_browser is not on this machine.
 
 package main
 
@@ -18,12 +18,12 @@ import (
 	"time"
 )
 
-// The wrapper end to end, in a home of its own: an agent's cube-browser command runs the Cube image's tool with a
+// The wrapper end to end, in a home of its own: an agent's vm_browser command runs this machine's tool with a
 // Chromium that registers itself, the panel attaches to it and sees its tab, the command lands in the timeline,
 // and a hold makes the next command wait.
 func TestAgentWatch(t *testing.T) {
-	if _, err := os.Stat("/opt/cube/browser/cube-browser.mjs"); err != nil || testing.Short() {
-		t.Skip("no cube-browser on this box")
+	if _, err := os.Stat("/opt/vm_browser/vm_browser.mjs"); err != nil || testing.Short() {
+		t.Skip("no vm_browser on this box")
 	}
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/items" {
@@ -35,7 +35,7 @@ func TestAgentWatch(t *testing.T) {
 	}))
 	defer page.Close()
 	home := t.TempDir()
-	// Isolation: cube-browser writes .cube/ into its checkout and appends to the git common dir's
+	// Isolation: vm_browser writes .cube/ into its checkout and appends to the git common dir's
 	// info/exclude, and Playwright puts the Chromium profile in TMPDIR. A throwaway checkout, state dir and TMPDIR keep
 	// this test off the source worktree, the shared .git and any other run's browser.
 	repo, tmp, state := filepath.Join(home, "repo"), filepath.Join(home, "tmp"), filepath.Join(home, "cube-state")
@@ -50,17 +50,17 @@ func TestAgentWatch(t *testing.T) {
 	if err := b.installAgentWatch(); err != nil {
 		t.Fatal(err)
 	}
-	shim := filepath.Join(home, ".local/bin/cube-browser")
+	shim := filepath.Join(home, ".local/bin/vm_browser")
 	runAs := func(session string, args ...string) (string, error) {
 		c := exec.Command(shim, append([]string{"--session", session}, args...)...)
 		c.Dir = repo
-		c.Env = append(os.Environ(), "HOME="+home, "TMPDIR="+tmp, "CUBE_BROWSER_STATE_DIR="+state, "ZELLIJ_SESSION_NAME=tsess", "ZELLIJ_PANE_ID=7")
+		c.Env = append(os.Environ(), "HOME="+home, "TMPDIR="+tmp, "VM_BROWSER_STATE_DIR="+state, "ZELLIJ_SESSION_NAME=tsess", "ZELLIJ_PANE_ID=7")
 		out, err := c.CombinedOutput()
 		return string(out), err
 	}
 	run := func(args ...string) (string, error) { return runAs("cpwatch", args...) }
 	defer run("close")
-	// the session's id, as cube-browser makes it for --session: the checkout and the name
+	// the session's id, as vm_browser makes it for --session: the checkout and the name
 	top, _ := exec.Command("git", "-C", repo, "rev-parse", "--show-toplevel").Output()
 	sum := sha256.Sum256([]byte(strings.TrimSpace(string(top)) + "\x00cpwatch"))
 	key := "manual-" + hex.EncodeToString(sum[:])[:32]
@@ -208,7 +208,7 @@ func TestAgentWatch(t *testing.T) {
 	defer runAs("cpwatch2", "close")
 	out, err := runAs("cpwatch2", "open", page.URL)
 	close(stop)
-	if err != nil || !strings.Contains(out, "loaded this page 1 time") || !strings.Contains(out, `"session": "cube-manual-`) || !strings.Contains(out, `"result": {`) {
+	if err != nil || !strings.Contains(out, "loaded this page 1 time") || !strings.Contains(out, `"session": "vm-manual-`) || !strings.Contains(out, `"result": {`) {
 		t.Errorf("open in another session (%v):\n%s", err, out)
 	}
 	var first bool

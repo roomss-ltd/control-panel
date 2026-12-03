@@ -16,7 +16,7 @@ import (
 
 // API calls: the XHR and fetch requests an agent's pages make, kept in its trail with what was sent and what came
 // back, so the replay shows them and another agent can read a response instead of asking that API again
-// (cube-browser api-calls, in the wrapper). One file per call, trails/<launch>/<run>/calls/<n>.json; an event
+// (vm_browser api-calls, in the wrapper). One file per call, trails/<launch>/<run>/calls/<n>.json; an event
 // ("call") in the trail's events; a line in trails/calls.jsonl, which the wrapper searches. Credentials never go to
 // disk: the auth and cookie headers, and the password, secret and token fields of JSON and form bodies, are
 // replaced by "[redacted]".

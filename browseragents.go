@@ -16,8 +16,8 @@ import (
 	"time"
 )
 
-// The agents' browsers, watched. An agent's cube-browser (the Cube image's Playwright tool) starts its own headless
-// Chromium; the panel puts a wrapper first on PATH (~/.local/bin/cube-browser, below) that points it at a mirror of
+// The agents' browsers, watched. An agent's vm_browser (this machine's Playwright tool) starts its own headless
+// Chromium; the panel puts a wrapper first on PATH (~/.local/bin/vm_browser, below) that points it at a mirror of
 // the image's browsers whose chrome adds --remote-debugging-port=0 and registers itself: <pid>.json in agentDir,
 // naming its profile folder (where Chromium writes the port) and the zellij pane it was started from. The panel
 // connects to each as a second debugging client: it streams the agent's tab and records its console, but leaves its
@@ -29,8 +29,8 @@ import (
 type bagent struct {
 	id      string // its pid, as the registry names it
 	pid     int
-	key     string // its cube-browser session (the launch id): the log's, the hold's and the trail's name
-	conv    string // the agent's conversation, as cube-browser knows it
+	key     string // its vm_browser session (the launch id): the log's, the hold's and the trail's name
+	conv    string // the agent's conversation, as vm_browser knows it
 	trail   *btrail
 	dir     string // its Chromium's profile folder
 	cwd     string
@@ -219,7 +219,7 @@ func (b *browser) liveAgents() int {
 	return n
 }
 
-// agentOwner reads what cube-browser keeps about the session (its runtime's owner.json): the checkout, the
+// agentOwner reads what vm_browser keeps about the session (its runtime's owner.json): the checkout, the
 // conversation, and the agent's process, whose zellij pane is the agent's when the registry has none.
 func agentOwner(a *bagent, rt string) {
 	if rt == "" || !filepath.IsAbs(rt) {
@@ -689,13 +689,13 @@ func cmpOr(a, b string) string {
 
 // ---- the wrapper and the mirror ----
 
-const brShimMark = "control-panel: cube-browser, watched"
+const brShimMark = "control-panel: vm_browser, watched"
 
 // installAgentWatch puts the wrapper first on PATH and builds the browsers' mirror, when the box has the Cube
-// image's cube-browser. It never replaces a cube-browser in ~/.local/bin that isn't its own.
+// machine's vm_browser. It never replaces a vm_browser in ~/.local/bin that isn't its own.
 func (b *browser) installAgentWatch() error {
-	const real = "/opt/cube/browser/cube-browser.mjs"
-	const bins = "/opt/cube/browser-binaries"
+	const real = "/opt/vm_browser/vm_browser.mjs"
+	const bins = "/opt/vm_browser/browser-binaries"
 	if _, err := os.Stat(real); err != nil || os.Getenv("CP_NO_AGENT_WATCH") != "" {
 		return nil
 	}
@@ -751,7 +751,7 @@ func (b *browser) installAgentWatch() error {
 	os.WriteFile(filepath.Join(mirror, "ok"), nil, 0o644)
 	bin := filepath.Join(b.home, ".local/bin")
 	os.MkdirAll(bin, 0o755)
-	shim := filepath.Join(bin, "cube-browser")
+	shim := filepath.Join(bin, "vm_browser")
 	if old, err := os.ReadFile(shim); err == nil && !bytes.Contains(old, []byte(brShimMark)) {
 		return nil // someone else's
 	}
@@ -766,9 +766,9 @@ func (b *browser) installAgentWatch() error {
 }
 
 const brChromeWrapper = `#!/bin/bash
-# control-panel: an agent's Chromium (cube-browser), with a debugging port on localhost so the Control Panel's
+# control-panel: an agent's Chromium (vm_browser), with a debugging port on localhost so the Control Panel's
 # Browser can show it live. It registers itself in ~/.local/state/control-panel/agent-browsers/<pid>.json, with its
-# cube-browser session: the runtime folder Playwright runs it in (XDG_CACHE_HOME is its cache) names it.
+# vm_browser session: the runtime folder Playwright runs it in (XDG_CACHE_HOME is its cache) names it.
 st="$HOME/.local/state/control-panel/agent-browsers"
 dd=
 for a in "$@"; do case "$a" in --user-data-dir=*) dd="${a#--user-data-dir=}";; esac; done
@@ -778,22 +778,22 @@ case "${XDG_CACHE_HOME:-}" in */cache) p=${XDG_CACHE_HOME%/cache}; if [ -f "$p/o
 j() { local v=${1//[$'\t\n\r']/ }; v=${v//\\/\\\\}; v=${v//\"/\\\"}; printf '"%s"' "$v"; }
 if mkdir -p "$st" 2>/dev/null; then
   printf '{"pid":%d,"dir":%s,"cwd":%s,"key":%s,"launch":%s,"rt":%s,"zs":%s,"zp":%s,"root":%s,"t":%d}\n' $$ "$(j "$dd")" "$(j "$PWD")" \
-    "$(j "${CP_BROWSER_KEY:-}")" "$(j "$launch")" "$(j "$rt")" "$(j "${ZELLIJ_SESSION_NAME:-}")" "$(j "${ZELLIJ_PANE_ID:-}")" "$(j "${CUBE_BROWSER_ROOT:-}")" "$(date +%s)" \
+    "$(j "${CP_BROWSER_KEY:-}")" "$(j "$launch")" "$(j "$rt")" "$(j "${ZELLIJ_SESSION_NAME:-}")" "$(j "${ZELLIJ_PANE_ID:-}")" "$(j "${VM_BROWSER_ROOT:-}")" "$(date +%s)" \
     > "$st/$$.json.tmp" && mv "$st/$$.json.tmp" "$st/$$.json"
 fi
 exec "__REAL__" "$@" --remote-debugging-port=0
 `
 
 const brShim = `#!/usr/bin/env node
-// control-panel: cube-browser, watched. The Control Panel installed this (it's first on PATH): it runs the Cube
-// image's cube-browser exactly as before, with its Chromium from a mirror that opens a localhost debugging port, so
+// control-panel: vm_browser, watched. The Control Panel installed this (it's first on PATH): it runs this
+// machine's vm_browser exactly as before, with its Chromium from a mirror that opens a localhost debugging port, so
 // the owner can watch this agent's browser live in the panel's Browser, and replay it later (its trail). It also
 // logs each command (the session's timeline), waits while the owner has taken over, and adds "history": what the
 // agents' browsers did here in the last 7 days. Delete this file to go back to the plain tool.
 'use strict';
 const { spawn } = require('node:child_process');
 const fs = require('node:fs');
-const REAL = '/opt/cube/browser/cube-browser.mjs';
+const REAL = '/opt/vm_browser/vm_browser.mjs';
 const HOME = process.env.HOME || '';
 const ST = HOME + '/.local/state/control-panel/agent-browsers';
 const TR = ST + '/trails';
@@ -832,7 +832,7 @@ const kb = (n) => (n < 1024 ? n + ' B' : n < 1048576 ? Math.round(n / 1024) + ' 
 function apiCalls(q) {
   const ql = q.toLowerCase(), qb = bare(q).toLowerCase();
   const hits = calls().filter((c) => !q || (c.method + ' ' + c.url + ' ' + (c.page || '')).toLowerCase().includes(ql) || bare(c.url).toLowerCase().includes(qb) || bare(c.page).toLowerCase().includes(qb));
-  if (!hits.length) return out(q ? 'No API call matching "' + q + '" was kept in the last 7 days. (cube-browser api-calls, alone, lists the latest.)' : "No API calls kept from agents' browsers here in the last 7 days.");
+  if (!hits.length) return out(q ? 'No API call matching "' + q + '" was kept in the last 7 days. (vm_browser api-calls, alone, lists the latest.)' : "No API calls kept from agents' browsers here in the last 7 days.");
   const by = new Map(); // the newest of each method and URL, and how many times
   for (const c of hits) { const k = c.method + ' ' + c.url; by.set(k, { c, n: (by.get(k)?.n || 0) + 1 }); }
   const list = [...by.values()].sort((a, b) => b.c.t - a.c.t), metas = new Map();
@@ -863,11 +863,11 @@ function history(q) {
       const sh = [...v].reverse().find((x) => x.shot);
       if (sh) out('    last screenshot: ' + shot(id, sh.shot));
     }
-    return out('\ncube-browser history <part of a URL or title> lists each visit to those pages: what it looked like (a screenshot to open), its errors, and the command that led there.');
+    return out('\nvm_browser history <part of a URL or title> lists each visit to those pages: what it looked like (a screenshot to open), its errors, and the command that led there.');
   }
   const ql = q.toLowerCase(), qb = bare(q).toLowerCase();
   const hits = vs.filter((v) => (v.url + ' ' + (v.title || '')).toLowerCase().includes(ql) || bare(v.url).toLowerCase().includes(qb)).reverse().slice(0, 8);
-  if (!hits.length) return out('No agent loaded a page matching "' + q + '" in the last 7 days. (cube-browser history, alone, lists the sessions.)');
+  if (!hits.length) return out('No agent loaded a page matching "' + q + '" in the last 7 days. (vm_browser history, alone, lists the sessions.)');
   out('Visits to pages matching "' + q + '", last 7 days (newest first):');
   for (const v of hits) {
     const ev = events(v.trail), m = meta(v.trail);
@@ -888,7 +888,7 @@ function history(q) {
       }
     }
     out('* ' + ago(v.t) + ' - ' + v.url + (v.title ? ' - "' + v.title + '"' : '') + ' - by ' + who(m));
-    if (step) out('    after: cube-browser ' + verb(step.argv));
+    if (step) out('    after: vm_browser ' + verb(step.argv));
     out(errs.length ? '    errors: ' + errs.join('; ') : '    no console or network errors');
     if (v.shot) out('    screenshot: ' + shot(v.trail, v.shot));
   }
@@ -898,14 +898,14 @@ function history(q) {
   if (cmd === 'history') return history(args.slice(session !== undefined ? 3 : 1).join(' ').trim());
   if (cmd === 'api-calls') return apiCalls(args.slice(session !== undefined ? 3 : 1).join(' ').trim());
   const help = !args.length || args.includes('--help');
-  // the session's id, worked out by cube-browser's own code: the timeline's, the hold's and the trail's name
+  // the session's id, worked out by vm_browser's own code: the timeline's, the hold's and the trail's name
   let launch = '';
   if (!help) {
-    try { const { resolveContext } = await import('/opt/cube/browser/context.mjs'); launch = (await resolveContext(env, process.cwd(), session)).launchId; } catch {}
-    if (!launch && cmd === 'close' && session === undefined) launch = env.CUBE_BROWSER_LAUNCH || '';
+    try { const { resolveContext } = await import('/opt/vm_browser/context.mjs'); launch = (await resolveContext(env, process.cwd(), session)).launchId; } catch {}
+    if (!launch && cmd === 'close' && session === undefined) launch = env.VM_BROWSER_LAUNCH || '';
   }
-  const key = (launch || (zs && zp ? zs + '.' + zp : env.CUBE_BROWSER_CONVERSATION ? 'c-' + env.CUBE_BROWSER_CONVERSATION : 'p-' + process.ppid)).replace(/[^\w.-]/g, '_').slice(0, 128);
-  if (fs.existsSync(BIN + '/ok')) env.CUBE_BROWSER_BINARIES = BIN;
+  const key = (launch || (zs && zp ? zs + '.' + zp : env.VM_BROWSER_CONVERSATION ? 'c-' + env.VM_BROWSER_CONVERSATION : 'p-' + process.ppid)).replace(/[^\w.-]/g, '_').slice(0, 128);
+  if (fs.existsSync(BIN + '/ok')) env.VM_BROWSER_BINARIES = BIN;
   env.CP_BROWSER_KEY = key;
   env.CP_BROWSER_LAUNCH = launch;
   const log = (o) => { if (help) return; try { fs.mkdirSync(ST + '/log', { recursive: true }); fs.appendFileSync(ST + '/log/' + key + '.jsonl', JSON.stringify(o) + '\n'); } catch {} };
@@ -920,7 +920,7 @@ function history(q) {
     }
   }
   const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6), t0 = Date.now();
-  log({ id, t: t0, argv: args.map((a) => a.slice(0, 2000)), cwd: process.cwd(), launch, zs, zp, conv: env.CUBE_BROWSER_CONVERSATION || '' });
+  log({ id, t: t0, argv: args.map((a) => a.slice(0, 2000)), cwd: process.cwd(), launch, zs, zp, conv: env.VM_BROWSER_CONVERSATION || '' });
   let kid = null;
   for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => kid?.kill(s));
   // the real tool; live: its output as it comes, else kept and handed back
@@ -969,7 +969,7 @@ function history(q) {
     if (went) { // seen before? one line, so the agent can reuse it
       const b = bare(went).toLowerCase(), seen = visits().filter((v) => bare(v.url).toLowerCase() === b && !v.trail.startsWith(key + '/'));
       const host = b.split('/')[0], api = seen.length ? calls().filter((c) => bare(c.page).toLowerCase().startsWith(host)).length : 0;
-      if (seen.length) out('\n(Control Panel: agents\' browsers loaded this page ' + seen.length + ' time' + (seen.length === 1 ? '' : 's') + ' in the last 7 days, last ' + ago(seen[seen.length - 1].t) + '. cube-browser history ' + JSON.stringify(b) + ' shows what they saw' + (api ? '; cube-browser api-calls ' + JSON.stringify(host) + ' the ' + api + ' API call' + (api === 1 ? '' : 's') + ' its pages made, with their responses' : '') + '.)');
+      if (seen.length) out('\n(Control Panel: agents\' browsers loaded this page ' + seen.length + ' time' + (seen.length === 1 ? '' : 's') + ' in the last 7 days, last ' + ago(seen[seen.length - 1].t) + '. vm_browser history ' + JSON.stringify(b) + ' shows what they saw' + (api ? '; vm_browser api-calls ' + JSON.stringify(host) + ' the ' + api + ' API call' + (api === 1 ? '' : 's') + ' its pages made, with their responses' : '') + '.)');
     }
   }
 })();
