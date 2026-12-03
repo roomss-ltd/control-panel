@@ -211,7 +211,7 @@ main { padding: 0 1rem calc(var(--nav-h) + 1.5rem + env(safe-area-inset-bottom))
   position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 0.75rem;
   padding: calc(0.75rem + env(safe-area-inset-top)) 0 0.75rem; background: var(--bg);
 }
-.top h1 { font-size: 1.375rem; flex: 0 0 auto; }
+.top h1 { font-size: 1.375rem; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } /* gives way to the open search on a phone */
 .top-stats { flex: 1; display: flex; gap: 0.875rem; justify-content: flex-end; color: var(--muted); font-size: 0.8125rem; min-width: 0; overflow: hidden; white-space: nowrap; }
 .top-stats b { color: var(--text); font-weight: 600; }
 .conn { width: 0.5625rem; height: 0.5625rem; border-radius: 50%; background: var(--faint); flex: 0 0 auto; }
@@ -1450,7 +1450,7 @@ button.nt-go { cursor: pointer; }
 .ai-new { display: flex; align-items: center; gap: 0.75rem; margin: 0.625rem 0; font-size: 0.7188rem; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .08em; }
 .ai-new::before, .ai-new::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, rgba(109, 124, 255, .35), transparent); }
 .aic-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 0.625rem 0.875rem; }
-.aic-pick label { display: flex; align-items: center; gap: 0.625rem; flex: 1 1 16.25rem; font-size: 0.8125rem; color: var(--muted); }
+.aic-pick label { display: flex; align-items: center; gap: 0.625rem; flex: 1 1 16.25rem; min-width: 0; font-size: 0.8125rem; color: var(--muted); }
 .aic-pick select { flex: 1; min-width: 0; height: 2.125rem; padding: 0 0.625rem; border-radius: 0.5625rem; border: 1px solid var(--border); background: var(--surface-2); color: var(--text); font: 500 0.8125rem "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
 .aic-pick p { flex-basis: 100%; margin: 0; font-size: 0.75rem; line-height: 1.5; }
 .ai-ev { border: 1px solid rgba(109, 124, 255, .16); background: rgba(109, 124, 255, .04); border-radius: 0.75rem; font-size: 0.7812rem; color: var(--muted); min-width: 0; }
@@ -1773,7 +1773,7 @@ main:has(#ai) { padding-bottom: calc(var(--nav-h) + 0.75rem + env(safe-area-inse
      box sits on the keyboard (iOS's own shift of the page comes and goes with re-renders: this doesn't need it),
      and the aurora grows by the keyboard's height, so it glows through the keyboard and up past its edge */
   body.typing .drawer { top: var(--vv-top, 0px); }
-  body.typing .drawer.chatmode .dr-foot { padding-bottom: calc(0.625rem + var(--kb, 0px)); }
+  body.typing .drawer.chatmode .dr-foot { padding-bottom: calc(var(--nav-h) + 0.625rem + var(--kb, 0px)); } /* --nav-h is 0 while a phone types; a narrow desktop window keeps its nav */
   /* the translucent keyboard shows the page itself under it, not a fixed element (iOS draws none past the page's
      viewport). So while you type in a chat — a terminal's or JARVIS's — the page's own background carries the
      aurora's glow, centred on the keyboard's top edge (--kb-y, in page coordinates: app.js fitKeyboard): soft teal,
@@ -2427,6 +2427,7 @@ button.cmp:hover { color: var(--text); border-color: color-mix(in srgb, var(--au
    number, so nothing can arrive at the wrong time relative to
    anything else. */
 .top-seek { position: relative; display: flex; justify-content: flex-end; flex: 0 0 auto; }
+@media (max-width: 760px) { .top-seek { position: static; } } /* a phone: its results hang from the whole title bar, inside the screen */
 .sek {
   --ink: var(--text);
   --ink-2: #d4d4d4;

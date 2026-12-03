@@ -3384,6 +3384,8 @@ function renderFilesPanel() {
 }
 
 $('#drawer').addEventListener('click', async (e) => {
+  // the terminal switcher closes on a click anywhere else in the drawer
+  if (!$('#dr-switch').hidden && !e.target.closest('#dr-switch, #dr-switch-btn')) { $('#dr-switch').hidden = true; $('#dr-switch-btn').setAttribute('aria-expanded', 'false'); }
   if (e.target.closest('a[download], a[target]')) return; // a link (download, open) does its own thing
   const pk = e.target.closest('#dr-prompt [data-pick]');
   if (pk) { if (!e.target.matches('[data-aptext]')) apPick(pk); return; }
@@ -3400,6 +3402,7 @@ $('#drawer').addEventListener('click', async (e) => {
     const sw = $('#dr-switch');
     sw.hidden = !sw.hidden;
     $('#dr-switch-btn').setAttribute('aria-expanded', String(!sw.hidden));
+    if (!sw.hidden && !coarse) $('input', sw).focus(); // typing filters at once, and Esc from the field closes it (not the composer's)
     return;
   }
   const m = e.target.closest('[data-mode]');
