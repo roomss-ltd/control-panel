@@ -245,6 +245,53 @@ func TestBtwOneTurnPerThread(t *testing.T) {
 	}
 }
 
+// TestBtwResolveMidTurn: Resolve while a turn runs, then a reply. The reply waits for that turn: a second claude on
+// the thread would fork the main session twice under one session id.
+func TestBtwResolveMidTurn(t *testing.T) {
+	hold := make(chan struct{})
+	v := btwNewEnv(t, "", hold)
+	id := v.start(t, "first", "")
+	v.fake.waitCalls(t, 1)
+	state := func(out map[string]any) any { th, _ := out["thread"].(map[string]any); return th["state"] }
+	if code, out := v.post(t, "/api/btw/resolve", map[string]any{"id": id}); code != 200 || state(out) != "resolved" {
+		t.Fatalf("resolve = %d %v", code, out)
+	}
+	if code, out := v.post(t, "/api/btw/reply", map[string]any{"id": id, "text": "one more"}); code != 200 || state(out) != "running" {
+		t.Fatalf("reply = %d %v", code, out)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if n := v.fake.count(); n != 1 {
+		t.Fatalf("%d turns running on one thread", n)
+	}
+	hold <- struct{}{}
+	v.fake.waitCalls(t, 2)
+	if c := v.fake.calls[1]; c.stdin != "one more" || slices.Contains(c.args, "--fork-session") {
+		t.Fatalf("the queued reply went as %q with %q", c.stdin, c.args)
+	}
+	hold <- struct{}{}
+	if th := v.wait(t, id); th.State != "idle" || th.Turns != 2 || v.fake.peak != 1 {
+		t.Fatalf("state %q, turns %d, peak %d", th.State, th.Turns, v.fake.peak)
+	}
+
+	// resolved mid-turn with no reply: it stays resolved, and the run lets go of the thread
+	id = v.start(t, "again", "")
+	v.fake.waitCalls(t, 3)
+	v.post(t, "/api/btw/resolve", map[string]any{"id": id})
+	hold <- struct{}{}
+	for i := 0; i < 500; i++ {
+		v.b.mu.Lock()
+		busy := v.b.busy[id]
+		v.b.mu.Unlock()
+		if !busy {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if th, _ := v.b.snap(id); th.State != "resolved" || th.Turns != 1 {
+		t.Fatalf("resolved during its turn, then %q with %d turns", th.State, th.Turns)
+	}
+}
+
 func TestBtwMaxTwoRunning(t *testing.T) {
 	hold := make(chan struct{})
 	v := btwNewEnv(t, "", hold)
@@ -393,14 +440,36 @@ func TestBtwHookMissingDir(t *testing.T) {
 
 func TestBtwRestartMarksFailed(t *testing.T) {
 	v := btwNewEnv(t, "", nil)
-	run, idle := "dddddddd-0000-4000-8000-00000000000d", "eeeeeeee-0000-4000-8000-00000000000e"
+	run, idle, run2 := "dddddddd-0000-4000-8000-00000000000d", "eeeeeeee-0000-4000-8000-00000000000e", "ffffffff-0000-4000-8000-00000000000f"
 	raw, _ := json.Marshal(map[string]any{"threads": []btwThread{
 		{ID: run, Parent: btwParent, Key: "dev-1:3", Cwd: v.cwd, Anchor: btwAnchor{Path: "app.go", Kind: "mark"}, Created: 1, State: "running"},
 		{ID: idle, Parent: btwParent, Key: "dev-1:3", Cwd: v.cwd, Anchor: btwAnchor{Path: "app.go", Kind: "mark"}, Created: 2, State: "idle"},
+		{ID: run2, Parent: btwParent, Key: "dev-1:3", Cwd: v.cwd, Anchor: btwAnchor{Path: "app.go", Kind: "mark"}, Created: 3, State: "running"},
 	}})
 	file := filepath.Join(filepath.Dir(v.s.cfg.auditFile), "btw.json")
 	os.WriteFile(file, raw, 0o600)
+	var orphan *exec.Cmd // Linux: a turn that outlived the panel (its own process group) is killed, not resumed under
+	if _, err := os.Stat("/proc/self/environ"); err == nil {
+		orphan = exec.Command("sleep", "30")
+		orphan.Env = append(os.Environ(), "CP_BTW_THREAD="+run)
+		if err := orphan.Start(); err != nil { // Start returns once sleep has exec'd: /proc shows its own environment
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { orphan.Process.Kill() })
+	}
 	b := btwNewStore(v.s) // the panel starting again
+	if orphan != nil {
+		done := make(chan error, 1)
+		go func() { done <- orphan.Wait() }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Fatal("the orphaned turn exited by itself")
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("the orphaned turn is still running")
+		}
+	}
 	if th, _ := b.snap(run); th.State != "failed" || !strings.Contains(th.Error, "restarted") {
 		t.Fatalf("running thread after a restart: %+v", th)
 	}
@@ -410,20 +479,36 @@ func TestBtwRestartMarksFailed(t *testing.T) {
 	if saved, _ := os.ReadFile(file); !strings.Contains(string(saved), `"state":"failed"`) {
 		t.Fatalf("not saved: %s", saved)
 	}
-	writeFile(t, filepath.Join(v.s.term.tr.root, "-proj", run+".jsonl"), "") // its fork happened before the restart
-	rec := httptest.NewRecorder()
-	b.reply(rec, httptest.NewRequest("POST", "/api/btw/reply", strings.NewReader(`{"id":"`+run+`","text":"go on"}`)))
-	if rec.Code != 200 {
-		t.Fatalf("reply = %d %s", rec.Code, rec.Body)
+	for _, id := range []string{run, run2} { // their forks happened before the restart
+		writeFile(t, filepath.Join(v.s.term.tr.root, "-proj", id+".jsonl"), "")
 	}
-	for i := 0; i < 500; i++ {
-		if th, _ := b.snap(run); th.State != "running" {
-			break
+	// a reply resumes one; Retry resumes the other, though its prompt went with the restart
+	for _, body := range []string{`{"id":"` + run + `","text":"go on"}`, `{"id":"` + run2 + `","retry":true}`} {
+		rec := httptest.NewRecorder()
+		b.reply(rec, httptest.NewRequest("POST", "/api/btw/reply", strings.NewReader(body)))
+		if rec.Code != 200 {
+			t.Fatalf("%s = %d %s", body, rec.Code, rec.Body)
 		}
-		time.Sleep(10 * time.Millisecond)
 	}
-	if c := v.fake.calls; len(c) != 1 || slices.Contains(c[0].args, "--fork-session") || !slices.Contains(c[0].args, run) {
-		t.Fatalf("the reply should resume the thread: %+v", c)
+	v.fake.waitCalls(t, 2)
+	for _, id := range []string{run, run2} {
+		for i := 0; i < 500; i++ {
+			if th, _ := b.snap(id); th.State != "running" {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	want := map[string]string{run: "go on", run2: btwCarryOn}
+	for _, c := range v.fake.calls {
+		id := c.args[slices.Index(c.args, "--resume")+1]
+		if slices.Contains(c.args, "--fork-session") || c.stdin != want[id] {
+			t.Fatalf("should resume %s with %q: %q on stdin %q", id, want[id], c.args, c.stdin)
+		}
+		delete(want, id)
+	}
+	if len(want) != 0 {
+		t.Fatalf("not resumed: %v", want)
 	}
 }
 

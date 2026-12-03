@@ -7,9 +7,10 @@
 //                                             comment on anchor; Enter starts the thread
 //   BTW.start(anchor, text, ctx) → thread     POST /api/btw
 //   BTW.list(path) → [thread]                 GET /api/btw/list, newest first
-// ctx is the chat's ({key, session, pane, send(text)}); without one, the open drawer's.
+// ctx is the chat's ({key, session, pane, send(text)}); without one, the open drawer's, frozen when the popover
+// opens. The popover closes when that drawer closes, shows another pane, or the PIN screen comes up.
 {
-  let P = null; // the open popover: { el, id, thread, items, anchor, ctx, at, pending, timer, tick, sig }
+  let P = null; // the open popover: { el, id, thread, items, anchor, ctx, at, pending, timer, tick, sig, dkey }
 
   // a client id per POST (btw.go's btwIDRe): a retried request is then done once
   const cid = () => Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
@@ -25,11 +26,21 @@
     try { return await once(); } catch (e) { if (e instanceof TypeError) return once(); throw e; }
   }
 
-  // the drawer's chat, when the caller gave no ctx
-  const drawerCtx = () => (typeof D === 'object' && D.key ? {
-    chat: 'claude', key: D.key, session: D.session, pane: D.pane,
-    send: (t) => { queueSend(D.key, D.session, D.pane, t, []); renderBody(true); },
-  } : {});
+  // the drawer's chat, when the caller gave no ctx: the registry's ctx when it is on the page (open, focus, cwd and
+  // side, for components in a reply), with the pane frozen now, so a send never lands in a pane opened later
+  function drawerCtx() {
+    if (typeof D !== 'object' || !D.key) return {};
+    const { key, session, pane } = D;
+    return { chat: 'claude', ...window.CPC?.claudeCtx?.(), key, session, pane,
+      send: (t) => { queueSend(key, session, pane, t, []); renderBody(true); } };
+  }
+
+  // gone: the drawer the popover opened over has closed or shows another pane, or the PIN screen is up
+  const gone = () => !!document.getElementById('app')?.hidden || (typeof D === 'object' && D.key !== P.dkey);
+
+  // canSend: Send to main chat goes to the thread's own pane only (a thread opened by id over another pane's chat must
+  // not post there)
+  const canSend = () => !!(P.thread && P.ctx.send && (!P.ctx.key || P.ctx.key === P.thread.key));
 
   // where: the anchor as one line: path:L3-8, or the path and the quote
   function where(a) {
@@ -105,7 +116,7 @@
       `<div class="btw-conv"></div><div class="btw-status"></div>` +
       `<textarea class="btw-in" rows="2" placeholder="${live ? 'Reply' : 'Comment'}… (Enter sends, Shift+Enter: new line)"></textarea>` +
       `<div class="btw-acts"><button class="btn btw-resolve" type="button"${live ? '' : ' disabled'}>Resolve</button>` +
-      `<button class="btn btw-main" type="button"${live && P.ctx.send ? '' : ' disabled'}>Send to main chat</button></div>`;
+      `<button class="btn btw-main" type="button"${canSend() ? '' : ' disabled'}>Send to main chat</button></div>`;
     const nb = P.el.querySelector('.btw-in'); // a repaint keeps what was being typed
     nb.value = draft;
     if (typing) nb.focus({ preventScroll: true });
@@ -121,7 +132,7 @@
     let y = r.bottom + m;
     if (y + h > innerHeight - m) y = r.top - h - m >= m ? r.top - h - m : innerHeight - h - m;
     P.el.style.left = `${Math.round(Math.min(Math.max(m, r.left), innerWidth - w - m))}px`;
-    P.el.style.top = `${Math.round(Math.max(m, y))}px`;
+    P.el.style.top = `${Math.round(Math.max(m, Math.min(y, innerHeight - h - m)))}px`; // an anchor below the view too
   }
 
   // poll reads the thread: every 1.5 s while a turn runs, every 10 s otherwise, only while the popover is open
@@ -176,6 +187,8 @@
 
   // sendMain hands the thread to the main chat: the comment and the latest reply, as the owner's message
   function sendMain() {
+    if (gone()) return close();
+    if (!canSend()) return;
     const first = P.items.find((it) => it.k === 'user')?.text || '';
     const last = P.thread?.last || [...P.items].reverse().find((it) => it.k === 'text')?.text || '';
     P.ctx.send(`From a side thread on ${where(P.anchor)}:\n\n> ${first.replace(/\n/g, '\n> ')}\n\n${last}`);
@@ -197,9 +210,11 @@
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', 'Side thread');
     document.body.append(el);
+    const dkey = typeof D === 'object' ? D.key : null;
+    const base = !ctx?.key || ctx.key === dkey ? drawerCtx() : {}; // another pane's ctx never borrows the drawer's send
     P = { el, id: id || thread?.id || '', thread: thread || null, items: [], anchor: thread?.anchor || anchor || null,
-      ctx: { ...drawerCtx(), ...ctx }, at, pending: '', err: '', sig: '' };
-    P.tick = setInterval(() => { if (P?.thread?.state === 'running') paintStatus(); }, 1000);
+      ctx: { ...base, ...ctx }, at, pending: '', err: '', sig: '', dkey };
+    P.tick = setInterval(() => { if (gone()) close(); else if (P.thread?.state === 'running') paintStatus(); }, 1000);
     el.addEventListener('click', async (e) => {
       const b = e.target.closest('button');
       if (!b || !P) return;

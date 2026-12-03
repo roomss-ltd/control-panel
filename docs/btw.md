@@ -19,7 +19,9 @@ or fill its history.
   push. End with one line: what you decided or changed.`, then the owner's comment. The popover shows the comment
   without this preamble.
 - **One turn at a time per thread.** Replies sent while a turn runs wait, and go together as the next turn. At most
-  two turns run at once across all threads; a third waits for a free slot. A turn stops after 15 minutes.
+  two turns run at once across all threads; a third waits for a free slot. A turn stops after 15 minutes. Resolving
+  a thread while its turn runs lets the turn finish; a reply sent after that waits for it too, and reopens the
+  thread.
 - **The main session learns what its threads did** without seeing their messages. After every turn the panel
   rewrites the thread's section of a digest, `<state>/btw/<main session id>.md`: the comment, the last reply (up to
   600 characters), and the files the thread edited. On the main session's next prompt, Claude Code runs the
@@ -76,6 +78,9 @@ anchor, the conversation, the status ("working… 0:12", or the error with **Ret
 Shift+Enter adds a new line), **Resolve**, **Send to main chat** (the comment and the last reply, sent through
 `ctx.send`) and a close button. Without an id it is a new comment on `anchor`, and Enter starts the thread. It polls
 the thread every 1.5 s while a turn runs and every 10 s otherwise, only while it is open.
+Without a `ctx`, it uses the open drawer's chat (built on `CPC.claudeCtx()` when the registry is on the page), fixed
+when the popover opens. The popover closes when that drawer closes or switches to another pane, and when the PIN
+screen comes up. **Send to main chat** only posts to the thread's own pane.
 `BTW.start(anchor, text, ctx)` and `BTW.list(path)` are the same calls without the popover.
 
 ## Limits
@@ -87,7 +92,14 @@ the thread every 1.5 s while a turn runs and every 10 s otherwise, only while it
 - **A thread and the main session can write the same file** and overwrite each other's work. Nothing locks files.
 - **With a plain `claude` as `CP_CLAUDE_CMD`** (no skip-permissions flag), `-p` turns cannot ask for permission, so a
   thread can answer but cannot edit files.
-- **A restart of the panel marks a running turn failed.** The next reply resumes the thread. Retry knows the failed
-  prompt only until the panel restarts.
+- **A restart of the panel marks a running turn failed.** The next reply resumes the thread. Retry resends the
+  failed prompt; after a restart that prompt is gone, so Retry asks the thread to carry on from where it stopped
+  (when its fork was never written, Retry answers 409: write a reply instead).
+- **A turn can outlive the panel.** It runs in its own process group, so a panel stopped on its own (`nohup`, a plain
+  `kill`) leaves it running. On Linux the panel kills it at the next start, before it marks the thread failed: a
+  turn's processes carry `CP_BTW_THREAD=<thread id>` in their environment. Elsewhere it is not killed, and a reply
+  could resume the session while the old turn still writes its transcript.
+- **A digest can be delivered twice.** If the hook claims the digest while the panel is rewriting it, the claimed
+  sections are written back and come again on the next prompt. Nothing is lost.
 - **J.A.R.V.I.S is not covered.** Hermes has no verified fork mechanism, so comments in J.A.R.V.I.S still go to its
   Main conversation.

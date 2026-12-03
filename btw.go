@@ -46,6 +46,8 @@ const (
 	btwMaxText  = 64 << 10         // a comment or reply (it goes on stdin, not argv)
 	btwPreTail  = "End with one line: what you decided or changed."
 	btwDigestTo = 600 // characters of the last reply a digest carries
+	// btwCarryOn is Retry's prompt when the failed one is gone (a restart): the fork already holds the question.
+	btwCarryOn = "Your last turn did not finish. Carry on from where you stopped."
 )
 
 // btwAnchor is what a thread is about: a mark on a page, lines of a file, or a quoted passage.
@@ -84,8 +86,9 @@ type btwStore struct {
 	sem   chan struct{}
 	mu    sync.Mutex
 	th    map[string]*btwThread
+	busy  map[string]bool     // threads a run() owns, until it exits; apart from State, which Resolve may change mid-turn
 	queue map[string][]string // replies sent while a turn runs: they go together as the next turn
-	retry map[string]string   // the prompt of a turn that failed, for Retry (lost on restart: reply instead)
+	retry map[string]string   // the prompt of a turn that failed, for Retry (lost on restart: Retry carries on)
 	seen  map[string]string   // clientId → thread id
 }
 
@@ -113,22 +116,24 @@ func btwFor(s *server) *btwStore {
 	return b.(*btwStore)
 }
 
-// btwNewStore loads btw.json beside the audit log. A turn that was running when the panel stopped is marked failed:
-// its process is gone with the panel's or no longer reports, and the next reply resumes the thread.
+// btwNewStore loads btw.json beside the audit log. A turn that was running when the panel stopped is killed if it
+// outlived the panel and marked failed, and the next reply (or Retry) resumes the thread.
 func btwNewStore(s *server) *btwStore {
 	state := filepath.Dir(s.cfg.auditFile)
 	b := &btwStore{s: s, file: filepath.Join(state, "btw.json"), dir: filepath.Join(state, "btw"), sem: make(chan struct{}, btwMaxRun),
-		th: map[string]*btwThread{}, queue: map[string][]string{}, retry: map[string]string{}, seen: map[string]string{}}
+		th: map[string]*btwThread{}, busy: map[string]bool{}, queue: map[string][]string{}, retry: map[string]string{}, seen: map[string]string{}}
 	var f struct{ Threads []*btwThread }
 	if raw, err := os.ReadFile(b.file); err == nil && json.Unmarshal(raw, &f) == nil {
-		dirty := false
+		var orphans []string
 		for _, t := range f.Threads {
 			if t.State == "running" {
-				t.State, t.Error, dirty = "failed", "the panel restarted during this turn: reply to carry on", true
+				t.State, t.Error = "failed", "the panel restarted during this turn: reply to carry on"
+				orphans = append(orphans, t.ID)
 			}
 			b.th[t.ID] = t
 		}
-		if dirty {
+		if len(orphans) > 0 {
+			btwKillOrphans(orphans)
 			b.save()
 		}
 	}
@@ -138,6 +143,32 @@ func btwNewStore(s *server) *btwStore {
 		s.tokens.mu.Unlock()
 	}
 	return b
+}
+
+// btwKillOrphans kills what is left of the turns that were running when the panel stopped. A turn runs in its own
+// process group, so a panel stopped on its own (nohup, a plain kill) leaves it running, and the next reply would
+// resume the session while the orphan still writes its transcript. A turn's processes are found by the
+// CP_BTW_THREAD=<id> that btwCmd puts in their environment (children inherit it): an exact mark, the id is a random
+// UUID. Linux only (/proc); elsewhere it does nothing.
+func btwKillOrphans(ids []string) {
+	want := map[string]bool{}
+	for _, id := range ids {
+		want["CP_BTW_THREAD="+id] = true
+	}
+	ents, _ := os.ReadDir("/proc")
+	for _, e := range ents {
+		pid, err := strconv.Atoi(e.Name())
+		if err != nil || pid == os.Getpid() {
+			continue
+		}
+		env, _ := os.ReadFile("/proc/" + e.Name() + "/environ")
+		for _, kv := range strings.Split(string(env), "\x00") {
+			if want[kv] {
+				syscall.Kill(pid, syscall.SIGKILL)
+				break
+			}
+		}
+	}
 }
 
 // save writes btw.json; the caller holds b.mu (or is the only user, at load).
@@ -249,7 +280,8 @@ func btwParse(out []byte) (btwResult, bool) {
 	return r, false
 }
 
-// run plays turns on a thread until its queue is empty. The caller has marked it running.
+// run plays turns on a thread until its queue is empty. The caller has marked it running and busy; run clears busy
+// as it exits, so a reply never starts a second run on the thread, whatever Resolve did to State meanwhile.
 func (b *btwStore) run(id, prompt string) {
 	for prompt != "" {
 		b.sem <- struct{}{}
@@ -282,6 +314,9 @@ func (b *btwStore) run(id, prompt string) {
 			} else if th.State == "running" { // a thread resolved meanwhile stays resolved
 				th.State = "idle"
 			}
+		}
+		if next == "" {
+			delete(b.busy, id)
 		}
 		b.digest(*th, its) // before anyone can see the turn ended: a thread that says idle has its digest out
 		b.save()
@@ -351,6 +386,7 @@ func (b *btwStore) start(w http.ResponseWriter, r *http.Request) {
 		Model: p.Agent.Model, Anchor: a, Created: now, Updated: now, State: "running"}
 	b.mu.Lock()
 	b.th[t.ID] = t
+	b.busy[t.ID] = true
 	if req.ClientID != "" {
 		b.remember(req.ClientID, t.ID)
 	}
@@ -386,6 +422,7 @@ func (b *btwStore) reply(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"thread": t})
 		return
 	}
+	forked := req.Retry && b.s.term.tr.path(req.ID) != "" // a Retry with its prompt lost can still carry on
 	b.mu.Lock()
 	t, ok := b.th[req.ID]
 	if !ok {
@@ -395,21 +432,26 @@ func (b *btwStore) reply(w http.ResponseWriter, r *http.Request) {
 	}
 	text, start := req.Text, false
 	if req.Retry {
-		if text = b.retry[req.ID]; text == "" || t.State != "failed" {
+		if text = b.retry[req.ID]; text == "" && forked {
+			text = btwCarryOn
+		}
+		if text == "" || t.State != "failed" {
 			b.mu.Unlock()
 			writeJSON(w, 409, map[string]any{"error": "nothing to retry: write a reply instead"})
 			return
 		}
 		delete(b.retry, req.ID)
 	}
-	if t.State == "running" {
+	if b.busy[t.ID] {
 		b.queue[t.ID] = append(b.queue[t.ID], text)
+		t.State, t.Error = "running", "" // a reply reopens a thread resolved during the turn
 	} else {
 		if p := b.retry[t.ID]; p != "" { // a reply after a failure carries what the failed turn was asked
 			text = p + "\n\n" + text
 			delete(b.retry, t.ID)
 		}
 		t.State, t.Error, t.Updated, start = "running", "", time.Now().UnixMilli(), true
+		b.busy[t.ID] = true
 	}
 	if req.ClientID != "" {
 		b.remember(req.ClientID, t.ID)
@@ -424,7 +466,8 @@ func (b *btwStore) reply(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"thread": snap})
 }
 
-// resolve serves POST /api/btw/resolve: the owner is done with the thread (a reply reopens it).
+// resolve serves POST /api/btw/resolve: the owner is done with the thread (a reply reopens it). A turn still running
+// carries on and keeps its run: only State changes.
 func (b *btwStore) resolve(w http.ResponseWriter, r *http.Request) {
 	var req struct{ ID string }
 	if err := readJSON(r, &req); err != nil {
@@ -587,6 +630,9 @@ func (b *btwStore) digest(t btwThread, its []ChatItem) {
 	}
 	os.MkdirAll(b.dir, 0o700)
 	path := filepath.Join(b.dir, t.Parent+".md")
+	// ponytail: read-modify-write against btw-hook's rename. If the hook claims the file between this read and the
+	// write, the sections it just delivered are written back and delivered once more on the next prompt (a duplicate,
+	// nothing lost). One file per thread, claimed by the hook as a set, would close it.
 	old, _ := os.ReadFile(path)
 	writeFileAtomic(path, []byte(btwSetSection(string(old), t.ID, sec.String())), 0o600)
 }
