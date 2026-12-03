@@ -45,6 +45,12 @@ func startReaped(t *testing.T, name string, args ...string) *exec.Cmd {
 	return cmd
 }
 
+// procAlive reports whether pid is a live process (not a zombie or already dead).
+func procAlive(pid int) bool {
+	st, ok := procStartOf(pid)
+	return ok && st.State != "Z" && st.State != "X"
+}
+
 func waitGone(t *testing.T, pid int) {
 	t.Helper()
 	for i := 0; i < 40; i++ {

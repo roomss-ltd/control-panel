@@ -471,18 +471,6 @@ func (c *prCards) get(p TPane, build func(TPane) map[string]any) map[string]any 
 	return mapWith(e.body, "stale", true)
 }
 
-// peek: get without building on a request: an agent never seen gets its card made in the background, nil now
-func (c *prCards) peek(p TPane, build func(TPane) map[string]any) map[string]any {
-	c.mu.Lock()
-	_, ok := c.m[p.Agent.sid]
-	c.mu.Unlock()
-	if !ok {
-		c.warm(p, build)
-		return nil
-	}
-	return c.get(p, build)
-}
-
 // warm makes an agent's card in the background, one agent at a time per agent.
 func (c *prCards) warm(p TPane, build func(TPane) map[string]any) {
 	sid := p.Agent.sid

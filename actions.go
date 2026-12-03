@@ -17,12 +17,6 @@ type actor struct{}
 // itoa formats n in decimal.
 func itoa(n int) string { return strconv.Itoa(n) }
 
-// procAlive reports whether pid is a live process (not a zombie or already dead).
-func procAlive(pid int) bool {
-	st, ok := procStartOf(pid)
-	return ok && st.State != "Z" && st.State != "X"
-}
-
 // tgid returns the thread-group id (the process id) that pid belongs to, or -1 if it can't be read.
 func tgid(pid int) int {
 	b, _ := os.ReadFile("/proc/" + itoa(pid) + "/status")
