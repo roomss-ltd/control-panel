@@ -583,7 +583,7 @@ func TestFsTimingKeepsALineAnOpen(t *testing.T) {
 }
 
 // What a page never brings in: a link named like a picture (it could stand for any file beside it), anything under a
-// hidden folder, and, for a page at the top of home (a Files root), nothing at all.
+// hidden folder, and, for a page at the top of home (a Files root), anything but the files right beside it.
 func TestFsRawPageInliningRefusesLinksHiddenAndRoots(t *testing.T) {
 	f := newFsEnv(t)
 	png := "\x89PNG\r\n\x1a\n0123"
@@ -594,9 +594,13 @@ func TestFsRawPageInliningRefusesLinksHiddenAndRoots(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeFile(t, filepath.Join(f.home, "top.png"), png)
+	writeFile(t, filepath.Join(f.home, ".dot.png"), png)
+	if err := os.Symlink(filepath.Join(f.home, "out", "notes.txt"), filepath.Join(f.home, "link.png")); err != nil {
+		t.Fatal(err)
+	}
 	page := `<img src="x.png"><img src=".hidden/a.png"><img src="ok.png">`
 	writeFile(t, filepath.Join(f.home, "out", "page.html"), page)
-	writeFile(t, filepath.Join(f.home, "page.html"), `<img src="top.png">`)
+	writeFile(t, filepath.Join(f.home, "page.html"), `<img src="top.png"><img src="`+f.home+`/top.png"><img src="out/ok.png"><img src=".dot.png"><img src="link.png"><img src="../x.png">`)
 	get := func(path string) string {
 		h := f.authed(f.tok)
 		h["Sec-Fetch-Dest"] = "iframe"
@@ -608,7 +612,8 @@ func TestFsRawPageInliningRefusesLinksHiddenAndRoots(t *testing.T) {
 	if !strings.HasPrefix(got, `<img src="x.png"><img src=".hidden/a.png"><img src="data:image/png;base64,`) || strings.Contains(got, base64.StdEncoding.EncodeToString([]byte("secret"))) {
 		t.Errorf("served %q", got)
 	}
-	if got := get(f.home + "/page.html"); got != `<img src="top.png">` {
-		t.Errorf("a page at the top of home inlined: %q", got)
+	data := `"data:image/png;base64,` + base64.StdEncoding.EncodeToString([]byte(png)) + `"`
+	if got, want := get(f.home+"/page.html"), `<img src=`+data+`><img src=`+data+`><img src="out/ok.png"><img src=".dot.png"><img src="link.png"><img src="../x.png">`; got != want {
+		t.Errorf("a page at the top of home: served\n%s\nwant (beside it only: no folder, dotfile or link)\n%s", got, want)
 	}
 }

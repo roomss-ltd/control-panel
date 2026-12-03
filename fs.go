@@ -376,16 +376,18 @@ var (
 
 // fsInlineAssets puts the pictures, audio, video, fonts and stylesheets a page names by a path (relative to dir, its
 // folder, or absolute) into the page as data: URLs, which its sandbox CSP allows. A path-style route would not do:
-// the sandboxed page has an opaque origin and sends no cookie. Only files in the page's own folder or below, of
-// those types, up to 2 MB each and 32 MB in all: a page from anywhere can read no secrets, nor anything beside it
-// that is not a picture, a sound or a style. ponytail: srcset, and url() inside an inlined stylesheet, still lead
-// nowhere; resolve those too if pages need them.
+// the sandboxed page has an opaque origin and sends no cookie. Only files in the page's own folder or below (for a
+// page at the top of a Files root, only the files right beside it), of those types, up to 2 MB each and 32 MB in all:
+// a page from anywhere can read no secrets, nor anything beside it that is not a picture, a sound or a style.
+// ponytail: srcset, and url() inside an inlined stylesheet, still lead nowhere; resolve those too if pages need them.
 func (s *server) fsInlineAssets(page []byte, dir string) []byte {
-	// a page at the top of a Files root (home, /tmp) or at / would reach every picture and style in it: nothing comes
-	// in. The sandbox still lets a page's script load https: URLs, so what comes in is all it could ever send out.
-	if dir == "/" || slices.Contains(s.fsx.roots, dir) {
+	// a page at the top of a Files root (home, /tmp) would reach every picture and style under it (~/Pictures, another
+	// agent's /tmp folder): it gets only the files named right beside it. At / nothing comes in. The sandbox still lets
+	// a page's script load https: URLs, so what comes in is all it could ever send out.
+	if dir == "/" {
 		return page
 	}
+	atRoot := slices.Contains(s.fsx.roots, dir)
 	left := int64(32 << 20)
 	inline := func(v string) string {
 		u, err := url.Parse(html.UnescapeString(v))
@@ -399,7 +401,7 @@ func (s *server) fsInlineAssets(page []byte, dir string) []byte {
 		p = filepath.Clean(p)
 		// only the page's folder and below, and no hidden file or folder on the way (.git, .ssh, .env ...)
 		rel, err := filepath.Rel(dir, p)
-		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") || atRoot && strings.Contains(rel, "/") {
 			return ""
 		}
 		for _, part := range strings.Split(rel, "/") {
