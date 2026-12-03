@@ -11,10 +11,11 @@
   // its .. resolved so the card shows the folder that is read (~/tmp/x/../../etc/ is ~/etc/)
   const norm = (p) => p.split('/').reduce((o, s) => (s === '..' && o.length > 1 && o.at(-1) !== '..' ? o.pop() : s !== '.' && o.push(s), o), []).join('/');
   const abs = (p, ctx) => norm(window.CPC?.abs ? CPC.abs(p, ctx) : p.startsWith('/') || p.startsWith('~') ? p : (ctx?.cwd ? ctx.cwd + '/' : '') + p);
+  const rel = (p) => !/^[/~]/.test(p); // still relative after abs(): a chat with no repository
   const filesOf = (data) => [...(data.path ? [data] : []), ...(data.files || [])];
 
   function card(f, ctx) {
-    const p = abs(f.path, ctx), name = p.split('/').pop(), k = kindOf(p), raw = fmRaw(p);
+    const p = abs(f.path, ctx), name = p.split('/').pop(), k = rel(p) ? '' : kindOf(p), raw = fmRaw(p);
     const media = k === 'audio' ? `<audio controls preload="metadata" src="${raw}"></audio>`
       : k === 'video' ? `<video controls preload="metadata" src="${raw}"></video>` : '';
     return `<div class="cpf" data-path="${esc(p)}"><div class="cpf-r"><span class="cpf-th">${fxBadge(name)}</span>` +
@@ -26,6 +27,11 @@
   }
   async function meta(c) { // size, age, and a picture's thumbnail, once the file is known to exist
     const p = c.dataset.path;
+    if (rel(p)) { // J.A.R.V.I.S has no repository to find a relative path in: the panel would answer 400
+      c.classList.add('gone');
+      $('.cpf-sz', c).textContent = 'not an absolute path';
+      return;
+    }
     const r = await fetch(fmRaw(p), { method: 'HEAD', credentials: 'same-origin' }).catch(() => null);
     if (!r?.ok) {
       c.classList.add('gone');
@@ -38,8 +44,14 @@
     if (kindOf(p) === 'img') $('.cpf-th', c).innerHTML = `<img src="${esc(fmPic({ path: p, size, mtime }, 96, 96, true))}" alt="" loading="lazy">`;
   }
 
+  const list = (data, ctx) => `<div class="cpf-list">${filesOf(data).map((f) => card(f, ctx)).join('')}</div>`;
   (window.CPC_PARTS ||= []).push(['file', {
-    render: (data, ctx) => `<div class="cpf-list">${filesOf(data).map((f) => card(f, ctx)).join('')}</div>`,
-    mount(el) { for (const c of el.querySelectorAll('.cpf[data-path]')) meta(c); },
+    render: list,
+    // the md stage's ctx has no repository (a Claude chat's text is drawn before its pane is known): a relative path
+    // is resolved here, with the chat's own ctx, and the cards drawn again
+    mount(el, data, ctx) {
+      el.querySelector('.cpf-list')?.replaceWith(document.createRange().createContextualFragment(list(data, ctx)));
+      for (const c of el.querySelectorAll('.cpf[data-path]')) meta(c);
+    },
   }]);
 }

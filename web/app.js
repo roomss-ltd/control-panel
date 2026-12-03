@@ -1596,16 +1596,21 @@ function chatHTML(p, c = D) {
     if (t.user >= 0) h += userMsg(items[t.user], fresh(t.user));
     if (t.work.length) {
       const live = (working && n >= openFrom) || (last && t.final < 0); // the turn in progress stays open, as a live trace
-      const body = workHTML(t.work, changed, live ? CHUNK : '');
+      // a finished turn's messages that carry a component (```cp:…) stay out of the fold, after it: what it drew is
+      // meant to be seen
+      const shown = live ? [] : t.work.filter((i) => items[i].k === 'text' && /^`{3,}cp:/m.test(items[i].text || ''));
+      const work = shown.length ? t.work.filter((i) => !shown.includes(i)) : t.work;
+      const body = workHTML(work, changed, live ? CHUNK : '');
       if (live) h += CHUNK + body;
       else { // a finished turn folds its work away under one line, as in Codex
-        const nt = t.work.filter((i) => items[i].k === 'tool').length;
-        const nm = t.work.filter((i) => items[i].k === 'text').length;
+        const nt = work.filter((i) => items[i].k === 'tool').length;
+        const nm = work.filter((i) => items[i].k === 'text').length;
         const id = 'turn-' + (t.work.map((i) => items[i].id).find(Boolean) || t.work[0]);
         const took = t.worked >= 0 ? items[t.worked].text : '';
         const label = [nt && plural(nt, 'tool call'), nm && plural(nm, 'message')].filter(Boolean).join(', ');
         h += `<details class="fold"${opened(id)} data-id="${esc(id)}"><summary>${ic('angle-right')}<span>${esc(label || took || 'Thought')}</span>` +
           `${label && took ? `<span class="faint">· ${esc(took)}</span>` : ''}</summary><div class="fold-b">${body}</div></details>`;
+        for (const i of shown) h += textMsg(items[i], i, fresh(i));
       }
     }
     if (t.final >= 0) h += textMsg(items[t.final], t.final, fresh(t.final));
