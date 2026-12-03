@@ -72,7 +72,7 @@ type btwThread struct {
 	Key     string    `json:"key"`    // the pane, session:pane
 	Cwd     string    `json:"cwd"`    // where the main Claude started: a resume has to run there
 	Model   string    `json:"model,omitempty"`
-	Perms   []string  `json:"perms"` // the pane's own permission flags (btwPermFlags); null: unknown, CP_CLAUDE_CMD's stand
+	Perms   []string  `json:"perms"` // the pane's own permission flags (btwPermFlags); null: unknown, none until a reply reads the pane
 	Anchor  btwAnchor `json:"anchor"`
 	Created int64     `json:"created"` // unix ms
 	Updated int64     `json:"updated"` // unix ms; while running, when the turn started
@@ -254,11 +254,8 @@ func btwOwner(id string) string { return "\n\nThe owner's comment (side thread "
 // later turns resume the thread. Nothing that changes the system prompt or the tool list is added (it would break
 // the cache).
 func btwArgs(t btwThread, forked bool) []string {
-	args := strings.Fields(claudeCmd)
-	if t.Perms != nil {
-		args, _ = btwSplitPerms(args)
-		args = append(args, t.Perms...)
-	}
+	args, _ := btwSplitPerms(strings.Fields(claudeCmd)) // flags unknown (nil): none, never CP_CLAUDE_CMD's
+	args = append(args, t.Perms...)
 	args = append(args, "-p", "--resume")
 	if forked {
 		args = append(args, t.ID)
@@ -302,6 +299,17 @@ func btwPermFlags(pid int) []string {
 	}
 	_, perms := btwSplitPerms(strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00"))
 	return perms
+}
+
+// panePerms are the permission flags of thread t's pane (btwPermFlags) while it still runs t's main session; else nil.
+func (b *btwStore) panePerms(t btwThread) []string {
+	sess, pane, _ := strings.Cut(t.Key, ":")
+	n, err := strconv.Atoi(pane)
+	p, ok := b.s.term.pane(sess, n)
+	if err != nil || !ok || p.Agent == nil || p.Agent.sid != t.Parent {
+		return nil
+	}
+	return btwPermFlags(p.Agent.PID)
 }
 
 // btwCmd builds one turn's command: argv, never a shell, in the main session's folder, the prompt on stdin.
@@ -351,6 +359,8 @@ func (b *btwStore) run(id, prompt string) {
 		<-b.sem
 		res, ok := btwParse(out)
 		its := b.items(t) // read before the lock; the digest is written with the new state, under it
+		// the fork was written: its transcript holds this first prompt
+		held := !forked && b.s.term.tr.path(id) != ""
 		b.mu.Lock()
 		th := b.th[id]
 		th.Cost += res.Cost
@@ -364,6 +374,9 @@ func (b *btwStore) run(id, prompt string) {
 				msg = "stopped at the $" + btwMaxUSD + " one turn may spend: reply to carry on"
 			}
 			th.State, th.Error = "failed", msg
+			if held { // sent again, the first prompt (its page context too) would ask for the whole job twice
+				prompt = btwCarryOn
+			}
 			b.retry[id] = strings.TrimSpace(prompt + "\n\n" + next) // nothing typed is lost
 			next = ""
 		default:
@@ -498,12 +511,19 @@ func (b *btwStore) reply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	forked := req.Retry && b.s.term.tr.path(req.ID) != "" // a Retry with its prompt lost can still carry on
+	var perms []string
+	if th, ok := b.snap(req.ID); ok && th.Perms == nil { // saved without its pane's flags (an older build): ask the pane
+		perms = b.panePerms(th)
+	}
 	b.mu.Lock()
 	t, ok := b.th[req.ID]
 	if !ok || t.State == "deleted" {
 		b.mu.Unlock()
 		writeJSON(w, 404, map[string]any{"error": "no such thread"})
 		return
+	}
+	if t.Perms == nil && perms != nil {
+		t.Perms = perms
 	}
 	if !b.busy[t.ID] && len(b.busy) >= btwMaxBusy {
 		b.mu.Unlock()
@@ -696,8 +716,8 @@ func (b *btwStore) items(t btwThread) []ChatItem {
 }
 
 // btwSince keeps the items from thread id's own first message (its preamble marks it; failing that, its time) and
-// cuts that message down to the owner's words: what follows btwOwner(id), or (a thread started before the context
-// was split off) btwPreTail.
+// cuts each message that holds btwOwner(id) (the first, and a first prompt sent again) down to the owner's words
+// after it; a first message from before the context was split off is cut after btwPreTail.
 func btwSince(its []ChatItem, id string, created int64) []ChatItem {
 	from := -1
 	for i, it := range its {
@@ -716,10 +736,14 @@ func btwSince(its []ChatItem, id string, created int64) []ChatItem {
 		return out
 	}
 	out = append(out, its[from:]...)
-	if _, rest, ok := strings.Cut(out[0].Text, strings.TrimSpace(btwOwner(id))); ok {
+	owner := strings.TrimSpace(btwOwner(id))
+	if _, rest, ok := strings.Cut(out[0].Text, btwPreTail); ok && !strings.Contains(out[0].Text, owner) {
 		out[0].Text = strings.TrimSpace(rest)
-	} else if _, rest, ok := strings.Cut(out[0].Text, btwPreTail); ok {
-		out[0].Text = strings.TrimSpace(rest)
+	}
+	for i, it := range out { // a first prompt sent again (a reply after a failure) holds the page's context too
+		if _, rest, ok := strings.Cut(it.Text, owner); ok && it.K == "user" {
+			out[i].Text = strings.TrimSpace(rest)
+		}
 	}
 	return out
 }

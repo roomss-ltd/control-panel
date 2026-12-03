@@ -17,7 +17,8 @@ or fill its history.
   `perms`). A thread may do what its main session may: a pane started with skip-permissions gets threads that can
   edit whatever `CP_CLAUDE_CMD` says, and a pane started with a plain `claude` gets threads that cannot. When the argv
   cannot be read (the process is gone, not Linux), no thread starts (409): `CP_CLAUDE_CMD`'s flags could be broader
-  than the pane's. Only threads saved before the flags were kept run with `CP_CLAUDE_CMD` as it is. The panel adds nothing that
+  than the pane's. A thread saved without them (by an older build) takes the pane's at its next reply, while the pane
+  still runs the thread's main session; otherwise its turns run with no permission flags, never `CP_CLAUDE_CMD`'s. The panel adds nothing that
   changes the system prompt or the tool list, because that would break the prompt cache. `--model` is passed only
   once the pane has replied at least once (before that the panel does not know its model).
 - **The first message** says what the thread is about and sets its rules, then gives the context the page sent
@@ -207,10 +208,12 @@ drops the marker.
 - **A pane started without skip-permissions gets threads that cannot edit files.** `-p` turns cannot ask for
   permission, so such a thread can answer but its edits are refused (`--permission-mode acceptEdits` lets them
   edit). A mode switched inside the session (shift+tab) is not in the pane's argv, so threads keep the mode it
-  started with. When the pane's argv cannot be read, `CP_CLAUDE_CMD`'s own flags decide.
+  started with. When the pane's argv cannot be read, no thread starts.
 - **A restart of the panel marks a running turn failed.** The next reply resumes the thread. Retry resends the
   failed prompt; after a restart that prompt is gone, so Retry asks the thread to carry on from where it stopped
-  (when its fork was never written, Retry answers 409: write a reply instead).
+  (when its fork was never written, Retry answers 409: write a reply instead). A first turn that failed once its fork
+  was written (the $10 stop, say) is not sent again either: the fork holds it, page context and all, so Retry or a
+  reply asks it to carry on.
 - **A turn can outlive the panel.** It runs in its own process group, so a panel stopped on its own (`nohup`, a plain
   `kill`) leaves it running. On Linux the panel kills it at the next start, before it marks the thread failed: a
   turn's processes carry `CP_BTW_THREAD=<thread id>` in their environment. Elsewhere it is not killed, and a reply

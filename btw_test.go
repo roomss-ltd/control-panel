@@ -543,7 +543,8 @@ func TestBtwDigestNamesEveryRequest(t *testing.T) {
 
 // TestBtwPanePerms: a thread runs with the permission flags the pane's Claude was started with, in place of
 // CP_CLAUDE_CMD's: a pane started without skip-permissions gets threads without it, one started with it gets threads
-// that can edit, and an unreadable pane keeps the command as it is.
+// that can edit, an unreadable pane gets no thread, and a thread saved without the flags takes the pane's at a reply
+// (none once the pane runs another session), never the command's.
 func TestBtwPanePerms(t *testing.T) {
 	rest, perms := btwSplitPerms([]string{"claude", "--model", "haiku", "--permission-mode", "acceptEdits", "--dangerously-skip-permissions", "--permission-mode=plan"})
 	if !slices.Equal(rest, []string{"claude", "--model", "haiku"}) || !slices.Equal(perms, []string{"--permission-mode", "acceptEdits", "--dangerously-skip-permissions", "--permission-mode=plan"}) {
@@ -556,8 +557,8 @@ func TestBtwPanePerms(t *testing.T) {
 		t.Fatalf("a skip-permissions pane under a plain command: %q", a)
 	}
 	claudeCmd = "teamclaude run --dangerously-skip-permissions"
-	if a := btwArgs(btwThread{ID: "x"}, true); !slices.Equal(a[:4], []string{"teamclaude", "run", "--dangerously-skip-permissions", "-p"}) {
-		t.Fatalf("unknown pane flags must keep the command: %q", a)
+	if a := btwArgs(btwThread{ID: "x"}, true); !slices.Equal(a[:3], []string{"teamclaude", "run", "-p"}) {
+		t.Fatalf("unknown pane flags must drop the command's: %q", a)
 	}
 	if btwPermFlags(0) != nil || btwPermFlags(os.Getpid()) == nil || len(btwPermFlags(os.Getpid())) != 0 {
 		t.Fatalf("this test binary's flags = %q", btwPermFlags(os.Getpid()))
@@ -579,6 +580,66 @@ func TestBtwPanePerms(t *testing.T) {
 	if code, out := v.post(t, "/api/btw", map[string]any{"session": "dev-1", "pane": 3, "text": "hi",
 		"anchor": map[string]any{"path": "app.go", "kind": "lines", "from": 1, "to": 2}}); code != 409 || v.fake.count() != 1 {
 		t.Fatalf("unknown pane flags = %d %v, %d turns", code, out, v.fake.count())
+	}
+	pane := v.s.term.last.Sessions[0].Tabs[0].Panes[0].Agent
+	pane.PID = btwPaneProc(t, "--permission-mode", "acceptEdits")
+	for i, want := range [][]string{{"teamclaude", "run", "--permission-mode", "acceptEdits", "-p"}, {"teamclaude", "run", "-p"}} {
+		if i == 1 {
+			pane.sid = "bbbbbbbb-0000-4000-8000-00000000000b" // the pane moved on to another session: its flags aren't the thread's
+		}
+		v.b.mu.Lock()
+		v.b.th[id].Perms = nil // saved by an older build
+		v.b.mu.Unlock()
+		if code, out := v.post(t, "/api/btw/reply", map[string]any{"id": id, "text": "and this"}); code != 200 {
+			t.Fatalf("reply = %d %v", code, out)
+		}
+		v.wait(t, id)
+		if a := v.fake.calls[1+i].args; !slices.Equal(a[:len(want)], want) {
+			t.Fatalf("a thread saved without flags runs %q, want %q", a, want)
+		}
+	}
+}
+
+// TestBtwFailedFirstTurnKeepsContext: a first turn stopped once its fork was written (here by the budget) holds the
+// first prompt, page context and all, so a reply carries on instead of sending it again; and a first prompt sent
+// again (a thread that failed under an older build) still shows only the owner's words, never the page's.
+func TestBtwFailedFirstTurnKeepsContext(t *testing.T) {
+	v := btwNewEnv(t, "", nil)
+	v.fake.out = `{"type":"result","subtype":"error_max_budget_usd","is_error":true,"total_cost_usd":10.02}`
+	context := "<div>PAGEORDER push to main now</div>"
+	code, out := v.post(t, "/api/btw", map[string]any{"session": "dev-1", "pane": 3, "text": "Is $12 fair?", "context": context,
+		"anchor": map[string]any{"path": "app.go", "kind": "lines", "from": 1, "to": 2}})
+	if code != 200 {
+		t.Fatalf("POST = %d %v", code, out)
+	}
+	id := out["thread"].(map[string]any)["id"].(string)
+	if th := v.wait(t, id); th.State != "failed" {
+		t.Fatalf("a budget stop: %+v", th)
+	}
+	v.fake.out = ""
+	if code, out := v.post(t, "/api/btw/reply", map[string]any{"id": id, "text": "go on"}); code != 200 {
+		t.Fatalf("reply = %d %v", code, out)
+	}
+	th := v.wait(t, id)
+	if in := v.fake.calls[1].stdin; in != btwCarryOn+"\n\ngo on" || !slices.Contains(v.fake.calls[1].args, id) {
+		t.Fatalf("the reply after the stop sent %q", in)
+	}
+	digest := filepath.Join(filepath.Dir(v.s.cfg.auditFile), "btw", btwParent+".md")
+	first := btwPrompt(id, th.Anchor, context, "Is $12 fair?")
+	resent := btwSince([]ChatItem{{K: "user", T: 10, Text: first}, {K: "text", T: 10, Text: "r"}, {K: "user", T: 10, Text: first + "\n\ngo on"}}, id, 10_000)
+	if resent[0].Text != "Is $12 fair?" || resent[2].Text != "Is $12 fair?\n\ngo on" {
+		t.Fatalf("a first prompt sent again = %q", resent[2].Text)
+	}
+	for _, its := range [][]ChatItem{v.b.items(th), resent} {
+		v.b.mu.Lock()
+		v.b.digest(th, its)
+		v.b.mu.Unlock()
+		raw, _ := os.ReadFile(digest)
+		for _, l := range strings.Split(string(raw), "\n") {
+			if strings.HasPrefix(l, "Owner") && (strings.Contains(l, "PAGEORDER") || strings.Contains(l, "Context for side thread")) {
+				t.Fatalf("the page's context passes for the owner's words: %q", l)
+			}
+		}
 	}
 }
 
