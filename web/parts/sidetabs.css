@@ -61,10 +61,11 @@ body.st-min .st-show { display: flex; flex-direction: column; align-items: cente
 body.st-min .st-show:hover { color: var(--text); background: var(--surface-2); }
 body.st-min .st-show span { writing-mode: vertical-rl; font-size: 0.8125rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-height: 70vh; }
 
-/* a phone: the panel takes the screen over the chat (app.css sets --art-w to 100vw), the strip scrolls sideways */
+/* a phone: the panel takes the screen over the chat (app.css sets --art-w to 100vw), the strip scrolls sideways;
+   tucked away (Hide), its strip still pushes the chat, as on a computer, so it covers no Send, Download or jump button */
 @media (max-width: 899px) {
-  body.st-open main { margin-right: 0; }
-  body.st-open .drawer { right: 0; }
+  body.st-open:not(.st-min) main { margin-right: 0; }
+  body.st-open:not(.st-min) .drawer { right: 0; }
   .st { border-left: 0; }
   .st-grip { display: none; }
   .st-tw { max-width: 10rem; }
