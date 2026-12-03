@@ -20,10 +20,11 @@ The eyes say how J.A.R.V.I.S is (`jarvisMood`, read from the page's own state on
 | blocked (the last turn failed) | red, squinting |
 | error (Hermes can't be reached) | red, square; they look at the sidebar row with a count |
 
-With reduced motion the pulse is off. The sparkle icon shows only if the eyes cannot mount. No sidebar mark has a
-tile (`web/parts/chrome.css`): the current page shows by its icon's colour, and in the expanded sidebar by its row's
-background and bold label too. The collapsed sidebar drops that row background, which there would be a box around
-the bare icon or the eyes.
+With reduced motion the pulse is off. The sparkle icon shows only if the eyes cannot mount. No sidebar row has a
+tile or a background in any state, hover included, in the expanded and the collapsed sidebar (`web/parts/chrome.css`):
+the current page shows by its icon's lavender colour and soft glow, and in the expanded sidebar by its bold label
+too. J.A.R.V.I.S's eyes take the same lavender when it is the current page, unless a red mood is showing. The
+footer's "CP" avatar is not a nav icon and keeps its rounded corners.
 
 ## Every chat in the sidebar
 
@@ -38,8 +39,10 @@ in `web/app.js`):
 - a click opens the chat; Shift+click puts it side by side with what is open.
 
 The list comes from the Terminals page's own data (`allPanes`: live on Terminals, otherwise `GET /api/term/list` at
-most every 8 s) and refreshes when the page changes and every 10 s. The expanded sidebar shows all of them and
-scrolls; the collapsed sidebar's hover fan shows 12 and a "+N more" row that opens Terminals.
+most every 8 s). On Terminals it redraws with every live update, so a row's state matches the chat's header; on other
+pages it refreshes when the page changes and every 10 s. The expanded sidebar shows all of them in a list that
+scrolls on its own (`#nav-q-term`), so Browser, Files, the machine's rings and CI stay in view however many chats
+there are; the collapsed sidebar's hover fan shows 12 and a "+N more" row that opens Terminals.
 
 The old per-browser "recent terminals" list is gone. The page removes its two `localStorage` keys, `navRecent`
 and `navThreads`, on load (`web/app.js`).
@@ -57,3 +60,10 @@ height there.
 In the New session dialog, the Start option that runs `CP_CLAUDE_CMD` reads "Claude Multi". Its value (`claude`), the
 saved preference and the command are unchanged; on a box where `CP_CLAUDE_CMD` is a team launcher that is what it
 starts.
+
+## A chat's model picker
+
+The composer's model menu lists Opus 5.5, Fable 5.2, Sonnet 5.5 and Haiku 5.5 and sends Claude Code's own
+`/model <id>`. Claude Code applies it to that chat and also saves it as the default model for new sessions (in
+`~/.claude/settings.json`); the toast says so, as the effort toast does for `/effort`. The pill shows the new model as
+soon as Claude Code answers "Set model to …", without waiting for the next reply (`currentModel` in `web/app.js`).
