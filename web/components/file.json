@@ -1,0 +1,47 @@
+{
+  "name": "file",
+  "title": "Files",
+  "body": "json",
+  "summary": "Files handed to the owner, any type: PDF, Word, Excel, PowerPoint, CSV, Markdown, images, audio, video, code. Each opens in the viewer beside the chat; media plays inline.",
+  "when": [
+    "you produced or found a file the owner should open or download",
+    "you hand over several outputs at once (a report, its spreadsheet, a recording)",
+    "you made audio, video or images the owner should play or look at"
+  ],
+  "avoid": [
+    "an HTML page for review (artifact)",
+    "a span of code (code)"
+  ],
+  "maxBytes": 8192,
+  "schema": {
+    "type": "object",
+    "anyOf": [{"required": ["path"]}, {"required": ["files"]}],
+    "additionalProperties": false,
+    "$defs": {
+      "f": {
+        "type": "object",
+        "required": ["path"],
+        "additionalProperties": false,
+        "properties": {
+          "path": {"type": "string", "minLength": 1, "maxLength": 1024},
+          "title": {"type": "string", "maxLength": 120},
+          "note": {"type": "string", "maxLength": 400}
+        }
+      }
+    },
+    "properties": {
+      "path": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "the file: absolute, ~/..., or relative to the repository"},
+      "title": {"type": "string", "maxLength": 120, "description": "shown instead of the file name"},
+      "note": {"type": "string", "maxLength": 400, "description": "one line on what it is"},
+      "files": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"$ref": "#/$defs/f"}, "description": "several files, one card each"}
+    }
+  },
+  "examples": [
+    {"files": [
+      {"path": "~/reports/q3-summary.pdf", "title": "Q3 summary", "note": "Four pages, the numbers are on page 2."},
+      {"path": "~/reports/q3-figures.xlsx"},
+      {"path": "~/reports/briefing.mp3", "note": "The two-minute spoken version."}
+    ]},
+    {"path": "out/mockup.png", "title": "Settings mock-up"}
+  ]
+}

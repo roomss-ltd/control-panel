@@ -1372,9 +1372,9 @@ func subagentPath(parent, id, tool string) (string, Subagent, error) {
 
 // ---- files a message hands over ----
 
-// docFileRe matches the file names the chat offers to open: documents, images and spreadsheets.
+// docFileRe matches the file names the chat offers to open: documents, images, spreadsheets, slides, audio and video.
 var (
-	docFileRe = regexp.MustCompile(`^[\w@%+=~./-]*[\w@%+=-]\.(?i:html?|md|markdown|pdf|png|jpe?g|gif|webp|svg|csv|tsv|xlsx?|docx?)$`)
+	docFileRe = regexp.MustCompile(`^[\w@%+=~./-]*[\w@%+=-]\.(?i:html?|md|markdown|pdf|png|jpe?g|gif|webp|svg|csv|tsv|xlsx?|docx?|pptx|odt|ods|odp|rtf|mp3|wav|m4a|ogg|flac|mp4|webm|mov)$`)
 )
 
 // mentionedFiles finds the documents a message names (absolute, ~/ or relative to the session's cwd)

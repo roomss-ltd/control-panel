@@ -168,7 +168,7 @@ function fmMount(view) {
   fmResizer($('.fm-rz', root), (x) => { FM.w = Math.max(200, Math.min(x - FM.list.getBoundingClientRect().left + 8, innerWidth * 0.6)); fmLayout(); }, () => { FM.w = Math.round(340 * fmRem()); fmLayout(); });
   fmLayout();
   fmLongPress(root);
-  (async () => {
+  FM.ready = (async () => { // opening a file from elsewhere (fmShow) waits for this: home known, saved tabs back
     await fmLoad('~');
     FM.ncwd = fmAbs(FM.root);
     await fmSetRoot(FM.root, true);
@@ -177,7 +177,7 @@ function fmMount(view) {
       for (const t of g.tabs || []) grp.tabs.push(fmNewTab(t.p, t.d, t.pre));
       if (grp.tabs.length) { grp.on = Math.min(g.on || 0, grp.tabs.length - 1); FM.groups.push(grp); }
     }
-    fmGroups();
+    fmKept(); // and what the chat's viewer handed over before this page was first drawn
   })();
   setInterval(() => { if (S.view === 'files' && !document.hidden) fmRefresh(); }, 10000);
   // the editor is what most files open in: fetched while nothing else happens, so the first one opens at once
@@ -186,6 +186,32 @@ function fmMount(view) {
   addEventListener('focus', () => { if (S.view === 'files') { fmRefresh(); fmCheckDisk(fmActive()); } });
 }
 VIEWS.files = () => '<div id="files" class="fm" data-own></div>';
+// Opens a file on the Files page from elsewhere (the chat's viewer, a link with no chat open), as a pinned tab.
+async function fmShow(path) {
+  if (S.view !== 'files') setView('files');
+  await FM.ready;
+  const p = fmAbs(path);
+  fmReveal(p);
+  fmOpen(p, { pin: true });
+}
+// A tab the chat's viewer drew (viewer.js) that still has unsaved edits as the viewer closes: kept as a pinned tab here,
+// its pane (the editor, its undo history) moved as it stands, never dropped. Before this page is first drawn it waits
+// in FM.kept for fmMount.
+function fmKeep(t) {
+  delete t.onChange;
+  t.el?.remove();
+  t.pre = false;
+  (FM.kept ||= []).push(t);
+  FM.ready?.then(fmKept);
+}
+function fmKept() {
+  for (const t of (FM.kept || []).splice(0)) {
+    if (!FM.groups.length) FM.groups.push({ tabs: [], on: 0 });
+    const g = fmGroup(), i = g.tabs.findIndex((x) => x.path === t.path && !x.dirty); // the same file, unchanged: replaced
+    if (i >= 0) { fmDrop1(g.tabs[i]); g.tabs[i] = t; g.on = i; } else g.on = g.tabs.push(t) - 1;
+  }
+  fmGroups();
+}
 S.data.files = {}; // the view draws its own content: render() only needs it present
 
 function fmLayout() {
@@ -379,7 +405,9 @@ function fmGroups() {
   fmCrumbs();
   fmSave();
 }
-function fmBar(t, el = FM.el.querySelector(`.fm-grp[data-g="${FM.groups.findIndex((g) => g.tabs.includes(t))}"]`)) {
+// A tab viewed outside the Files view (viewer.js: t.onChange) draws its own header instead.
+function fmBar(t, el = FM.el?.querySelector(`.fm-grp[data-g="${FM.groups.findIndex((g) => g.tabs.includes(t))}"]`)) {
+  if (t?.onChange) return t.onChange(t);
   if (!t || !el) return;
   const bar = $('.fm-fbar', el);
   const meta = t.meta || '';
@@ -398,7 +426,7 @@ function fmSetDirty(t, d) {
   if (t.dirty === d) return;
   t.dirty = d;
   if (d) t.pre = false; // an edit keeps the tab
-  fmGroups();
+  if (t.onChange) t.onChange(t); else fmGroups();
 }
 function fmCrumbs() {
   const t = fmActive();
@@ -1314,12 +1342,14 @@ function fmMenu(x, y, items, pick, left) {
 
 // ---- dialogs: the panel's own modal look, one <dialog> reused ----
 function fmDialog(html, setup) {
-  const d = $('.fm-dlg', FM.el);
+  // the Files shell's own dialog while that page is up; else one on the body (the chat's viewer, before or after a
+  // visit to Files: FM.el outlives the page, and showModal throws on a dialog that is out of the document)
+  const d = (FM.el?.isConnected && $('.fm-dlg', FM.el)) || $('body > .fm-dlg') || document.body.appendChild(Object.assign(document.createElement('dialog'), { className: 'modal fm-dlg' }));
   d.innerHTML = `<form method="dialog" class="fm-df">${html}</form>`;
   return new Promise((done) => {
     let val = null;
     const form = $('form', d);
-    form.addEventListener('submit', (e) => { e.preventDefault(); const v = setup?.submit?.(e); if (v === false) return; val = v ?? true; d.close(); });
+    form.addEventListener('submit', (e) => { e.preventDefault(); const v = setup?.submit?.(e, d); if (v === false) return; val = v ?? true; d.close(); });
     d.addEventListener('close', () => done(val), { once: true });
     $('[data-cancel]', d)?.addEventListener('click', () => d.close());
     setup?.init?.(d);
@@ -1334,7 +1364,7 @@ function fmPrompt(title, value, ok, hint = '') {
   return fmDialog(`<div class="modal-h"><h2>${esc(title)}</h2></div><input class="fm-in" type="text" autocomplete="off" spellcheck="false" value="${esc(value)}">${hint ? `<p class="faint fm-hint">${esc(hint)}</p>` : ''}` +
     `<div class="modal-actions"><button type="button" class="btn" data-cancel>Cancel</button><button type="submit" class="btn primary">${esc(ok)}</button></div>`, {
     init: (d) => { const i = $('.fm-in', d); setTimeout(() => { i.focus(); const dot = value.lastIndexOf('.'); i.setSelectionRange(0, dot > 0 ? dot : value.length); }, 0); },
-    submit: () => { const v = $('.fm-dlg .fm-in', FM.el).value.trim(); return v || false; },
+    submit: (e, d) => { const v = $('.fm-in', d).value.trim(); return v || false; },
   });
 }
 
@@ -1353,7 +1383,7 @@ async function fmSend(paths, body = '') { // body: a prepared message (a board's
       $('.fm-note', d).addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) $('form', d).requestSubmit(); });
       setTimeout(() => $('.fm-note', d).focus(), 0);
     },
-    submit: () => $('.fm-dlg .fm-note', FM.el).value.trim() || '',
+    submit: (e, d) => $('.fm-note', d).value.trim() || '',
   });
   if (ok === null) return false;
   const note = typeof ok === 'string' ? ok : '';
@@ -1568,7 +1598,7 @@ async function fmClone() {
       url.addEventListener('input', paint);
       list.addEventListener('click', (e) => { const b = e.target.closest('[data-repo]'); if (b) { url.value = b.dataset.repo; paint(); url.focus(); } });
     },
-    submit: () => { const d = $('.fm-dlg', FM.el); const f = (n) => $(`[name=${n}]`, d).value.trim(); return { url: f('url'), dir: fmAbs(f('into') || '~/repos'), name: f('name'), branch: f('branch'), depth }; },
+    submit: (e, d) => { const f = (n) => $(`[name=${n}]`, d).value.trim(); return { url: f('url'), dir: fmAbs(f('into') || '~/repos'), name: f('name'), branch: f('branch'), depth }; },
   });
   if (!v || v === true) return;
   const box = fmUpBox();

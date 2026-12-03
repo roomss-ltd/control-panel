@@ -1,0 +1,49 @@
+# Files from a chat
+
+An agent's chat can hand over any kind of file: a report as a PDF, a spreadsheet, a slide deck, a recording, a
+video, a picture, a page of Markdown, code. This page says how the panel shows them and which files a chat may
+read.
+
+## Where they show
+
+- **File cards.** A turn that writes a document, or a message that names one that changed in the last six hours,
+  ends with a card per file (`fileCards` in `web/app.js`, `mentionedFiles` in `transcript.go`). Cards cover HTML,
+  Markdown, PDF, images, SVG, CSV and TSV, Excel and OpenDocument sheets, Word, OpenDocument text and RTF,
+  PowerPoint and OpenDocument slides, audio (mp3, wav, m4a, ogg, flac) and video (mp4, webm, mov). The path of an
+  edited file in the chat's work trace opens the same way.
+- **The viewer.** A card opens the file in the chat's preview pane (`window.cpOpenFile`, `web/parts/viewer.js`),
+  with the same viewers as the Files page (`fmView1` in `web/files.js`): pdf.js, docx-preview, SheetJS, the
+  PowerPoint renderer, images (HEIC too), audio and video players, Markdown with a live split, CSV as a table. Text
+  and code open in the code editor (`CODE.open`, `web/parts/code.js`) when it is loaded, otherwise in the Files
+  editor (CodeMirror, with syntax colours and Save). The header has Copy path, Download, Open in Files and close.
+  Esc closes it, and so does switching to another chat.
+- **Unsaved edits are never lost.** Esc, the close button and opening another file in the pane ask first. Any other
+  way out (switching chats, closing the chat, the browser's back, a page in the nav) keeps them: a file the Files
+  editor drew moves to the Files page as a pinned tab, edits and undo history intact ("Unsaved edits to … kept in
+  Files"), and the code editor stays open over the chat until you save or close it.
+- **HTML pages** open beside the chat in the artefact panel (`artSide`), where you can mark them up. In a split-view
+  tile they stay in the pane.
+- **No chat open** (a `file:` link from J.A.R.V.I.S, say): the file opens as a tab on the Files page.
+- **`cp:file`** (`web/components/file.json`, `web/parts/comp-file.js`): a component the agent sends on purpose, one
+  card per file with its type, size, age and an optional note; pictures show a thumbnail, and audio and video play
+  inline. Open goes to the viewer above; Download saves the file. Its size and age come from a `HEAD` of
+  `/api/fs/raw`, so a card for a file that does not exist shows "not found" and the browser's console logs that
+  request's 404 (a known limit: the console line is the browser's, not an error in the page).
+
+## Which files a chat may read: a policy change
+
+Chat cards and the viewer read files through the **Files roots**, your home folder and `/tmp`, with
+`/api/fs/raw` (`fsResolve` in `fs.go`): the same rule as the Files page, which already lets you open, edit and
+download anything there.
+
+Before this, a chat's cards read only **that session's own files** (`/api/pane/file`, `sessionFile` in
+`artifacts.go`): files the session wrote, edited or named in its messages. That rule was narrower than it looked,
+because the Files page could already read the same paths, and it kept the viewer from opening files the agent
+pointed at but did not write. Nothing outside home and `/tmp` is readable, and every request still needs your
+panel session.
+
+`/api/pane/file`, its comments route and `/api/pane/files` (the Documents list) are unchanged: the Documents list
+still lists the session's own files, and the comment relay of an HTML page shown in a split-view tile still keeps
+its comments through `/api/pane/file/comments`.
+
+Downloads are served with `Content-Disposition: attachment` (`/api/fs/raw?…&dl=1`).
