@@ -150,7 +150,7 @@ function aiConvFiles(c) {
   return [...seen.values()].sort((a, b) => b.t - a.t);
 }
 const aiFileRow = (p, t, meta) => { const u = '/api/ai/file?path=' + encodeURIComponent(p); const name = p.split('/').pop();
-  return `<a class="th-file" href="${esc(u)}" target="_blank" rel="noopener">${fxBadge(name)}<span class="th-file-m"><b>${esc(name)}</b><small>${esc(tilde(p).replace(/[^/]*$/, ''))}</small></span>` +
+  return `<a class="th-file" href="${esc(u)}" data-path="${esc(p)}" target="_blank" rel="noopener">${fxBadge(name)}<span class="th-file-m"><b>${esc(name)}</b><small>${esc(tilde(p).replace(/[^/]*$/, ''))}</small></span>` +
     `<span class="th-file-w">${esc(meta)}<small>${aiDay(t)} · ${aiTime(t)}</small></span></a>`; };
 // the Files tab: the last month's files; a search on top
 const AI_FILES_DAYS = 30;
@@ -279,7 +279,7 @@ function aiRender(jump) {
     }
     const key = `${AI.v}:${AI.more}:${AI.loadingMore}:${!!AI.state}:${AI.state?.err || ''}:${!!AI.live}:${Math.floor(now() / 60)}`;
     if (key !== AI.drawn) { // the history only redraws when it changed: its diagrams and charts stay put
-      artKeep(hist, () => { hist.innerHTML = aiHistHTML(AI); });
+      hist.innerHTML = aiHistHTML(AI); // its components come back from the registry's cache, still drawn
       richEnhance(hist);
       AI.drawn = key;
     }
@@ -765,8 +765,6 @@ async function aiGoogle() {
 function aiClick(e) {
   const tb = e.target.closest('[data-aitab]');
   if (tb) return aiTab(tb.dataset.aitab);
-  const ao = e.target.closest('[data-artopen]');
-  if (ao) return artOpen(ao.closest('.art'));
   if (AI.conn && aicClick(e)) return;
   const unq = e.target.closest('[data-aiunq]');
   if (unq) { // Edit: out of the queue, back into the box (after what's there), as ↑ does in a terminal
@@ -804,13 +802,15 @@ function aiClick(e) {
   const rq = e.target.closest('[data-aicopy],[data-aiquote]'); // a reply's Copy or Quote (app.js copy, quoteIntoComposer)
   if (rq) { const k = rq.dataset.aicopy ?? rq.dataset.aiquote, text = AI.items.find((x) => x.k === k)?.text || ''; return rq.dataset.aicopy !== undefined ? copy(text, rq) : quoteIntoComposer(text); }
   if (e.target.closest('details[data-empty] > summary')) return e.preventDefault(); // a call with nothing to show
-  const t = e.target.closest('[data-aiconn],[data-aimore],[data-aiask],[data-aisend],[data-aiopen],[data-aisort]');
+  const fr = e.target.closest('a.th-file[data-path]'); // the Files tab: opened as a file card in an answer opens
+  if (fr && !e.metaKey && !e.ctrlKey && !e.shiftKey) { e.preventDefault(); return CPC.jarvisCtx().open('file:' + fr.dataset.path); }
+  const t = e.target.closest('[data-aiconn],[data-aimore],[data-aiask],[data-aiopen],[data-aisort]');
   if (!t) return;
   if (t.hasAttribute('data-aiconn')) aiConnToggle();
   else if (t.hasAttribute('data-aimore')) aiMore();
-  else if (t.dataset.aiopen) aiGo(t.dataset.aiopen);
-  else if (t.dataset.aisort) richSort(t.closest('th'));
-  else aiSend(t.dataset.aisend ?? t.dataset.aiask).then((ok) => { if (ok && t.dataset.aisend) { t.classList.add('chosen'); for (const b of t.parentElement.querySelectorAll('[data-aisend]')) b.disabled = true; } });
+  else if (t.dataset.aiopen) aiGo(t.dataset.aiopen); // "Change model" under a failed turn
+  else if (t.dataset.aisort) richSort(t.closest('th')); // a markdown table's header (richStyleTables)
+  else aiSend(t.dataset.aiask);
 }
 
 document.addEventListener('change', (e) => { if (e.target.matches('[data-aicmodel]')) aiSetModel(e.target.value); });
@@ -832,36 +832,4 @@ document.addEventListener('visibilitychange', () => {
   if (S.view !== 'ai') return;
   if (document.hidden) aiStop(); else if (!AI.es) aiConnect();
 });
-
-// ---- artifacts: a page or picture an agent made (a design, a mockup, a report), shown in the chat by an ```artifact
-// block ({"path", "title", "by", "note"}): a live preview in the message; Review opens it full screen with the comment
-// layer (web/review.js, put in by /api/fs/raw?review=1): pins you drop on it, kept in "<page>.comments.json", and
-// "Send to the agents" hands them to this chat, which has the agent that made it act on them ----
-const artURL = (p, review) => '/api/fs/raw?path=' + encodeURIComponent(p) + (review ? '&review=1' : '');
-const artImg = (p) => /\.(png|jpe?g|gif|webp|avif)$/i.test(p);
-RICH_BLOCKS.artifact = function artCard(a) {
-  const p = String(a.path || '');
-  if (!p.startsWith('/')) throw new Error('no path');
-  const name = p.split('/').pop(), title = a.title || name;
-  const view = artImg(p) ? `<img class="art-f" src="${esc(artURL(p))}" alt="" loading="lazy">`
-    : `<iframe class="art-f" data-src="${esc(p)}" sandbox="allow-scripts" src="${esc(artURL(p))}" loading="lazy" tabindex="-1" title="${esc(title)}"></iframe>`;
-  return `<div class="art" data-art="${esc(p)}" data-arttitle="${esc(title)}"><div class="art-h">${ic('pen-tool')}<div class="art-t"><b>${esc(title)}</b>` +
-    `<span>${esc([a.by, name].filter(Boolean).join(' · '))}</span></div><button type="button" class="btn sm primary" data-artopen>${ic('chat-round-dots')}Review and comment</button></div>` +
-    (a.note ? `<p class="art-n">${esc(a.note)}</p>` : '') + `<button type="button" class="art-v" data-artopen aria-label="Review ${esc(title)}">${view}</button></div>`;
-};
-// a chat redraws as a whole: its previews step aside and come back, still loaded (Element.moveBefore keeps a frame's
-// state; without it they reload)
-function artKeep(el, redraw) {
-  const old = [...el.querySelectorAll('iframe.art-f')];
-  let hold = null;
-  if (old.length && el.moveBefore) { hold = document.createElement('div'); hold.hidden = true; document.body.append(hold); for (const f of old) hold.moveBefore(f, null); }
-  redraw();
-  if (!hold) return;
-  for (const f of el.querySelectorAll('iframe.art-f')) { const o = old.find((x) => x.dataset.src === f.dataset.src && x.parentNode === hold); if (o) { f.parentNode.moveBefore(o, f); f.remove(); } }
-  hold.remove();
-}
-// Review: the page opens beside the chat, its marks going to the chat it was shown in (artside.js)
-function artOpen(card) {
-  artSide(card.dataset.art, card.dataset.arttitle, { kind: 'main' });
-}
 

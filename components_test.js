@@ -211,7 +211,7 @@ test('RICH_LOCAL: unchanged without a home; links under window.cpHome become fil
   assert.doesNotMatch(CPC.md('[x](/srv/home/a.pdf)', CPC.jarvisCtx(), { files: true }), /ai-file/);
   globalThis.cpHome = '/srv/home';
   const h = CPC.md('[x](' + globalThis.cpHome + '/a.pdf)', CPC.jarvisCtx(), { files: true });
-  assert.match(h, /<a class="ai-file" href="\/api\/ai\/file\?path=%2Fsrv%2Fhome%2Fa\.pdf" target="_blank" rel="noopener">/);
+  assert.match(h, /<a class="ai-file" href="\/api\/ai\/file\?path=%2Fsrv%2Fhome%2Fa\.pdf" data-cpc-open="file:\/srv\/home\/a\.pdf" target="_blank" rel="noopener">/);
   assert.ok([...'see [r](~/r.txt) and\nMEDIA: /srv/home/p.png'.matchAll(local())].length === 2); // assistant.js reads it this way
   assert.match(CPC.md('![shot](~/s.png)', CPC.jarvisCtx(), { files: true }), /<a class="ai-img" href="\/api\/ai\/file\?path=%2Fsrv%2Fhome%2Fs\.png"/);
   assert.doesNotMatch(CPC.md('[x](/srv/home/a.pdf)', claude, { files: false }), /ai-file/); // the Claude chat has its own file cards
@@ -270,6 +270,7 @@ test('open: refuses every target not on its list; a url only http(s) or this pan
     jumpGo: (o) => calls.push(['jumpGo', o.key]),
     aiGo: (t) => calls.push(['aiGo', t]),
     cpOpenFile: (p, o) => calls.push(['cpOpenFile', p, o.line, o.to]),
+    artSide: (p, t, side) => calls.push(['artSide', p, t, side.kind]),
     location: { origin: 'https://panel.example.com' },
   });
   console.warn = (...a) => warns.push(a.join(' '));
@@ -291,10 +292,14 @@ test('open: refuses every target not on its list; a url only http(s) or this pan
     open('pane:work:3', claude);
     open('file:reply.md#L3-5', { cwd: '/r' });
     CPC.jarvisCtx().open('control:memory');
+    CPC.jarvisCtx().open('file:/tmp/r/plan.html'); // J.A.R.V.I.S: a page beside it, any other file in the viewers
+    CPC.jarvisCtx().open('file:/tmp/r/plan.pdf');
+    open('file:/tmp/r/plan.html', claude); // a pane chat: the viewer decides (artSide with its pane's ctx)
     assert.deepStrictEqual(calls, [
       ['window.open', 'https://example.com/', '_blank', 'noopener'],
       ['window.open', 'https://panel.example.com/hermes/x?y=1', '_blank', 'noopener'],
-      ['setView', 'ci'], ['setView', 'term'], ['jumpGo', 'work:3'], ['cpOpenFile', '/r/reply.md', 3, 5], ['aiGo', 'control:memory']]);
+      ['setView', 'ci'], ['setView', 'term'], ['jumpGo', 'work:3'], ['cpOpenFile', '/r/reply.md', 3, 5], ['aiGo', 'control:memory'],
+      ['artSide', '/tmp/r/plan.html', 'plan.html', 'main'], ['cpOpenFile', '/tmp/r/plan.pdf', 0, 0], ['cpOpenFile', '/tmp/r/plan.html', 0, 0]]);
   } finally { console.warn = warn; }
 });
 

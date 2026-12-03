@@ -40,14 +40,15 @@ let RICH_LOCAL;
   RICH_LOCAL = richLocalRe(home);
   Object.defineProperty(W, 'cpHome', { configurable: true, enumerable: true, get: () => home, set: (v) => { home = v; RICH_LOCAL = richLocalRe(v); } });
   const isImg = (p) => /\.(png|jpe?g|gif|webp|avif)$/i.test(p);
+  // fileCard: a link that opens the file in the panel (the file: target: an HTML page beside the chat, anything else
+  // in the Files viewers); its href is the file itself, for a new tab or a download
   function fileCard({ img, label, path }) {
     const url = '/api/ai/file?path=' + encodeURIComponent(path);
-    const name = path.split('/').pop();
-    if (img) return `<a class="ai-img" href="${url}" target="_blank" rel="noopener"><img src="${url}" alt="${esc(label || name)}" loading="lazy"></a>`;
+    const name = path.split('/').pop(), to = `data-cpc-open="file:${esc(path)}"`;
+    if (img) return `<a class="ai-img" href="${url}" ${to} target="_blank" rel="noopener"><img src="${url}" alt="${esc(label || name)}" loading="lazy"></a>`;
     const ext = (/\.([a-z0-9]{1,6})$/i.exec(name)?.[1] || 'file').toUpperCase();
-    const open = /\.(pdf|txt)$/i.test(name) ? 'target="_blank" rel="noopener"' : `download="${esc(name)}"`;
-    const icon = typeof ic === 'function' ? ic('download2') : '';
-    return `<a class="ai-file" href="${url}" ${open}><span class="ai-file-x">${esc(ext)}</span>` +
+    const icon = typeof ic === 'function' ? ic('arrow-up-right') : '';
+    return `<a class="ai-file" href="${url}" ${to} target="_blank" rel="noopener"><span class="ai-file-x">${esc(ext)}</span>` +
       `<span class="ai-file-n"><b>${esc(label && label !== name ? label : name)}</b><small>${esc(typeof tilde === 'function' ? tilde(path) : path)}</small></span>${icon}</a>`;
   }
   // links: each VM file link in s swapped for a token (refs collects them), drawn as a card after md()
@@ -417,6 +418,8 @@ let RICH_LOCAL;
     pane: (r) => r.includes(':') && (() => jumpGo({ key: r })),
     file: (r, ctx) => r && (() => {
       const m = /^(.*?)(?:#L(\d+)(?:-(\d+))?)?$/.exec(r), path = abs(m[1], ctx), line = m[2] ? +m[2] : 0;
+      // J.A.R.V.I.S has no pane: its pages open beside it with their marks going to Main (as a pane chat's do to it)
+      if (ctx.chat === 'jarvis' && /\.html?$/i.test(path) && typeof artSide === 'function') return artSide(path, path.split('/').pop(), ctx.side);
       if (typeof W.cpOpenFile === 'function') return W.cpOpenFile(path, { line, to: m[3] ? +m[3] : line, ctx });
       setView('files');
       setTimeout(() => fmOpen(path, { pin: true }), 300); // files.js builds the page first
@@ -462,7 +465,7 @@ let RICH_LOCAL;
   // the actions every component uses; the ctx is the one enhance left on the nearest root
   if (typeof document === 'object') document.addEventListener('click', (e) => {
     const t = e.target.closest?.('[data-cpc-send],[data-cpc-open],[data-cpc-copy],[data-cpc-focus]');
-    if (!t || t.disabled) return;
+    if (!t || t.disabled || (t.tagName === 'A' && (e.metaKey || e.ctrlKey || e.shiftKey))) return; // a link's own new tab
     let n = t;
     while (n && !n.__cpcCtx) n = n.parentElement;
     const ctx = n?.__cpcCtx, d = t.dataset;
