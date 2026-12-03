@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -294,6 +295,27 @@ func TestDockerComposeEnvFallback(t *testing.T) {
 	}
 	if got := dockerEnvProject(t.TempDir()); got != "" {
 		t.Errorf("no .env: %q", got)
+	}
+}
+
+func TestDockerEnvProjectThatIsNotAFileNeverHangs(t *testing.T) {
+	fifo := t.TempDir()
+	if err := syscall.Mkfifo(filepath.Join(fifo, ".env"), 0o600); err != nil {
+		t.Skip("no mkfifo:", err)
+	}
+	zero := t.TempDir()
+	os.Symlink("/dev/zero", filepath.Join(zero, ".env"))
+	for _, root := range []string{fifo, zero} {
+		done := make(chan string, 1)
+		go func() { done <- dockerEnvProject(root) }()
+		select {
+		case got := <-done:
+			if got != "" {
+				t.Errorf("%s: project %q", root, got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("%s: dockerEnvProject hung", root)
+		}
 	}
 }
 

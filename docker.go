@@ -345,9 +345,9 @@ func dockerList(ctx context.Context, label string) ([]dockerListed, error) {
 var dockerProjectRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,62}$`)
 
 // dockerEnvProject reads COMPOSE_PROJECT_NAME from root/.env (the name a worktree's stack runs under when its
-// compose file is not in root), or "" when there is none.
+// compose file is not in root), or "" when there is none. root may be a folder others can write, hence readSmall.
 func dockerEnvProject(root string) string {
-	b, err := os.ReadFile(filepath.Join(root, ".env"))
+	b, err := readSmall(filepath.Join(root, ".env"))
 	if err != nil {
 		return ""
 	}
