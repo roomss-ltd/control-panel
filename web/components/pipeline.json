@@ -6,7 +6,7 @@
   "when": [
     "you run a deploy or release (for example a /deploy skill): at the start write ~/.cache/control-panel/pipelines/<id>.json with every planned stage in state wait, then send {\"src\": \"<that path>\"} once",
     "as the ship goes on, rewrite that file (a temp file, then rename): add each stage's repo plus sha (the merge commit; branch keeps only that branch's runs), run (a dispatched run id) or workflow plus after (and branch: a tag's workflow runs are on the tag)",
-    "on the stages you do yourself (preflight, proving it live) set state, startedAt and endedAt",
+    "on the stages you do yourself (preflight, proving it live) set state, startedAt and endedAt; mark a GitHub stage skip or done when no workflow will run for it",
     "you report how a past deploy went"
   ],
   "avoid": [
@@ -37,10 +37,10 @@
           "run": {"type": "integer", "minimum": 1, "description": "one workflow run id in repo"},
           "workflow": {"type": "string", "maxLength": 120, "description": "workflow file name or name: its newest run created after `after` (and on `branch`)"},
           "branch": {"type": "string", "maxLength": 200, "description": "with sha or workflow: only runs on this branch or tag"},
-          "after": {"type": "string", "maxLength": 40, "description": "ISO 8601 time; with sha or workflow: only runs created at or after it"},
+          "after": {"type": "string", "maxLength": 40, "description": "ISO 8601 time (UTC when it has no zone); with sha or workflow: only runs created at or after it"},
           "state": {"enum": ["wait", "run", "done", "fail", "skip"], "description": "for stages you do yourself"},
-          "startedAt": {"type": "string", "maxLength": 40},
-          "endedAt": {"type": "string", "maxLength": 40},
+          "startedAt": {"type": "string", "maxLength": 40, "description": "ISO 8601 time (UTC when it has no zone)"},
+          "endedAt": {"type": "string", "maxLength": 40, "description": "ISO 8601 time (UTC when it has no zone)"},
           "note": {"type": "string", "maxLength": 300},
           "url": {"type": "string", "pattern": "^https://"}
         }

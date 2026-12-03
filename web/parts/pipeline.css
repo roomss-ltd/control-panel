@@ -1,6 +1,6 @@
 /* cp:pipeline (comp-pipeline.js): a ship's stages on one time axis, each opening into its workflow runs, their jobs
-   and the jobs' steps. Every rule is scoped to the component's figure. */
-.cpc-pipeline .pl { margin: 0.75rem 0 0.875rem; padding: 0.875rem 0.75rem 0.625rem; border-radius: 0.875rem; font-size: 0.8125rem;
+   and the jobs' steps. Every rule is scoped to the component's figure, which owns the outer spacing. */
+.cpc-pipeline .pl { margin: 0; padding: 0.875rem 0.75rem 0.625rem; border-radius: 0.875rem; font-size: 0.8125rem;
   background: linear-gradient(180deg, rgba(255, 255, 255, .025), rgba(255, 255, 255, .01)); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .06); }
 .cpc-pipeline .pl-h { display: flex; align-items: center; gap: 0.625rem; margin: 0 0.375rem 0.625rem; }
 .cpc-pipeline .pl-orb { display: flex; flex: 0 0 auto; }
@@ -17,7 +17,8 @@
 .cpc-pipeline .pl-axis + .pl-d0 { border-top: 0; }
 .cpc-pipeline .pl-kids { cursor: pointer; }
 .cpc-pipeline .pl-kids:hover { background: rgba(255, 255, 255, .035); }
-.cpc-pipeline .pl-kids:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.cpc-pipeline .pl-tg { display: flex; align-items: center; gap: 0.4375rem; flex: 0 1 auto; min-width: 0; border-radius: 0.375rem; }
+.cpc-pipeline .pl-tg:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .cpc-pipeline .pl-done { --c: var(--ok); } .cpc-pipeline .pl-fail { --c: var(--bad); } .cpc-pipeline .pl-run { --c: var(--busy); }
 .cpc-pipeline .pl-wait { --c: var(--faint); } .cpc-pipeline .pl-skip { --c: #5c5c5c; }
 

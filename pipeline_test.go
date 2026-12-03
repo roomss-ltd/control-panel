@@ -37,7 +37,11 @@ var pipelineTestRoutes = map[string]string{
 	pipelineTestAPI + "actions/workflows?per_page=100":                                        "workflows.json",
 	pipelineTestAPI + "actions/workflows/release-production.yml/runs?per_page=10&branch=main": "wf_runs.json",
 	pipelineTestAPI + "actions/runs/403/jobs?per_page=100":                                    "jobs_small.json",
+	pipelineTestAPI + "actions/runs?head_sha=" + pipelineTestQuiet + "&per_page=50":           "runs_empty.json",
 }
+
+// pipelineTestQuiet is a commit no workflow ran for.
+const pipelineTestQuiet = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
 // pipelineFake answers pipelineGH from pipelineTestRoutes (anything else is GitHub's 404) and returns the paths
 // asked, in order.
@@ -121,7 +125,7 @@ func TestPipelineResolveRun(t *testing.T) {
 		t.Fatalf("calls = %q", *calls)
 	}
 	st := card.Stages[0]
-	if st.ID != "s1" || st.State != "done" || st.Note != "rc.1" || len(st.Runs) != 1 {
+	if st.ID != "_1" || st.State != "done" || st.Note != "rc.1" || len(st.Runs) != 1 {
 		t.Fatalf("stage = %+v", st)
 	}
 	run := st.Runs[0]
@@ -167,7 +171,7 @@ func TestPipelineManualStages(t *testing.T) {
 	card := pipelineTestResolver(&now).resolve(pipelineSpecOf(t, `{"title":"Ship","stages":[
 		{"id":"preflight","label":"Preflight","state":"done","startedAt":"2026-01-10T09:50:00Z","endedAt":"2026-01-10T09:58:00Z","note":"all green"},
 		{"label":"Merge","repo":"example-org/example-repo"},
-		{"label":"Prove live","state":"run","startedAt":"2026-01-10T11:59:00Z","url":"https://panel.example.com/x"}]}`))
+		{"label":"Prove live","state":"run","startedAt":"2026-01-10T11:59:00","url":"https://panel.example.com/x"}]}`))
 	if len(*calls) != 0 {
 		t.Fatalf("manual stages call nothing: %q", *calls)
 	}
@@ -175,11 +179,11 @@ func TestPipelineManualStages(t *testing.T) {
 	if pre.ID != "preflight" || pre.State != "done" || pre.StartedAt != "2026-01-10T09:50:00Z" || pre.EndedAt != "2026-01-10T09:58:00Z" || pre.Note != "all green" {
 		t.Errorf("preflight = %+v", pre)
 	}
-	if merge.ID != "s2" || merge.State != "wait" || merge.Runs == nil {
+	if merge.ID != "_2" || merge.State != "wait" || merge.Runs == nil {
 		t.Errorf("a repo without a sha, run or workflow waits: %+v", merge)
 	}
-	if prove.State != "run" || prove.URL != "https://panel.example.com/x" || !card.Live {
-		t.Errorf("prove = %+v, live %v", prove, card.Live)
+	if prove.State != "run" || prove.URL != "https://panel.example.com/x" || !card.Live || prove.StartedAt != "2026-01-10T11:59:00Z" {
+		t.Errorf("prove = %+v, live %v (a time with no zone is UTC)", prove, card.Live)
 	}
 	for _, bad := range []string{
 		`{"stages":[]}`,
@@ -190,6 +194,9 @@ func TestPipelineManualStages(t *testing.T) {
 		`{"stages":[{"label":"x","startedAt":"yesterday"}]}`,
 		`{"stages":[{"label":"x","colour":"red"}]}`,
 		`{"stages":[{"label":"x","repo":"example-org/example-repo","run":0}]}`, // the schema's minimum is 1
+		`{"stages":[{"label":"x","repo":"../..","run":5}]}`,                    // matches the pattern, but leaves the repo
+		`{"stages":[{"label":"x","repo":"example-org/..","run":5}]}`,
+		`{"stages":[{"id":"a","label":"x"},{"id":"a","label":"y"}]}`, // one id, two stages
 	} {
 		if _, err := pipelineParse([]byte(bad)); err == nil {
 			t.Errorf("%s: accepted", bad)
@@ -351,8 +358,15 @@ func TestPipelinePathOutsideRoots(t *testing.T) {
 	if code := f.call(t, "GET", "/api/pipeline?path="+q("~/bad.json"), nil, &out); code != 400 || !strings.Contains(out["error"].(string), "not valid JSON") {
 		t.Fatalf("bad JSON: %d %v", code, out)
 	}
-	if code := f.call(t, "GET", "/api/pipeline?path="+q("~/missing.json"), nil, &out); code != 404 {
-		t.Fatalf("missing: %d %v", code, out)
+	// a spec not written yet waits, so the card's polls are not errors; outside the roots it is still refused
+	for _, p := range []string{"~/missing.json", "~/.cache/not-yet/pipelines/ship.json"} {
+		var card pipelineCard
+		if code := f.call(t, "GET", "/api/pipeline?path="+q(p), nil, &card); code != 200 || !card.Waiting || !card.Live || card.Stages == nil {
+			t.Fatalf("missing %s: %d %+v", p, code, card)
+		}
+	}
+	if code := f.call(t, "GET", "/api/pipeline?path="+q(filepath.Join(t.TempDir(), "nope", "ship.json")), nil, &out); code != 403 {
+		t.Fatalf("missing outside the roots: %d %v", code, out)
 	}
 	writeFile(t, filepath.Join(f.home, "p", "ship.json"), `{"title":"Ship","stages":[{"label":"Preflight","state":"done"}]}`)
 	var card pipelineCard
@@ -414,6 +428,36 @@ func TestPipelineFailureThrottle(t *testing.T) {
 				t.Fatalf("at %v the failure is still shown: %+v", c.at, st)
 			}
 		}
+	}
+}
+
+func TestPipelineEmptyListings(t *testing.T) {
+	calls := pipelineFake(t)
+	t0 := time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)
+	now := t0
+	count := func(state string, to time.Duration) int { // polls every 5 s from t0 to t0+to on a fresh cache
+		t.Helper()
+		r := pipelineTestResolver(&now)
+		sp := pipelineSpecOf(t, `{"stages":[{"label":"Merge","repo":"example-org/example-repo","sha":"`+pipelineTestQuiet+`","state":"`+state+`"}]}`)
+		*calls = nil
+		for at := time.Duration(0); at < to; at += 5 * time.Second {
+			now = t0.Add(at)
+			if st := r.resolve(sp).Stages[0]; st.State != state || st.Error != "" {
+				t.Fatalf("%s at %v: %+v", state, at, st)
+			}
+		}
+		return len(*calls)
+	}
+	// marked skip or done by the agent: listed once, then never again
+	if n := count("skip", time.Hour); n != 1 {
+		t.Errorf("skip: %d calls in an hour, want 1", n)
+	}
+	if n := count("done", time.Hour); n != 1 {
+		t.Errorf("done: %d calls in an hour, want 1", n)
+	}
+	// still waiting: every 10 s for five minutes (30 listings), then every minute (55 more in the hour)
+	if n := count("wait", time.Hour); n != 30+55 {
+		t.Errorf("wait: %d calls in an hour, want 85", n)
 	}
 }
 

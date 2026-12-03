@@ -51,10 +51,12 @@ A stage is a **GitHub stage** when it has `repo` and one of:
 | `workflow` | the newest run of that workflow (file name such as `release.yml`, id, or its display name) created at or after `after`, on `branch` when given |
 
 Every other stage is a **manual stage**: it keeps the `state` (`wait` by default), `startedAt` and `endedAt` it is
-given. `note` and `url` (https only) show on every stage. A stage is decoded strictly: an unknown stage field, a
-bad pattern, a `run` below 1 or a bad time is a 400 that names the field, for example
-`stages[2].sha: must be a commit sha`. The top level is open, as in the schema, so the file may carry fields of its
-own beside `title` and `stages`.
+given. `note` and `url` (https only) show on every stage. Times are ISO 8601; one with no zone
+(`2026-01-10T09:50:00`, as Python's `utcnow().isoformat()` writes it) is read as UTC. A stage is decoded strictly:
+an unknown stage field, a bad pattern, a `repo` with a `.` or `..` part, an `id` used twice, a `run` below 1 or a
+bad time is a 400 that names the field, for example `stages[2].sha: must be a commit sha`. A stage with no `id`
+gets `_<its position>`, which no given id can be. The top level is open, as in the schema, so the file may carry
+fields of its own beside `title` and `stages`.
 
 ## What the panel answers
 
@@ -69,6 +71,9 @@ and `POST /api/pipeline` (an inline spec, at most 64 KB) answer:
 ```
 
 - Times are RFC 3339 in UTC, or empty.
+- A spec file that does not exist yet, at a path inside the roots, is a 200 waiting card:
+  `{live: true, waiting: true, stages: []}`. The agent sends the block before it writes the file, and a 404 on
+  every poll would be a console error each time.
 - A GitHub stage's state comes from its runs: `fail` when any run failed or was cancelled, `run` when any is queued
   or running, `skip` when all were skipped, else `done`. Until a run is found it keeps the spec's own state, so a
   commit that starts no workflow can be marked `skip` or `done` by the agent.
@@ -87,6 +92,9 @@ The owner's token is shared with the PR cards, the CI page and the owner's own `
 - A commit's or a workflow's listing is repeated at most every 10 s. A workflow's listing stops once its run has
   finished; a commit's once all its runs finished at least two minutes before the listing, because a workflow
   started by another one's completion appears seconds later under the same commit.
+- A listing that finds no run is repeated every minute once it has found none for five minutes, and never again
+  once the agent marks the stage `skip` or `done` (a commit with no workflows, or a merge whose push GitHub never
+  sent).
 - A call that failed (a 404, an unknown workflow name, a short sha not pushed yet, an expired `gh` login) is not
   made again before the same 10 s or 15 s has passed; its error is served meanwhile, so a failing stage costs no
   more than a working one.
@@ -101,10 +109,14 @@ The owner's token is shared with the PR cards, the CI page and the owner's own `
 - One row per stage: state, label and note, start time, duration (counting up while it runs) and a bar on the
   card's shared time axis.
 - A GitHub stage opens into its runs, each run into its jobs (with the runner), each job into its steps (start,
-  duration, state). A row with a page on GitHub carries a small link icon; the label itself opens the row, so a tap
-  or Enter on it never leaves the panel.
-- On a phone the card keeps the label and the duration only; the start time and the bars need a wider screen. Rows that hold a failed step open by themselves; rows the owner opens or
-  closes stay that way across updates.
+  duration, state). A row with a page on GitHub carries a small link icon beside its label. A click anywhere else on
+  the row opens it; for the keyboard the toggle is the caret and label (a button with `aria-expanded`), so the link
+  is never inside the button.
+- On a phone the card keeps the label and the duration only; the start time and the bars need a wider screen.
+- Rows that hold a failed step open by themselves; rows the owner opens or closes stay that way across updates. A
+  row's id carries its stage's and run's, so a run shown in two stages opens in one only.
+- A poll that brings nothing new leaves the rows as they are. When it does redraw them, the focus goes back to the
+  same row or link without scrolling the chat.
 - Polling: every 5 s while the card is live, every 60 s for ten minutes after it ends, then never. A tick is
   skipped while the card is off the page or the tab is hidden. Before the spec file exists the card says it is
   waiting for it and checks every 5 s for ten minutes.

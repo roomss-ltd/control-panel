@@ -30,6 +30,7 @@
 
   // rows flattens the card into the rows on screen: stages, and under an open one its runs, jobs and steps. A row
   // opens when the owner opened it, or by itself when a failed step is below it and the owner has not closed it.
+  // A row's id carries its parents' ids, since two stages can show the same run (two commits' listings).
   function rows(card, st) {
     const out = [];
     const open = (id, auto) => st.open.has(id) || (auto && !st.shut.has(id));
@@ -41,12 +42,12 @@
         start: ms(s.startedAt), end: ms(s.endedAt), err: s.error });
       if (!sOpen) continue;
       for (const r of s.runs) {
-        const rid = 'r:' + r.id, rOpen = r.jobs.length > 0 && open(rid, failedRun(r));
+        const rid = sid + '/r:' + r.id, rOpen = r.jobs.length > 0 && open(rid, failedRun(r));
         out.push({ id: rid, depth: 1, kids: r.jobs.length > 0, open: rOpen, state: r.state, label: r.name || r.workflow,
           sub: [r.workflow, r.event].filter(Boolean).join(' · '), url: r.url, start: ms(r.startedAt), end: ms(r.endedAt) });
         if (!rOpen) continue;
         for (const j of r.jobs) {
-          const jid = 'j:' + j.id, jOpen = j.steps.length > 0 && open(jid, failedJob(j));
+          const jid = rid + '/j:' + j.id, jOpen = j.steps.length > 0 && open(jid, failedJob(j));
           out.push({ id: jid, depth: 2, kids: j.steps.length > 0, open: jOpen, state: j.state, label: j.name, sub: j.runner,
             url: j.url, start: ms(j.startedAt), end: ms(j.endedAt) });
           if (jOpen) for (const p of j.steps) out.push({ depth: 3, state: p.state, label: p.name, start: ms(p.startedAt), end: ms(p.endedAt), nobar: true });
@@ -57,7 +58,8 @@
   }
 
   // rowHTML draws one row: state, label, a link icon when it has a page (on GitHub), start, duration and its bar
-  // on the axis [t0, t1]. The link is its own small target, so a tap or Enter on the label opens the row instead.
+  // on the axis [t0, t1]. The whole row opens on a click; for the keyboard and screen readers the toggle is the
+  // caret, state and label (.pl-tg), with the link beside it rather than inside a button.
   // A running row's duration carries its start, so the ticker can count it up.
   function rowHTML(r, t0, t1, now) {
     const busy = r.state === 'run' || (r.state === 'wait' && r.start);
@@ -70,10 +72,10 @@
       bar = `<i style="left:${l.toFixed(2)}%;width:${Math.max(w, 0.4).toFixed(2)}%"></i>`;
     }
     const tick = busy && !r.end && r.start ? ` data-pl-since="${r.start}"` : '';
-    const attrs = (r.id ? ` data-pl-row="${esc(r.id)}"` : '') + (r.kids ? ` role="button" tabindex="0" aria-expanded="${r.open}"` : '');
-    return `<div class="pl-row pl-d${r.depth} pl-${esc(r.state)}${r.kids ? ' pl-kids' : ''}${r.open ? ' pl-open' : ''}"${attrs}>` +
-      `<span class="pl-lab"><span class="pl-car">${r.kids ? svg('angle-right') : ''}</span><span class="pl-st" title="${WORD[r.state] || ''}">${stateIcon(r.state)}</span>` +
-      `<span class="pl-name">${esc(r.label)}</span>${go}${r.sub ? `<span class="pl-sub">${esc(r.sub)}</span>` : ''}</span>` +
+    const tg = r.kids ? ` role="button" tabindex="0" aria-expanded="${r.open}"` : '';
+    return `<div class="pl-row pl-d${r.depth} pl-${esc(r.state)}${r.kids ? ' pl-kids' : ''}${r.open ? ' pl-open' : ''}"${r.id ? ` data-pl-row="${esc(r.id)}"` : ''}>` +
+      `<span class="pl-lab"><span class="pl-tg"${tg}><span class="pl-car">${r.kids ? svg('angle-right') : ''}</span><span class="pl-st" title="${WORD[r.state] || ''}">${stateIcon(r.state)}</span>` +
+      `<span class="pl-name">${esc(r.label)}</span></span>${go}${r.sub ? `<span class="pl-sub">${esc(r.sub)}</span>` : ''}</span>` +
       `<span class="pl-t"${r.start ? ` title="${esc(clock(r.start, true))}"` : ''}>${r.start ? esc(hms(r.start)) : ''}</span>` +
       `<span class="pl-du"${tick}>${r.start && end >= r.start ? dur(end - r.start) : ''}</span>` +
       `<span class="pl-bar">${bar}</span></div>` +
@@ -114,14 +116,19 @@
     el.querySelector('.pl-meta').innerHTML = (WORD[k] + (started ? ` · started ${esc(clock(t0))} · ` +
       `<span${card.live ? ` data-pl-since="${t0}"` : ''}>${dur(t1 - t0)}</span>` : ' · nothing has started yet'));
     const axis = started ? `<b>${esc(hms(t0))}</b><b>${card.live ? 'now' : esc(hms(t1))}</b>` : '';
-    // keep the focus on the same row, or on its link, across the redraw
-    const a = document.activeElement, fr = el.contains(a) && a.closest('[data-pl-row]');
-    const focus = fr && { id: fr.dataset.plRow, link: a.matches('a') };
-    el.querySelector('.pl-b').innerHTML = `<div class="pl-row pl-axis"><span>Stage</span><span class="pl-t">Start</span><span class="pl-du">Took</span><span class="pl-bar">${axis}</span></div>` +
+    const html = `<div class="pl-row pl-axis"><span>Stage</span><span class="pl-t">Start</span><span class="pl-du">Took</span><span class="pl-bar">${axis}</span></div>` +
       list.map((r) => rowHTML(r, t0, t1, now)).join('');
-    if (focus) {
-      const row = el.querySelector(`[data-pl-row="${CSS.escape(focus.id)}"]`);
-      (focus.link ? row?.querySelector('a') : row)?.focus();
+    // an unchanged card (a finished ship's slow polls) keeps its rows, so hover, a selection and the focus stay
+    if (html !== st.html) {
+      st.html = html;
+      const a = document.activeElement, fr = el.contains(a) && a.closest('[data-pl-row]');
+      const focus = fr && { id: fr.dataset.plRow, link: a.matches('a') };
+      el.querySelector('.pl-b').innerHTML = html;
+      // put the focus back on the same row or link, without scrolling: the owner may be reading elsewhere in the chat
+      if (focus && !el.contains(document.activeElement)) {
+        const row = el.querySelector(`[data-pl-row="${CSS.escape(focus.id)}"]`);
+        row?.querySelector(focus.link ? 'a' : '.pl-tg')?.focus({ preventScroll: true });
+      }
     }
     // count the running durations up every second, only while something runs
     if (card.live && !st.tick) st.tick = setInterval(() => { if (el.isConnected && !document.hidden) tickNow(el); }, 1000);
@@ -134,7 +141,8 @@
   }
 
   // next: the wait before the next poll, or 0 to stop. Live: 5 s. Ended: 60 s for 10 min. No card yet (the file
-  // is not written, or is broken): 5 s for 10 min, since the agent is about to write it.
+  // is not written, which the panel answers as a waiting card, or is broken): 5 s for 10 min, since the agent is
+  // about to write it.
   function next(st) {
     if (st.card?.live) { st.quiet = 0; return FAST; }
     st.quiet ||= Date.now();
@@ -151,8 +159,8 @@
           : await fetch('/api/pipeline', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ title: data.title, stages: data.stages }) });
         const j = await res.json().catch(() => ({}));
-        if (res.ok) [st.card, st.err] = [j, ''];
-        else st.err = res.status === 404 && data.src ? 'Waiting for the spec file ' + data.src : j.error || 'The panel answered ' + res.status;
+        if (res.ok && !j.waiting) [st.card, st.err] = [j, ''];
+        else st.err = res.ok ? 'Waiting for the spec file ' + data.src : j.error || 'The panel answered ' + res.status;
       } catch {
         st.err = 'The panel did not answer';
       }
@@ -165,24 +173,24 @@
 
   function toggle(el, row) {
     const st = el.__pl, id = row.dataset.plRow;
-    if (row.getAttribute('aria-expanded') === 'true') { st.open.delete(id); st.shut.add(id); } else { st.open.add(id); st.shut.delete(id); }
+    if (row.classList.contains('pl-open')) { st.open.delete(id); st.shut.add(id); } else { st.open.add(id); st.shut.delete(id); }
     draw(el);
   }
 
   (window.CPC_PARTS ||= []).push(['pipeline', {
     mount(el, data, ctx) {
-      el.__pl = { card: null, err: '', open: new Set(), shut: new Set(), timer: 0, tick: 0, quiet: 0, orb: '', gone: false };
+      el.__pl = { card: null, err: '', open: new Set(), shut: new Set(), timer: 0, tick: 0, quiet: 0, orb: '', html: '', gone: false };
       el.innerHTML = '<div class="pl"><div class="pl-h"><span class="pl-orb"></span><div class="pl-ht"><div class="pl-title"></div>' +
         '<div class="pl-meta">Reading the pipeline…</div></div></div><div class="pl-warn" hidden></div><div class="pl-b"></div></div>';
       el.querySelector('.pl-title').textContent = data.title || 'Deploy pipeline';
-      // a row with children opens on a click or Enter; its link icon keeps the browser's own behaviour
+      // a row with children opens on a click anywhere on it, or Enter or Space on its toggle; its link icon keeps the
+      // browser's own behaviour
       el.addEventListener('click', (e) => {
         const row = e.target.closest('.pl-kids');
         if (row && !e.target.closest('a') && el.contains(row)) toggle(el, row);
       });
       el.addEventListener('keydown', (e) => {
-        if (e.target.closest?.('a')) return;
-        const row = e.target.closest?.('.pl-kids');
+        const row = e.target.closest?.('.pl-tg[role=button]') && e.target.closest('.pl-kids');
         if (row && el.contains(row) && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(el, row); }
       });
       poll(el, data, ctx);

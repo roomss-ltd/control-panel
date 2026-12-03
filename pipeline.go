@@ -16,12 +16,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"math"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -57,6 +59,7 @@ const (
 	pipelineLookupEvery = 10 * time.Second // re-list a commit's or a workflow's runs at most this often
 	pipelineCacheMax    = 500              // cached runs, and separately cached lookups (least recently used go)
 	pipelineSettle      = 2 * time.Minute  // a commit whose runs all ended this long ago gets no new ones
+	pipelineQuiet       = 5 * time.Minute  // a listing that has found no run for this long is repeated every minute
 )
 
 // The patterns of the spec's fields, as in web/components/pipeline.json.
@@ -107,6 +110,7 @@ type pipelineCard struct {
 	Live      bool               `json:"live"`
 	UpdatedAt string             `json:"updatedAt"`
 	Error     string             `json:"error,omitempty"`
+	Waiting   bool               `json:"waiting,omitempty"` // the spec file is not written yet
 	Stages    []pipelineStageOut `json:"stages"`
 }
 
@@ -206,6 +210,7 @@ type pipelineLookup struct {
 	val     string
 	err     error
 	at      time.Time
+	since   time.Time // when the listings started finding nothing
 	settled bool
 	used    time.Time
 }
@@ -256,22 +261,43 @@ func (s *server) pipelineGet(w http.ResponseWriter, r *http.Request, pr *pipelin
 		return
 	}
 	real, err := s.fsPath(p, true)
-	if err != nil {
-		fsFail(w, err)
-		return
+	var b []byte
+	if err == nil {
+		b, err = pipelineRead(real)
 	}
-	f, err := os.Open(real)
-	if err != nil {
-		fsFail(w, err)
-		return
+	if errors.Is(err, fs.ErrNotExist) {
+		if err = s.pipelineAbove(p); err == nil {
+			// not written yet: the agent sends the block first, so a 404 here would be an error on every poll
+			writeJSON(w, 200, pipelineCard{Live: true, Waiting: true, UpdatedAt: pipelineTime(pr.now()), Stages: []pipelineStageOut{}})
+			return
+		}
 	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, pipelineMaxSpec+1))
 	if err != nil {
 		fsFail(w, err)
 		return
 	}
 	pipelineAnswer(w, b, pr)
+}
+
+// pipelineRead reads a spec file, one byte past the cap so pipelineAnswer can refuse a bigger one.
+func pipelineRead(real string) ([]byte, error) {
+	f, err := os.Open(real)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, pipelineMaxSpec+1))
+}
+
+// pipelineAbove checks where the missing path p would be: nil when its nearest folder that exists resolves inside
+// the Files roots, else that folder's error (outside the roots is a 403).
+func (s *server) pipelineAbove(p string) error {
+	for d := filepath.Dir(p); ; d = filepath.Dir(d) {
+		_, err := s.fsPath(d, true)
+		if !errors.Is(err, fs.ErrNotExist) || d == filepath.Dir(d) {
+			return err
+		}
+	}
 }
 
 // pipelinePost answers the resolved card of the spec in the request body.
@@ -321,9 +347,11 @@ func pipelineCheck(sp *pipelineSpec) error {
 	}
 	long := func(s string, n int) bool { return utf8.RuneCountInString(s) > n }
 	isTime := func(s string) bool {
-		_, err := time.Parse(time.RFC3339, s)
-		return s == "" || err == nil
+		_, err := pipelineParseTime(s)
+		return err == nil
 	}
+	dots := func(seg string) bool { return seg == "." || seg == ".." } // a path step, not a name: repos/../.. leaves the repo
+	ids := map[string]bool{}
 	for i, st := range sp.Stages {
 		bad := func(field, msg string) error { return fmt.Errorf("stages[%d].%s: %s", i, field, msg) }
 		refs := 0
@@ -337,8 +365,10 @@ func pipelineCheck(sp *pipelineSpec) error {
 			return bad("label", "give 1 to 80 characters")
 		case st.ID != "" && !pipelineIDRe.MatchString(st.ID):
 			return bad("id", "lower-case letters, digits and dashes, starting with a letter or digit")
-		case st.Repo != "" && !pipelineRepoRe.MatchString(st.Repo):
+		case st.Repo != "" && (!pipelineRepoRe.MatchString(st.Repo) || slices.ContainsFunc(strings.Split(st.Repo, "/"), dots)):
 			return bad("repo", "must look like owner/name")
+		case st.ID != "" && ids[st.ID]:
+			return bad("id", fmt.Sprintf("%q names an earlier stage too", st.ID))
 		case st.Sha != "" && !pipelineShaRe.MatchString(st.Sha):
 			return bad("sha", "must be a commit sha: 7 to 40 lower-case hex characters")
 		case st.Run != nil && *st.Run < 1:
@@ -354,14 +384,28 @@ func pipelineCheck(sp *pipelineSpec) error {
 		case refs == 1 && st.Repo == "":
 			return bad("repo", "sha, run and workflow need repo")
 		case !isTime(st.After) || !isTime(st.StartedAt) || !isTime(st.EndedAt):
-			return bad("after", "after, startedAt and endedAt must be ISO 8601 times, like 2026-01-02T15:04:05Z")
+			return bad("after", "after, startedAt and endedAt must be ISO 8601 times, like 2026-01-02T15:04:05Z (UTC when no zone is given)")
 		case st.State != "" && !slices.Contains(pipelineStates, st.State):
 			return bad("state", "must be one of wait, run, done, fail, skip")
 		case st.URL != "" && !strings.HasPrefix(st.URL, "https://"):
 			return bad("url", "must start with https://")
 		}
+		ids[st.ID] = true
 	}
 	return nil
+}
+
+// pipelineParseTime reads an ISO 8601 time: RFC 3339, or a time with no zone (as Python's utcnow().isoformat()
+// writes it), read as UTC. "" is the zero time.
+func pipelineParseTime(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse(time.RFC3339, s)
+	if err != nil {
+		t, err = time.Parse("2006-01-02T15:04:05", s) // fractional seconds are accepted too
+	}
+	return t, err
 }
 
 // resolve answers the card for sp. A GitHub error marks only its own stage; over the budget, every stage is
@@ -372,7 +416,7 @@ func (r *pipelineResolver) resolve(sp *pipelineSpec) pipelineCard {
 	card := pipelineCard{Title: sp.Title, UpdatedAt: pipelineTime(r.now()), Stages: []pipelineStageOut{}}
 	for i, st := range sp.Stages {
 		out, err := r.stage(st)
-		out.ID = cmp.Or(out.ID, "s"+strconv.Itoa(i+1))
+		out.ID = cmp.Or(out.ID, "_"+strconv.Itoa(i+1)) // "_" is outside the id pattern, so it never meets a given id
 		var budget pipelineBudgetErr
 		if errors.As(err, &budget) {
 			card.Error = budget.Error()
@@ -388,8 +432,10 @@ func (r *pipelineResolver) resolve(sp *pipelineSpec) pipelineCard {
 // stage resolves one stage. A GitHub stage takes its state and times from its runs; until a run is found it keeps
 // the state the agent gave it (wait by default), so a commit that starts no workflow can be marked skip or done.
 func (r *pipelineResolver) stage(st pipelineStage) (pipelineStageOut, error) {
-	out := pipelineStageOut{ID: st.ID, Label: st.Label, State: cmp.Or(st.State, "wait"), StartedAt: st.StartedAt,
-		EndedAt: st.EndedAt, Note: st.Note, URL: st.URL, Runs: []pipelineRunOut{}}
+	started, _ := pipelineParseTime(st.StartedAt) // checked by pipelineCheck; answered in UTC like GitHub's times
+	ended, _ := pipelineParseTime(st.EndedAt)
+	out := pipelineStageOut{ID: st.ID, Label: st.Label, State: cmp.Or(st.State, "wait"), StartedAt: pipelineTime(started),
+		EndedAt: pipelineTime(ended), Note: st.Note, URL: st.URL, Runs: []pipelineRunOut{}}
 	if st.Repo == "" || (st.Sha == "" && st.Run == nil && st.Workflow == "") {
 		return out, nil
 	}
@@ -584,19 +630,28 @@ func (r *pipelineResolver) put(repo string, run pipelineGHRun) *pipelineRunEntry
 // lookup finds the runs of a sha or workflow stage and returns them, oldest first, with their jobs. The listing
 // is repeated at most every 10 s until it settles: a workflow's run once it finished, a commit's runs once all of
 // them finished two minutes before the listing (a workflow chained on another one's completion starts seconds
-// after it, under the same commit).
+// after it, under the same commit). A listing that finds nothing is repeated every minute once it has found
+// nothing for five, and never again once the agent marked the stage skip or done (a commit that starts no
+// workflow, or a push GitHub never saw).
 func (r *pipelineResolver) lookup(st pipelineStage) ([]*pipelineRunEntry, error) {
 	key := strings.Join([]string{st.Repo, st.Sha, st.Workflow, st.Branch, st.After}, "\x00")
 	now := r.now()
 	l := r.looks[key]
+	every, since := pipelineLookupEvery, now
+	if l != nil && len(l.ids) == 0 {
+		since = l.since
+		if now.Sub(since) >= pipelineQuiet {
+			every = time.Minute
+		}
+	}
 	var err error
-	if l == nil || (!l.settled && now.Sub(l.at) >= pipelineLookupEvery) {
+	if l == nil || (!l.settled && now.Sub(l.at) >= every) {
 		var runs []pipelineGHRun
 		if runs, err = r.list(st); err == nil {
 			slices.SortFunc(runs, func(a, b pipelineGHRun) int { // oldest first, as the card shows them
 				return cmp.Or(a.CreatedAt.Compare(b.CreatedAt), cmp.Compare(a.ID, b.ID))
 			})
-			l = &pipelineLookup{at: now, used: now, settled: len(runs) > 0}
+			l = &pipelineLookup{at: now, since: since, used: now, settled: len(runs) > 0 || st.State == "skip" || st.State == "done"}
 			var last time.Time
 			for _, run := range runs {
 				r.put(st.Repo, run)
@@ -631,7 +686,7 @@ func (r *pipelineResolver) lookup(st pipelineStage) ([]*pipelineRunEntry, error)
 // list asks GitHub for a stage's runs: every run of the commit (on branch, created at or after after, when given),
 // or the newest run of the workflow created at or after after.
 func (r *pipelineResolver) list(st pipelineStage) ([]pipelineGHRun, error) {
-	after, _ := time.Parse(time.RFC3339, st.After) // checked by pipelineCheck; zero when not given
+	after, _ := pipelineParseTime(st.After) // checked by pipelineCheck; zero when not given
 	branch := ""
 	if st.Branch != "" {
 		branch = "&branch=" + url.QueryEscape(st.Branch)
