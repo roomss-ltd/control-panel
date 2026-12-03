@@ -34,3 +34,5 @@ figure.cpc-busy:empty { min-height: 3rem; border-radius: 0.75rem; background: li
 figure.cpc-wide { --cpc-w: max(100%, min(90rem, 100cqw - 3rem)); width: var(--cpc-w); max-width: none; margin-left: calc((100% - var(--cpc-w)) / 2); }
 .tpeek figure.cpc-wide { --cpc-w: 100%; } /* the Terminals peek is a narrow sheet */
 .tpeek .cpc-fix { display: none; } /* the peek is never enhanced: no ctx to send through */
+.md a.md-file { cursor: pointer; } /* a [text](path) link in the Claude chat: opens the file (lib.js mdInline); it has no href */
+.md a.md-file:hover { text-decoration: underline; }

@@ -53,6 +53,14 @@ test('md links: http(s) only; code spans are literal', () => {
   assert.strictEqual(md('snake_case_name stays'), '<p>snake_case_name stays</p>');
 });
 
+test('md files: a link to a path opens the file; schemes, #anchors, //hosts and code spans stay text', () => {
+  assert.strictEqual(md('[a](/abs/a.pdf) [b](~/b.md) [c](rel/c.go#L3) [d](mailto:x@y.z) [e](#top) [f](//h/x) `[g](g.md)`', { files: true }),
+    '<p><a class="md-file" data-openfile="/abs/a.pdf" role="link" tabindex="0">a</a> <a class="md-file" data-openfile="~/b.md" role="link" tabindex="0">b</a> ' +
+    '<a class="md-file" data-openfile="rel/c.go#L3" role="link" tabindex="0">c</a> [d](mailto:x@y.z) [e](#top) [f](//h/x) <code>[g](g.md)</code></p>');
+  assert.strictEqual(md('- [a](/a.pdf)', { files: true }), '<ul><li><a class="md-file" data-openfile="/a.pdf" role="link" tabindex="0">a</a></li></ul>');
+  assert.strictEqual(md('[a](/a.pdf)'), '<p>[a](/a.pdf)</p>'); // without files: text, as before
+});
+
 const { keyBytes, ctrlChar, b64utf8 } = require('./web/lib.js');
 test('keyBytes maps keys to what a terminal sends', () => {
   const k = (key, mods = {}) => keyBytes({ key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...mods });

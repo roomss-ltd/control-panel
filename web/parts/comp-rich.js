@@ -66,7 +66,10 @@
     const cols = spec.columns.map((c) => (typeof c === 'string' ? { key: c, label: c } : c));
     const val = (r, c, i) => (Array.isArray(r) ? r[i] : r[c.key]);
     const head = cols.map((c) => `<th class="${c.align === 'right' || ['number', 'percent'].includes(c.type) ? 'num' : ''}"><button type="button">${esc(c.label ?? c.key)}${ic('angle-down')}</button></th>`).join('');
-    const body = spec.rows.map((r) => `<tr>${cols.map((c, i) => { const [sv, h, cls] = tableCell(c, val(r, c, i)); return `<td class="${cls}${c.align === 'right' ? ' num' : ''}" data-v="${esc(sv)}">${h}</td>`; }).join('')}</tr>`).join('');
+    const cells = spec.rows.map((r) => cols.map((c, i) => tableCell(c, val(r, c, i))));
+    const filled = (i) => cells.map((row) => row[i]).filter(([sv]) => sv !== '');
+    const right = cols.map((c, i) => c.align === 'right' || (filled(i).length > 0 && filled(i).every(([, , cls]) => cls === 'num'))); // a column of numbers: its empty cells' dash sits with them
+    const body = cells.map((row) => `<tr>${row.map(([sv, h, cls], i) => `<td class="${cls || (sv === '' && right[i] ? 'num' : '')}${cols[i].align === 'right' ? ' num' : ''}" data-v="${esc(sv)}">${h}</td>`).join('')}</tr>`).join('');
     return `<figure class="ai-tblw">${spec.title ? `<figcaption>${esc(spec.title)}</figcaption>` : ''}<div class="ai-tbls"><table class="ai-tbl"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div></figure>`;
   }
   // a header sorts its column: first ascending, again to reverse; numbers as numbers, the rest as text
@@ -77,7 +80,8 @@
     th.dataset.dir = dir;
     const key = (r) => { const v = r.cells[i]?.dataset.v ?? ''; const n = parseFloat(v.replace(/[^\d.\-]/g, '')); return Number.isFinite(n) && /\d/.test(v) ? n : v.toLowerCase(); };
     const rows = [...t.tBodies[0].rows];
-    rows.sort((a, b) => { const x = key(a), y = key(b); const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y)); return dir === 'asc' ? c : -c; });
+    rows.sort((a, b) => { const x = key(a), y = key(b); if (x === '' || y === '') return (x === '') - (y === ''); // empty cells last, either way
+      const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y)); return dir === 'asc' ? c : -c; });
     t.tBodies[0].append(...rows);
   }
   const tableMount = (el) => el.addEventListener('click', (e) => {
@@ -123,15 +127,29 @@
   }
 
   // a monotone cubic through svg points (d3's curveMonotoneX): smooth like the source's curve, never overshooting
-  function uxCurve(P) {
+  function uxSlopes(P) {
     const n = P.length;
-    if (n < 3) return 'M' + P.map((p) => p.join(' ')).join(' L');
     const d = P.slice(1).map((p, i) => (p[1] - P[i][1]) / (p[0] - P[i][0] || 1));
     const m = P.map((_, i) => (i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2));
     d.forEach((dk, k) => { if (!dk) { m[k] = m[k + 1] = 0; return; } const a = m[k] / dk, b = m[k + 1] / dk, h = a * a + b * b; if (h > 9) { const t = 3 / Math.sqrt(h); m[k] = t * a * dk; m[k + 1] = t * b * dk; } });
+    return m;
+  }
+  function uxCurve(P) {
+    if (P.length < 3) return 'M' + P.map((p) => p.join(' ')).join(' L');
+    const m = uxSlopes(P);
     const f = (v) => +v.toFixed(1);
     return `M${f(P[0][0])} ${f(P[0][1])}` + P.slice(1).map((p, i) => { const q = P[i], h = (p[0] - q[0]) / 3;
       return ` C${f(q[0] + h)} ${f(q[1] + m[i] * h)}, ${f(p[0] - h)} ${f(p[1] - m[i + 1] * h)}, ${f(p[0])} ${f(p[1])}`; }).join('');
+  }
+  // uxCurveY: the drawn curve's y at x (each segment above is the cubic Hermite through its two points with their
+  // slopes; two points are a straight line, which the same formula gives)
+  function uxCurveY(P, x) {
+    const m = uxSlopes(P);
+    x = Math.min(Math.max(x, P[0][0]), P[P.length - 1][0]);
+    let k = 0;
+    while (k < P.length - 2 && P[k + 1][0] < x) k++;
+    const [xa, ya] = P[k], [xb, yb] = P[k + 1], h = xb - xa || 1, t = (x - xa) / h, t2 = t * t, t3 = t2 * t;
+    return (2 * t3 - 3 * t2 + 1) * ya + (t3 - 2 * t2 + t) * h * m[k] + (-2 * t3 + 3 * t2) * yb + (t3 - t2) * h * m[k + 1];
   }
 
   // ratemodel: {title, subtitle, label, value, pct, params: [{label, value}], points: [[x, y], …] (the curve),
@@ -146,12 +164,16 @@
       const X = (x) => 10 + ((x - x0) / (x1 - x0 || 1)) * 580, Y = (y) => 310 - ((y - y0) / (y1 - y0 || 1)) * 280;
       const pin = (v, dflt) => (v == null ? null : typeof v === 'object' ? { x: +v.x, label: v.label ?? dflt(+v.x) } : { x: +v, label: dflt(+v) });
       const mk = pin(s.marker, () => 'Optimal'), cur = pin(s.current, (x) => `Current ${x}%`);
-      let svg = `<path d="${uxCurve(pts.map((p) => [X(p[0]), Y(p[1])]))}" fill="none" stroke="#ffb37a" stroke-width="1.5" stroke-linecap="round"/>`;
+      const P = pts.map((p) => [X(p[0]), Y(p[1])]);
+      let svg = `<path d="${uxCurve(P)}" fill="none" stroke="#ffb37a" stroke-width="1.5" stroke-linecap="round"/>`;
       if (mk && Number.isFinite(mk.x)) { const x = X(mk.x), r = x + 10 + String(mk.label).length * 5.5 > 560; // right of the line as in the source; left when it would meet the curve's climb
         svg += `<line x1="${x}" y1="12" x2="${x}" y2="310" stroke="rgba(255,255,255,0.25)" stroke-width="1" stroke-dasharray="3 4"/>` +
           `<text x="${r ? x - 10 : x + 10}" y="70" fill="#737373" font-size="11"${r ? ' text-anchor="end"' : ''}>${esc(mk.label)}</text>`; }
-      if (cur && Number.isFinite(cur.x)) { const x = X(cur.x), l = x - 12 > 110; // left of its point, as in the source
-        svg += `<text x="${l ? x - 12 : x + 12}" y="150" fill="#f5f5f5" font-size="11" font-weight="500"${l ? ' text-anchor="end"' : ''}>${esc(cur.label)}</text>`; }
+      if (cur && Number.isFinite(cur.x)) { // a dot on the curve with a faint drop line; its label above it, to the left as in the source
+        const x = Math.min(Math.max(X(cur.x), 10), 590), y = +uxCurveY(P, x).toFixed(1), l = x - 10 > 110;
+        svg += `<line x1="${x}" y1="${y}" x2="${x}" y2="310" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>` +
+          `<circle cx="${x}" cy="${y}" r="4.5" fill="#f5f5f5" stroke="#ffb37a" stroke-width="2"/>` +
+          `<text x="${l ? x - 10 : x + 10}" y="${Math.max(y - 10, 14)}" fill="#f5f5f5" font-size="11" font-weight="500"${l ? ' text-anchor="end"' : ''}>${esc(cur.label)}</text>`; }
       chart = `<div class="ux-well ux-rm-c"><svg viewBox="0 0 600 320" aria-hidden="true">${svg}</svg></div>`;
     }
     const left = (s.label || s.value != null ? `<div class="ux-lab">${esc(s.label || '')}${uxIc('info', 'ux-i')}</div>` +
@@ -246,8 +268,10 @@
       }
       return { ...base, ...d };
     });
-    const scales = round ? {} : type === 'radar' ? { r: { grid: { color: 'rgba(255,255,255,.07)' }, angleLines: { color: 'rgba(255,255,255,.07)' }, pointLabels: { color: '#c9ced6' }, ticks: { display: false } } }
-      : { x: axis(), y: { ...axis(), beginAtZero: type === 'bar' } };
+    // radar and polarArea draw on a radial scale: themed, its tick labels off (Chart.js's default puts them on light
+    // boxes over the wedges); pie and doughnut have none
+    const scales = type === 'radar' || type === 'polarArea' ? { r: { grid: { color: 'rgba(255,255,255,.07)' }, angleLines: { color: 'rgba(255,255,255,.07)' }, pointLabels: { color: '#c9ced6' }, ticks: { display: false } } }
+      : round ? {} : { x: axis(), y: { ...axis(), beginAtZero: type === 'bar' } };
     if (spec.stacked && scales.x) scales.x.stacked = scales.y.stacked = true;
     const theme = {
       maintainAspectRatio: false, responsive: true, animation: { duration: 900, easing: 'easeOutQuart' },
@@ -282,6 +306,14 @@
 
   // ---- mermaid: the body is the diagram's source; title is an attribute on the fence ----
   let mermaidReady = false, mermaidN = 0;
+  // mermaidErr: a syntax error on one line (the error card shows a message's first line only): where, the text it
+  // stopped at and what it expected. Mermaid's parser says "Parse error on line 2:", then that text, a ---^ pointer
+  // and "Expecting 'SEMI', …, got 'MINUS'" on lines of their own.
+  function mermaidErr(e) {
+    const [head = 'Mermaid could not read it', ...rest] = String(e?.message || e || '').split('\n').map((l) => l.trim()).filter((l) => l && !/^-*\^$/.test(l));
+    const exp = rest.find((l) => /^Expecting /.test(l)), near = rest.filter((l) => l !== exp).join(' ');
+    return [head.replace(/:$/, ''), near && `near “${near}”`, exp].filter(Boolean).join(': ').slice(0, 300);
+  }
   async function mermaidMount(el, data) {
     put(el, shim('Drawing the diagram…'));
     await richLib('mermaid');
@@ -304,7 +336,8 @@
       });
       mermaidReady = true;
     }
-    const { svg } = await mermaid.render('cpc-mmd' + ++mermaidN, data.body); // a syntax error rejects: the registry's error card
+    let svg;
+    try { ({ svg } = await mermaid.render('cpc-mmd' + ++mermaidN, data.body)); } catch (e) { throw new Error(mermaidErr(e)); } // the registry's error card
     put(el, `<figure class="rich rich-mermaid">${data.title ? `<figcaption>${esc(data.title)}</figcaption>` : ''}<div class="rich-body">${svg}</div></figure>`);
   }
 
@@ -336,5 +369,5 @@
     card: { mount: cardMount },
   };
   for (const p of Object.entries(parts)) (window.CPC_PARTS ||= []).push(p);
-  if (typeof module === 'object') module.exports = { deepMerge, alpha, chartConfig, vennConfig };
+  if (typeof module === 'object') module.exports = { deepMerge, alpha, chartConfig, vennConfig, mermaidErr };
 }

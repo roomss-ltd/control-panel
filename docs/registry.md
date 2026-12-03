@@ -114,7 +114,9 @@ anything else (`components_test.js` fails on any other keyword):
 ### Where the chats call it
 
 - Claude chat (`app.js`): `mdc` calls `CPC.md(t, {chat:'claude'}, {files:false})` (memoised by text: the ctx is
-  constant); `renderBody` and `renderSub` call `CPC.enhance(body, CPC.claudeCtx())` right after `paintChat`.
+  constant); `renderBody` and `renderSub` call `CPC.enhance(body, CPC.claudeCtx())` right after `paintChat`. Its
+  `[text](path)` links open the file (`md(…, {files:true})`, `data-openfile`), and `CPC.paths(text, cwd)` names the
+  files a message's components show, which the turn's automatic file cards leave out.
 - J.A.R.V.I.S (`ai-rich.js`): `richMd(text, reply, opts)` is `CPC.md(text, CPC.jarvisCtx(reply), {...opts,
   files:true})`; `richEnhance(root)` is `CPC.enhance(root, CPC.jarvisCtx())` then `richStyleTables(root)`.
   `opts.files` adds J.A.R.V.I.S's two extra passes: Telegram's `<details>` blocks fold, and links to the box's files

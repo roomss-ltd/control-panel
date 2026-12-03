@@ -79,12 +79,18 @@ function ansiSegments(line) {
   return out;
 }
 
-// ---- chat markdown: escape first, then add structure; links only to http(s) ----
+// ---- chat markdown: escape first, then add structure; links only to http(s), and with files to local files ----
 
-function mdInline(src) {
+// a link target that is a file: a path, absolute, ~/ or relative, maybe with #L<line> (no scheme, no bare #anchor, no //host)
+const FILE_LINK = /^(?![a-z][\w+.-]*:|#|\/\/)\S+$/i;
+
+// files: [text](path) opens that file in the panel (data-openfile: app.js openFile resolves it against the chat's
+// repository), as Claude Code hands files over; without it such a link stays text
+function mdInline(src, files = false) {
   const codes = [];
   const s = esc(src).replace(/`([^`\n]+)`/g, (_, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; })
-    .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\[([^\]\n]+)\]\(([^\s)]+)\)/g, (m, label, url) => (/^https?:\/\//.test(url) ? `<a href="${url}" target="_blank" rel="noopener noreferrer">${label}</a>`
+      : files && FILE_LINK.test(url) ? `<a class="md-file" data-openfile="${url}" role="link" tabindex="0">${label}</a>` : m))
     .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
     .replace(/(^|[^\w*])\*([^*\n]+)\*(?![\w*])/g, '$1<i>$2</i>');
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[+i]}</code>`);
@@ -134,11 +140,13 @@ const cells = (row) => row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|
 
 // md: the markdown subset chat messages use (fenced code with syntax colours, box-drawing diagrams, quotes, tables, ordered and
 // bullet lists, inline formatting) as HTML. Everything is escaped first, so a message can't inject markup.
-function md(src) {
+// files: links to local files open them (mdInline); the Claude chat's.
+function md(src, { files = false } = {}) {
   const lines = String(src ?? '').replace(/\r\n?/g, '\n').split('\n');
   let html = '';
   let para = [];
-  const flush = () => { if (para.length) html += `<p>${para.map(mdInline).join('<br>')}</p>`; para = []; };
+  const inl = (x) => mdInline(x, files);
+  const flush = () => { if (para.length) html += `<p>${para.map(inl).join('<br>')}</p>`; para = []; };
   let i = 0;
   while (i < lines.length) {
     const l = lines[i];
@@ -158,7 +166,7 @@ function md(src) {
       i++;
     } else if ((m = l.match(/^(#{1,6})\s+(.*)$/))) {
       flush();
-      html += `<div class="mh mh${Math.min(m[1].length, 3)}">${mdInline(m[2])}</div>`;
+      html += `<div class="mh mh${Math.min(m[1].length, 3)}">${inl(m[2])}</div>`;
       i++;
     } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) {
       flush();
@@ -168,14 +176,14 @@ function md(src) {
       flush();
       const q = [];
       while (i < lines.length && /^\s*>/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ''));
-      html += `<blockquote>${q.map(mdInline).join('<br>')}</blockquote>`;
+      html += `<blockquote>${q.map(inl).join('<br>')}</blockquote>`;
     } else if (l.includes('|') && TABLE_SEP.test(lines[i + 1] || '')) {
       flush();
       const head = cells(l);
       const body = [];
       for (i += 2; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) body.push(cells(lines[i]));
-      html += `<table><thead><tr>${head.map((c) => `<th>${mdInline(c)}</th>`).join('')}</tr></thead><tbody>` +
-        body.map((r) => `<tr>${r.map((c) => `<td>${mdInline(c)}</td>`).join('')}</tr>`).join('') + '</tbody></table>';
+      html += `<table><thead><tr>${head.map((c) => `<th>${inl(c)}</th>`).join('')}</tr></thead><tbody>` +
+        body.map((r) => `<tr>${r.map((c) => `<td>${inl(c)}</td>`).join('')}</tr>`).join('') + '</tbody></table>';
     } else if ((m = l.match(LIST_RE))) {
       flush();
       const ordered = !!m[1];
@@ -184,7 +192,7 @@ function md(src) {
       let mm;
       while (i < lines.length && (mm = lines[i].match(LIST_RE)) && !!mm[1] === ordered) { items.push(mm[2]); i++; }
       const tag = ordered ? 'ol' : 'ul';
-      html += `<${tag}${ordered && first > 1 ? ` start="${first}"` : ''}>${items.map((x) => `<li>${mdInline(x)}</li>`).join('')}</${tag}>`;
+      html += `<${tag}${ordered && first > 1 ? ` start="${first}"` : ''}>${items.map((x) => `<li>${inl(x)}</li>`).join('')}</${tag}>`;
     } else if (BOX.test(l)) {
       flush();
       const d = [];

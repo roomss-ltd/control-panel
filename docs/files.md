@@ -9,8 +9,11 @@ read.
 - **File cards.** A turn that writes a document, or a message that names one that changed in the last six hours,
   ends with a card per file (`fileCards` in `web/app.js`, `mentionedFiles` in `transcript.go`). Cards cover HTML,
   Markdown, PDF, images, SVG, CSV and TSV, Excel and OpenDocument sheets, Word, OpenDocument text and RTF,
-  PowerPoint and OpenDocument slides, audio (mp3, wav, m4a, ogg, flac) and video (mp4, webm, mov). The path of an
-  edited file in the chat's work trace opens the same way.
+  PowerPoint and OpenDocument slides, audio (mp3, wav, m4a, ogg, flac) and video (mp4, webm, mov). A file the
+  turn's components already show (a `cp:file` card, a `cp:artifact` page: `CPC.paths`) gets no second card. The path
+  of an edited file in the chat's work trace opens the same way, and so does a markdown link to a file in a Claude
+  message, `[report.pdf](out/report.pdf)` or `[app.js:42](web/app.js#L42)` (absolute, `~/` or relative to the
+  repository; `#L<line>` opens the editor on that line), whatever its age.
 - **The viewer.** A card opens the file in the chat's preview pane (`window.cpOpenFile`, `web/parts/viewer.js`),
   with the same viewers as the Files page (`fmView1` in `web/files.js`): pdf.js, docx-preview, SheetJS, the
   PowerPoint renderer, images (HEIC too), audio and video players, Markdown with a live split, CSV as a table. Text

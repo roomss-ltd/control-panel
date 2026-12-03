@@ -105,6 +105,7 @@
       const t = stOpen(setOf(key), Object.assign(tab, { key }));
       body.classList.remove('st-min');
       draw();
+      asKeepPress(); // the chat narrows: what was pressed in it stays in view (artside.js)
       keep(key);
       if (t !== tab && tab.line) t.ed?.reveal(tab.line);
       return t;
