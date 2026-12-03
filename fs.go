@@ -381,6 +381,11 @@ var (
 // that is not a picture, a sound or a style. ponytail: srcset, and url() inside an inlined stylesheet, still lead
 // nowhere; resolve those too if pages need them.
 func (s *server) fsInlineAssets(page []byte, dir string) []byte {
+	// a page at the top of a Files root (home, /tmp) or at / would reach every picture and style in it: nothing comes
+	// in. The sandbox still lets a page's script load https: URLs, so what comes in is all it could ever send out.
+	if dir == "/" || slices.Contains(s.fsx.roots, dir) {
+		return page
+	}
 	left := int64(32 << 20)
 	inline := func(v string) string {
 		u, err := url.Parse(html.UnescapeString(v))
@@ -391,12 +396,28 @@ func (s *server) fsInlineAssets(page []byte, dir string) []byte {
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(dir, p)
 		}
-		ct, _, _ := strings.Cut(mime.TypeByExtension(strings.ToLower(filepath.Ext(p))), ";")
-		if !slices.Contains([]string{"image", "audio", "video", "font"}, strings.Split(ct, "/")[0]) && ct != "text/css" {
+		p = filepath.Clean(p)
+		// only the page's folder and below, and no hidden file or folder on the way (.git, .ssh, .env ...)
+		rel, err := filepath.Rel(dir, p)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, "../") {
+			return ""
+		}
+		for _, part := range strings.Split(rel, "/") {
+			if strings.HasPrefix(part, ".") {
+				return ""
+			}
+		}
+		// a link is never followed: a link named x.png could stand for any file beside it
+		if fi, err := os.Lstat(p); err != nil || fi.Mode()&os.ModeSymlink != 0 {
 			return ""
 		}
 		real, err := s.fsPath(p, true)
 		if err != nil || !strings.HasPrefix(real, dir+"/") {
+			return ""
+		}
+		// the type of the file read, by its own name
+		ct, _, _ := strings.Cut(mime.TypeByExtension(strings.ToLower(filepath.Ext(real))), ";")
+		if !slices.Contains([]string{"image", "audio", "video", "font"}, strings.Split(ct, "/")[0]) && ct != "text/css" {
 			return ""
 		}
 		fi, err := os.Stat(real)

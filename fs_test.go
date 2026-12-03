@@ -581,3 +581,34 @@ func TestFsTimingKeepsALineAnOpen(t *testing.T) {
 		t.Fatalf("%v %s", err, b)
 	}
 }
+
+// What a page never brings in: a link named like a picture (it could stand for any file beside it), anything under a
+// hidden folder, and, for a page at the top of home (a Files root), nothing at all.
+func TestFsRawPageInliningRefusesLinksHiddenAndRoots(t *testing.T) {
+	f := newFsEnv(t)
+	png := "\x89PNG\r\n\x1a\n0123"
+	writeFile(t, filepath.Join(f.home, "out", "notes.txt"), "secret")
+	writeFile(t, filepath.Join(f.home, "out", ".hidden", "a.png"), png)
+	writeFile(t, filepath.Join(f.home, "out", "ok.png"), png)
+	if err := os.Symlink(filepath.Join(f.home, "out", "notes.txt"), filepath.Join(f.home, "out", "x.png")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(f.home, "top.png"), png)
+	page := `<img src="x.png"><img src=".hidden/a.png"><img src="ok.png">`
+	writeFile(t, filepath.Join(f.home, "out", "page.html"), page)
+	writeFile(t, filepath.Join(f.home, "page.html"), `<img src="top.png">`)
+	get := func(path string) string {
+		h := f.authed(f.tok)
+		h["Sec-Fetch-Dest"] = "iframe"
+		r := f.do(t, "GET", "/api/fs/raw?path="+q(path), "", h)
+		b, _ := io.ReadAll(r.Body)
+		return string(b)
+	}
+	got := get(f.home + "/out/page.html")
+	if !strings.HasPrefix(got, `<img src="x.png"><img src=".hidden/a.png"><img src="data:image/png;base64,`) || strings.Contains(got, base64.StdEncoding.EncodeToString([]byte("secret"))) {
+		t.Errorf("served %q", got)
+	}
+	if got := get(f.home + "/page.html"); got != `<img src="top.png">` {
+		t.Errorf("a page at the top of home inlined: %q", got)
+	}
+}
