@@ -196,12 +196,17 @@ function checkBuild(v) {
   if (v === S.build || S.reloading) return;
   S.reloading = true;
   $('#update').hidden = false;
-  // unsaved code (a code view's editor, a Files tab) holds it too: a reload would throw the edits away
-  const busy = () => (typeof AS !== 'undefined' && !!AS.draft) || !!document.querySelector('.btw-pop, .code-ed.dirty, .fm-dirty') ||
-    [...document.querySelectorAll('textarea, input:not([type]), input[type=text], input[type=search]')].some((e) => e.id !== 'dr-text' && e.value.trim());
+  // only what a reload would lose holds it: a comment's words or its drawings not sent yet, unsaved code (a code view,
+  // a Files tab), and words the owner typed into a visible message box (the chat's own box is saved first; the
+  // terminal box sends as it types). Filters, search boxes, dialogs' fields and anything prefilled never hold it: they
+  // held one tab on an old build for hours.
+  const busy = () => (typeof AS !== 'undefined' && !!AS.draft) || !!document.querySelector('.code-ed.dirty, .fm-dirty') ||
+    [...document.querySelectorAll('textarea')].some((e) => e.dataset.typed && e.id !== 'dr-text' && e.id !== 'term-in' && e.value.trim() && e.getClientRects().length > 0);
   const tick = () => { if (busy()) return setTimeout(tick, 3000); saveDraft(D.key, false); reloadNow(); };
   setTimeout(tick, 1000);
 }
+// a message box the owner typed into (a trusted keystroke), for checkBuild: a box filled by the page is not theirs
+document.addEventListener('input', (e) => { if (e.isTrusted && e.target instanceof HTMLTextAreaElement) e.target.dataset.typed = '1'; }, true);
 function reloadNow() {
   try { sessionStorage.setItem('cp-reopen', JSON.stringify({ key: D.key, mode: D.mode })); } catch { /* no storage: the list comes back instead */ }
   location.reload();
