@@ -98,7 +98,19 @@ around it at any width; a highlight follows its quote. A mark whose element is g
 `thread` holds the id of the mark's btw side thread, in a Claude pane ([btw.md](btw.md) § Where threads start).
 
 The header's tools: Comment (a pin), **Browse** (a pointing hand: no annotation at all, the page as it is, its links
-and its own cursors, where selecting text brings up the bar below), Draw, Arrow, Box and Text.
+and its own cursors, where selecting text brings up the bar below), Draw, Arrow, Box and Text. Browse is the tool
+when none is on: a second click on the tool in hand, or Esc (in the panel or in the page, which tells the panel with
+`{op:'esc'}`, honoured only while its frame holds the focus), goes back to it. Then two toggles, each undone by a
+second click:
+
+- **Hide marks** (an eye struck through) takes every drawing and highlight off the page; the pins stay. A pin's click
+  draws its mark in full while its popover is open (`{op:'shown', id}`).
+- **Show resolved** (an eye with a check) brings back the pins of resolved comments, which the page leaves out by
+  default. This browser remembers it (`localStorage` `asResolved`).
+
+What a mark draws: while its side thread runs, only its pin, with the amber dot (its drawings fold into it, so the
+page stays clear for the rest of the review); once resolved, nothing, unless Show resolved is on (the pin) or its
+popover is open (the pin and the drawings). The list keeps every mark, done ones dimmed.
 
 - **Writing a comment.** The page is an agent's HTML, and its scripts share `review.js`'s frame, so the page only
   proposes where (`{op:'anchor'}`: a click with the pin or text tool, a drawing, or Comment or Ask on a selection's
@@ -126,7 +138,7 @@ and its own cursors, where selecting text brings up the bar below), Draw, Arrow,
   and one shape; otherwise it is ignored.
 - **Replies.** A mark's popover lists its replies (as text, never HTML) and has a reply box. An owner reply is
   appended to the mark, saved, and sent to the chat as `[Reply on the artefact "…"]`, quoting the mark. Pins carry a
-  badge with the number of replies; a resolved mark with replies keeps its pin.
+  badge with the number of replies; a resolved mark's pin shows only with Show resolved.
 - **The header's Send** sends the open marks without a thread (one whose send failed, one the agent wrote into the
   marks file) only after a bar over the page shows exactly the text that would go; its Send waits a moment after
   the bar appears or changes, and sends only if the text is still the one shown.

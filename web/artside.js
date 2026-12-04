@@ -20,8 +20,10 @@
 // the owner's initials (BTW.me), the avatar on its draft pin. AS.pop: asPop's popover.
 // btw: AS.threads, the side threads on this page by id (BTW.list); AS.tstate, each threaded mark's pin state as last
 // seen; AS.starting, the marks whose thread is being started. AS.show: the mark the panel's list asked the page to show
-// (its popover opens though the focus is in the panel).
-const AS = { here: 0, path: '', title: '', ctx: null, marks: [], base: [], cmt: '0', q: Promise.resolve(), watching: false, tool: '', mtime: '', y: 0, timer: 0, pending: false, sending: false,
+// (its popover opens though the focus is in the panel). AS.tool: the toolbar's tool, Browse ('hl') when none is on.
+// AS.hide: the owner hid the drawings (pins stay); AS.shown: the mark whose popover is open, which the page draws in
+// full. Whether resolved marks show is the browser's (asResolved).
+const AS = { here: 0, path: '', title: '', ctx: null, marks: [], base: [], cmt: '0', q: Promise.resolve(), watching: false, tool: 'hl', hide: false, shown: '', mtime: '', y: 0, timer: 0, pending: false, sending: false,
   draft: null, me: 'Y', pop: null, threads: {}, tstate: {}, tsig: '', starting: new Set(), listing: false, tick: 0, show: '' };
 const asRaw = (p, review) => '/api/fs/raw?path=' + encodeURIComponent(p) + (review ? '&review=1' : '');
 // hl is Browse: no annotation tool, the page as it is (its links, its cursors), where a selection brings up the bar
@@ -56,7 +58,7 @@ function artSide(path, title, ctx) {
   asSize(store.get('artW', ''), '');
   asPopClose();
   if (AS.draft) window.BTW?.close?.(); // the last page's new comment
-  Object.assign(AS, { path, title: title || path.split('/').pop(), ctx, marks: [], base: [], cmt: '0', q: Promise.resolve(), watching: false, tool: '', y: 0, pending: false, mtime: '',
+  Object.assign(AS, { path, title: title || path.split('/').pop(), ctx, marks: [], base: [], cmt: '0', q: Promise.resolve(), watching: false, tool: 'hl', hide: false, shown: '', y: 0, pending: false, mtime: '',
     draft: null, threads: {}, tstate: {}, tsig: '', starting: new Set(), listing: false, tick: 0, show: '' });
   window.BTW?.me?.().then((me) => { AS.me = me || 'Y'; asTool(); });
   el.hidden = false;
@@ -86,6 +88,7 @@ const asBtw = () => AS.ctx?.kind === 'pane' && !!window.BTW && findPane(AS.ctx.s
 // the marks still to send: open, and not a side thread's (that went to its thread; its popover's "Send to main chat"
 // sends it on), nor one whose thread is starting (Send takes it only if that fails)
 const asOpen = () => AS.marks.filter((m) => !m.done && !m.thread && !AS.starting.has(m.id));
+const asResolved = () => store.get('asResolved', '') === '1';
 function asHead() {
   const el = $('#art-side'), n = asOpen().length, max = document.body.classList.contains('art-max'), open = AS.marks.filter((m) => !m.done).length;
   $('.as-strip span', el).textContent = AS.title;
@@ -96,6 +99,8 @@ function asHead() {
     `<a class="icon-btn ghost sm" href="${esc(asRaw(AS.path))}" target="_blank" rel="noopener" title="Open in a tab" aria-label="Open in a tab">${ic('arrow-up-right')}</a>` +
     `<button type="button" class="icon-btn ghost sm" data-as="close" title="Close" aria-label="Close">${IC.x}</button>`;
   $('.as-tools', el).innerHTML = AS_TOOLS.map(([k, i, l]) => `<button type="button" data-tool="${k}" title="${l}" aria-label="${l}" aria-pressed="${AS.tool === k}">${ic(i)}</button>`).join('') +
+    `<span class="as-sep"></span><button type="button" data-as="hide" title="Hide marks: the drawings leave the page, the pins stay" aria-label="Hide marks" aria-pressed="${AS.hide}">${ic('eye-slash')}</button>` +
+    `<button type="button" data-as="resolved" title="Show resolved: the pins of the comments that are done" aria-label="Show resolved" aria-pressed="${asResolved()}">${ic('eye-check')}</button>` +
     `<span class="as-sep"></span><button type="button" class="as-cnt" data-as="list" aria-pressed="${!$('.as-list', el).hidden}" title="Your marks">${open} open</button>` +
     (n && !AS.sending ? `<span class="spacer"></span><button type="button" class="as-send" data-as="send">${ic('direct-send')}<span>Send ${n}</span></button>` : '');
 }
@@ -106,7 +111,7 @@ function asList() {
 }
 async function asClick(e) {
   const t = e.target.closest('[data-tool]');
-  if (t) { AS.tool = AS.tool === t.dataset.tool ? '' : t.dataset.tool; asTool(); return asHead(); }
+  if (t) { AS.tool = AS.tool === t.dataset.tool ? 'hl' : t.dataset.tool; asTool(); return asHead(); } // a second click: back to Browse
   const mk = e.target.closest('[data-mark]');
   if (mk) { $('#art-side .as-list').hidden = true; asHead(); AS.show = mk.dataset.mark; return asPost({ op: 'show', id: mk.dataset.mark }); }
   const a = e.target.closest('[data-as]')?.dataset.as;
@@ -114,6 +119,7 @@ async function asClick(e) {
   if (a === 'max' || a === 'min' || a === 'show') { asSize('', a === 'show' ? '' : document.body.classList.contains('art-' + a) ? '' : a); return asHead(); }
   if (a === 'reload') return asReload();
   if (a === 'list') { const l = $('#art-side .as-list'); l.hidden = !l.hidden; asList(); return asHead(); }
+  if (a === 'hide' || a === 'resolved') { if (a === 'hide') AS.hide = !AS.hide; else store.set('asResolved', asResolved() ? '' : '1'); asTool(); return asHead(); }
   if (a === 'send') return asAsk(asSendAsk);
 }
 // its width: dragged (kept for next time), full screen (the artefact over everything) or tucked to a strip (the chat
@@ -156,7 +162,11 @@ function asHere() {
 }
 const asFrame = () => $('#art-side .as-f');
 const asPost = (o) => asFrame()?.contentWindow?.postMessage({ type: 'cp-comments', ...o }, '*');
-const asTool = () => asPost({ op: 'tool', tool: AS.tool, me: AS.me });
+const asTool = () => asPost({ op: 'tool', tool: AS.tool, me: AS.me, hide: AS.hide, resolved: asResolved() });
+// asToolOff: Esc, in the panel or the page: back to Browse
+function asToolOff() { if (AS.tool === 'hl') return; AS.tool = 'hl'; asTool(); asHead(); }
+// asReveal: the page draws this mark in full while its popover is open ('': none is)
+const asReveal = (id) => { AS.shown = id; asPost({ op: 'shown', id }); };
 const asCopy = (marks) => JSON.parse(JSON.stringify(marks));
 // the page shows these marks now (replies that came in, a merge after a save), and so does an open popover of ours
 const asShow = (extra) => { asPost({ op: 'loaded', ok: true, comments: AS.marks, ...extra }); asPopPaint(); };
@@ -548,13 +558,13 @@ function asOpenMark(id, r) {
   const m = typeof id === 'string' && AS.marks.find((x) => x.id === id), asked = !!m && AS.show === id;
   if (!m || !(asked ? !asKept() : asPageMay())) return;
   if (asked) AS.show = '';
-  const at = asAt(r);
+  const at = asAt(r), hide = () => { if (AS.shown === m.id) asReveal(''); }; // its drawings fold back as it closes
   if (m.thread && window.BTW) {
     const t = AS.threads[m.thread];
     asPopClose();
-    return BTW.open({ id: m.thread, thread: t, anchor: asBtwAnchor(AS.path, m), ctx: asBtwCtx(m.id), onChange: asThreadSeen, at, pending: t?.state === 'running' && !t.turns ? m.text : '' });
-  }
-  asPop({ id: m.id, at });
+    BTW.open({ id: m.thread, thread: t, anchor: asBtwAnchor(AS.path, m), ctx: asBtwCtx(m.id), onChange: asThreadSeen, at, pending: t?.state === 'running' && !t.turns ? m.text : '', onClose: hide });
+  } else asPop({ id: m.id, at, onClose: hide });
+  asReveal(m.id);
 }
 // the popover learnt a thread's state: its pin follows at once. A deleted thread takes its mark with it.
 function asThreadSeen(t) {
@@ -568,6 +578,12 @@ function asThreadSeen(t) {
     asHead();
   }
   asPins();
+}
+// asAutoResolve: Claude finished the comment's thread: it is resolved as its popover's Resolve does (the main session's
+// next prompt hears of it), so its pin and drawings leave the page and it stays in the list as done. A reply reopens it.
+async function asAutoResolve(id) {
+  const r = await api('/api/btw/resolve', { id }).catch(() => null);
+  if (r?.thread) asThreadSeen(r.thread);
 }
 // the threads on this page: with the page's watch, every 6 s, and every 1.5 s while one of them runs
 async function asThreadPoll() {
@@ -584,8 +600,9 @@ async function asThreadPoll() {
 // resolved since we last looked resolves its mark, one reopened by a reply reopens it. force: the page reloaded and
 // needs the states again.
 function asPins(force) {
-  const { states, done } = asThreadMarks(AS.marks, AS.threads, AS.tstate);
+  const { states, done, ended } = asThreadMarks(AS.marks, AS.threads, AS.tstate);
   AS.tstate = { ...states };
+  for (const id of ended) asAutoResolve(id);
   if (Object.keys(done).length) {
     for (const m of AS.marks) if (m.id in done) m.done = done[m.id];
     asSave();
@@ -651,12 +668,13 @@ function asSave() {
     if (path === AS.path) toast("Couldn't save your marks", true);
   });
 }
-// the page (re)loaded: it gets the marks on disk merged with any of ours not saved yet, and the tool in hand
+// the page (re)loaded: it gets the marks on disk merged with any of ours not saved yet, the tool in hand and what shows
 function asLoad() {
   return asQ(async () => {
     await asPull();
     asShow({ y: AS.y });
     asTool();
+    if (AS.shown) asReveal(AS.shown); // a popover still open over the reloaded page
     asPins(true);
     asHead();
   });
@@ -733,21 +751,23 @@ function mergeMarks(base, local, disk) {
 }
 
 // asThreadMarks(marks, threads, seen) is what side threads say about their marks: states, each threaded mark's pin
-// state by mark id (running, replied, failed or resolved; threads by id), and done, the marks whose done flag follows
+// state by mark id (running, replied, failed or resolved; threads by id), done, the marks whose done flag follows
 // their thread: true for a thread resolved since seen (the states as last looked at), false for one that a reply
-// reopened. Pure.
+// reopened, and ended, the threads (ids) whose turn ended well since seen: running then, replied now. A failed turn
+// (stopped at its budget too) is not one. Pure.
 function asThreadMarks(marks, threads, seen) {
-  const states = {}, done = {};
+  const states = {}, done = {}, ended = [];
   for (const m of Array.isArray(marks) ? marks : []) {
     const t = m?.thread && threads?.[m.thread];
     if (!t) continue;
     const s = t.state === 'idle' ? 'replied' : t.state, was = seen?.[m.id]; // idle: a turn answered
     states[m.id] = s;
     if (s === was) continue;
+    if (s === 'replied' && was === 'running' && !m.done) ended.push(m.thread);
     if (s === 'resolved' && !m.done) done[m.id] = true;
     else if (was === 'resolved' && m.done) done[m.id] = false;
   }
-  return { states, done };
+  return { states, done, ended };
 }
 
 if (typeof module === 'object') module.exports = { mergeMarks, asThreadMarks, asBtwFirst, asLabel, asText, asAnchor, asPopHTML, asShapes, AS };
@@ -755,7 +775,8 @@ else {
   // The page is an agent's HTML, and its scripts share review.js's window: they can post anything review.js posts, at
   // any moment (a click or key anywhere in the panel activates the page's window too). So all it can say is where:
   // which marks to load, a new comment's place (an empty popover for the owner to write in) and which mark's popover
-  // to open. Words, sends and threads come only from the owner's own typing and clicks in the panel.
+  // to open, and, while it holds the focus, that Esc was pressed (the tool goes back to Browse). Words, sends and
+  // threads come only from the owner's own typing and clicks in the panel.
   addEventListener('message', (e) => {
     const f = asFrame(), m = e.data;
     if (!f || e.source !== f.contentWindow || !m || m.type !== 'cp-comments' || !AS.path) return;
@@ -763,6 +784,7 @@ else {
     if (m.op === 'anchor') return asCompose(m.anchor, m.html, m.rect);
     if (m.op === 'open') return asOpenMark(m.id, m.rect);
     if (m.op === 'scrolled') AS.y = Math.max(0, +m.y || 0);
+    if (m.op === 'esc' && asInFrame()) asToolOff(); // the owner's Esc in the page (it holds the focus)
   });
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && AS.path && AS.tool && !e.target.closest?.('input, textarea')) { AS.tool = ''; asPost({ op: 'tool', tool: '' }); asHead(); } });
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && AS.path && !e.target.closest?.('input, textarea')) asToolOff(); });
 }

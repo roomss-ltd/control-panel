@@ -174,7 +174,18 @@ test('threaded marks: pin states, and done following the thread (resolved since 
   const seen = { a: 'replied', b: 'resolved', c: 'resolved' };
   const next = asThreadMarks(marks, { ...threads, t1: { state: 'resolved' } }, seen);
   assert.deepStrictEqual(next.done, { a: true, b: false });
-  assert.deepStrictEqual(asThreadMarks(null, threads, {}), { states: {}, done: {} });
+  assert.deepStrictEqual(asThreadMarks(null, threads, {}).done, {});
+});
+
+test('threaded marks: a turn that ended well since last seen is ended (auto-resolved); failed, stopped or unseen ones are not', () => {
+  const mark = (id, more) => ({ id, kind: 'box', at: '2026-01-01T10:00:00Z', x: 0.5, y: 100, target: '<td>', text: 'note ' + id, ...more });
+  const marks = [mark('a', { thread: 't1' }), mark('b', { thread: 't2' }), mark('c', { thread: 't3' }), mark('d', { thread: 't4', done: true }), mark('e', { thread: 't5' })];
+  const threads = { t1: { state: 'idle' }, t2: { state: 'failed' }, t3: { state: 'idle' }, t4: { state: 'idle' }, t5: { state: 'running' } };
+  // a and b ran when last seen: a answered, b failed (a turn stopped at its budget fails too); c was already answered;
+  // d is done; e still runs
+  const seen = { a: 'running', b: 'running', c: 'replied', d: 'running', e: 'running' };
+  assert.deepStrictEqual([...asThreadMarks(marks, threads, seen).ended], ['t1']);
+  assert.strictEqual(asThreadMarks(marks, threads, {}).ended.length, 0); // never seen running (the page was closed): left to the owner
 });
 
 // review.js (the layer in the page) in a few stubbed DOM nodes: a page scrolled 1,200 px down, one cell under the
@@ -242,6 +253,32 @@ test('review.js: a new comment is proposed at the point the click or drawing end
   assert.ok(!p.pins.innerHTML.includes('draft'));
   p.panel({ op: 'draft', draft: null }); // turned down: the shape goes
   assert.ok(!p.svg.innerHTML.includes('<rect'), p.svg.innerHTML);
+});
+
+test('review.js: running threads fold their drawings into the pin, Hide marks takes all off, resolved ones go unless shown', () => {
+  const p = reviewPage(), rects = () => (p.svg.innerHTML.match(/<rect /g) || []).length;
+  const box = (id, more) => ({ id, kind: 'box', x: 0.3, y: 1300, pts: [[0.1, 1250], [0.5, 1350]], target: 'td', text: 'note ' + id, ...more });
+  p.panel({ op: 'tool', tool: 'hl' });
+  p.panel({ op: 'loaded', ok: true, comments: [box('a'), box('b', { thread: 't2' }), box('c', { thread: 't3', done: true })] });
+  p.panel({ op: 'threads', states: { b: 'running', c: 'resolved' }, counts: { b: 1, c: 2 }, unread: {} });
+  assert.strictEqual(rects(), 1); // a's: b runs (its pin only), c is resolved
+  assert.match(p.pins.innerHTML, /class="pin th running"[^]*<b class="running">/); // b's pin, working
+  assert.ok(!p.pins.innerHTML.includes('resolved'), p.pins.innerHTML); // c: no pin by default
+  p.panel({ op: 'shown', id: 'b' }); // b's popover opened from its pin: its drawing comes back while it is open
+  assert.strictEqual(rects(), 2);
+  p.panel({ op: 'shown', id: '' });
+  assert.strictEqual(rects(), 1);
+  p.panel({ op: 'tool', tool: 'hl', hide: true }); // Hide marks: no drawings, the pins stay
+  assert.strictEqual(rects(), 0);
+  assert.strictEqual((p.pins.innerHTML.match(/class="pin/g) || []).length, 2);
+  p.panel({ op: 'tool', tool: 'hl', hide: true, resolved: true }); // Show resolved: c's pin, a green check
+  assert.match(p.pins.innerHTML, /class="pin th resolved"/);
+  p.panel({ op: 'tool', tool: 'hl' }); // both off again
+  assert.strictEqual(rects(), 1);
+  assert.ok(!p.pins.innerHTML.includes('resolved'));
+  // Esc in the page: a key here never reaches the panel, so the page tells it (the panel puts the tool back to Browse)
+  p.win.on.keydown.forEach((f) => f({ key: 'Escape', target: p.doc.body }));
+  assert.ok(p.posted.some((m) => m.op === 'esc'));
 });
 
 test('review.js: a selection shows the bar first (Copy, Comment, Ask); only Comment or Ask proposes, and Esc drops it', () => {

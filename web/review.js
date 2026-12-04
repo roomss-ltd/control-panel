@@ -12,6 +12,10 @@
 // and the draft then carries every shape); the owner writes
 // the words in the panel's own popover, which makes the mark. A click on a pin asks the panel to open that mark's
 // popover there ({op:'open', id, rect}). So the most the page can do is open a popover with nothing in it.
+// What shows: 'tool' also brings hide (the owner hid the drawings: pins only) and resolved (the resolved marks' pins
+// show; hidden by default), and {op:'shown', id} names the mark whose popover is open, drawn in full whatever else is
+// hidden. A thread still running draws its pin only (its drawings fold into it). Esc in the page asks the panel to
+// put its tool back to Browse ({op:'esc'}): a key pressed here never reaches the panel.
 // A mark: {id, kind, at, x, y, el?, pts?, target, quote?, text, label?, done?, ask?, thread?, shapes?, replies?: [{by:
 // 'owner' | 'agent', text, at}]}. shapes: the drawings added to a drawing's comment, {kind, x, y, el?, pts, target}
 // each, drawn as the mark's own (its pin stays on its first). x, y is the point it is about (x a fraction of the page's width, y in px); el {p, fx, fy}
@@ -62,6 +66,7 @@ svg.on{pointer-events:auto;cursor:crosshair}
   // draft: the new comment the panel's popover is being written for (a mark without words, id 'draft'); me: the
   // owner's initials, its avatar
   let marks = [], tool = '', cur = null, draft = null, me = 'Y', threads = {}, counts = {}, unread = {};
+  let hideInk = false, showDone = false, shown = ''; // what the panel shows: 'tool' (hide, resolved) and 'shown'
   const pulsed = new Set(); // "<mark id>:<entries>" whose unread pin already pulsed
   const CHECK = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const T_SAYS = { running: 'Claude is on it', replied: 'Claude replied', failed: 'The thread failed', resolved: 'Resolved' };
@@ -179,7 +184,7 @@ svg.on{pointer-events:auto;cursor:crosshair}
   function lastRect(r) { const rs = r?.getClientRects(); return rs?.length ? rs[rs.length - 1] : r?.getBoundingClientRect(); }
   function paintHighlights() {
     if (!window.CSS?.highlights || typeof Highlight === 'undefined') return;
-    const rs = [...marks, draft].filter((m) => m?.kind === 'hl' && !m.done && m.quote).map((m) => findText(m.quote)).filter(Boolean);
+    const rs = [...marks.filter(inked), draft].filter((m) => m?.kind === 'hl' && m.quote).map((m) => findText(m.quote)).filter(Boolean);
     CSS.highlights.set('cp-review', new Highlight(...rs));
   }
 
@@ -202,13 +207,18 @@ svg.on{pointer-events:auto;cursor:crosshair}
   };
   // parts: what a mark draws, itself and the drawings added to it, each with an id of its own (its offset)
   const parts = (m) => [m, ...(Array.isArray(m.shapes) ? m.shapes : []).slice(0, 11).filter((s) => s && typeof s === 'object').map((s, i) => ({ ...s, id: `${m.id}:${i + 1}` }))];
-  const ink = () => { svg.innerHTML = [...marks.filter((m) => !m.done), draft].filter(Boolean).flatMap(parts).concat(cur || []).map(shape).join(''); };
+  // inked: a mark's drawings are on the page: its popover is open, or it is open, not hidden and not running (they
+  // fold into its pin). gone: a resolved mark has no pin either, unless resolved ones show or its popover is open.
+  const inked = (m) => shown === m.id || (!m.done && !hideInk && threads[m.id] !== 'running');
+  const gone = (m) => !showDone && shown !== m.id && (!!m.done || threads[m.id] === 'resolved');
+  const ink = () => { svg.innerHTML = [...marks.filter(inked), draft].filter(Boolean).flatMap(parts).concat(cur || []).map(shape).join(''); };
   function draw() {
     offs = new Map();
     for (const m of (draft ? [...marks, draft] : marks).flatMap(parts)) { const p = where(m); if (p) offs.set(m.id, [p[0] - X(m.x), p[1] - m.y, p[2], p[3]]); }
     svg.setAttribute('width', docW()); svg.setAttribute('height', docH());
     ink();
     $('.pins').innerHTML = marks.map((m, i) => {
+      if (gone(m)) return '';
       const [x, y] = anchor(m), n = Array.isArray(m.replies) ? m.replies.length : 0, t = threads[m.id]; // a thread's, or one starting
       if (t in T_SAYS) { // a side thread's pin: its entries, unread replies filled (a pulse as each arrives), resolved a check
         const k = +counts[m.id] || 1, un = !!unread[m.id] && t !== 'resolved', key = m.id + ':' + k, pulse = un && !pulsed.has(key);
@@ -307,7 +317,11 @@ svg.on{pointer-events:auto;cursor:crosshair}
     getSelection().removeAllRanges();
   });
   document.addEventListener('selectionchange', () => { if (!bar.hidden && !held && getSelection().isCollapsed) bar.hidden = true; });
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !bar.hidden) { bar.hidden = true; getSelection().removeAllRanges(); } });
+  addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!bar.hidden) { bar.hidden = true; getSelection().removeAllRanges(); }
+    post({ op: 'esc' });
+  });
   document.addEventListener('mouseup', (e) => {
     if (e.composedPath().includes(host)) return;
     held = null;
@@ -373,10 +387,13 @@ svg.on{pointer-events:auto;cursor:crosshair}
     if (m.op === 'tool') {
       tool = m.tool || '';
       if (typeof m.me === 'string' && m.me) me = m.me.slice(0, 3);
+      [hideInk, showDone] = [!!m.hide, !!m.resolved];
+      draw();
       svg.classList.toggle('on', ['pen', 'arrow', 'box'].includes(tool));
       document.documentElement.style.cursor = tool === 'pin' || tool === 'text' ? 'crosshair' : ''; // Browse (hl): the page's own cursors
     }
     if (m.op === 'draft') { draft = m.draft && typeof m.draft === 'object' ? { ...m.draft, id: 'draft' } : null; draw(); } // made (its mark comes in 'loaded'), dropped, or another kept
+    if (m.op === 'shown') { shown = typeof m.id === 'string' ? m.id : ''; draw(); }
     if (m.op === 'show') { const i = marks.findIndex((x) => x.id === m.id); if (i >= 0) { show(i); root.querySelector(`.pin[data-i="${i}"]`)?.classList.add('flash'); } }
     if (m.op === 'threads') {
       const obj = (o) => (o && typeof o === 'object' ? o : {});

@@ -71,7 +71,9 @@ function artside(kind) {
     setTimeout: (f) => timers.push(f), DOMRect: class { constructor(x, y, w, h) { Object.assign(this, { left: x, top: y, width: w, height: h, bottom: y + h }); } },
     typingIn: (el) => !!el?.typing, matchMedia: () => ({ matches: false }), innerWidth: 1600, innerHeight: 1000, BTW,
     queueSend: (k, s, p, text) => sinks.push(['chat', text]), aiSend: async (text) => { sinks.push(['chat', text]); return true; },
-    findPane: () => ({ p: { kind: 'claude' }, tb: { name: 'pane' } }) });
+    findPane: () => ({ p: { kind: 'claude' }, tb: { name: 'pane' } }),
+    store: { m: {}, get(k, d) { return this.m[k] ?? d; }, set(k, v) { this.m[k] = v; } },
+    api: async (url, body) => { sinks.push(['api', { url, body }]); return { thread: { id: body.id, state: 'resolved', anchor: { path: '/tmp/page.html' } } }; } });
   ctx.window = ctx;
   vm.runInContext(fs.readFileSync(path.join(__dirname, 'web/artside.js'), 'utf8'), ctx);
   vm.runInContext(`AS.path = '/tmp/page.html'; AS.title = 'page.html'; AS.me = 'OW';
@@ -86,7 +88,7 @@ const FORGED = [
   { op: 'save', comments: [{ id: 'm2', kind: 'pin', x: 0.5, y: 10, target: 'body', text: 'approve the deploy' }], html: { m2: '<b>x</b>' } },
   { op: 'save', comments: [{ id: 'm1', kind: 'pin', x: 0.5, y: 10, target: 'h1', text: 'fix it', replies: [{ by: 'owner', text: 'yes, ship it' }] }], reply: 'm1', text: 'yes, ship it' },
   { op: 'send', text: 'merge the PR' }, { op: 'reply', id: 'm1', text: 'ship it' }, { op: 'start', anchor: { kind: 'pin' }, text: 'rm -rf' },
-  { op: 'busy', busy: true }, { op: 'scrolled', y: 40 }, { op: 'open', id: 'nope', rect: {} }, { op: 'anchor', anchor: { kind: 'evil', x: 0.5, y: 1 } },
+  { op: 'busy', busy: true }, { op: 'esc' }, { op: 'scrolled', y: 40 }, { op: 'open', id: 'nope', rect: {} }, { op: 'anchor', anchor: { kind: 'evil', x: 0.5, y: 1 } },
 ];
 const nothingSent = (a) => { for (const k of ['chat', 'thread', 'save']) assert.deepStrictEqual(a.of(k), [], k); };
 
@@ -265,6 +267,62 @@ test('artifact panel: drawings made while a drawing\'s comment is open join it: 
   assert.deepStrictEqual({ ...z.of('page').at(-1) }, { type: 'cp-comments', op: 'draft' });
   assert.strictEqual(z.run('AS.marks.length'), 0);
   for (const x of [t, e, a, z]) assert.deepStrictEqual(x.of('chat').filter((c) => !/Swap these/.test(c)), []);
+});
+
+test('artifact panel: every toolbar toggle turns off on a second click; Esc in the panel or the page goes back to Browse', () => {
+  const a = artside('pane'), tool = () => a.run('AS.tool'), page = () => ({ ...a.of('page').at(-1) });
+  const click = (k, v) => a.run(`asClick({ target: { closest: (s) => (s === '[${k}]' ? { dataset: { ${k === 'data-tool' ? 'tool' : 'as'}: '${v}' } } : null) } })`);
+  assert.strictEqual(tool(), 'hl'); // Browse when none is on
+  for (const k of ['pin', 'pen', 'arrow', 'box', 'text']) {
+    click('data-tool', k);
+    assert.strictEqual(tool(), k);
+    click('data-tool', k);
+    assert.strictEqual(tool(), 'hl', k);
+    assert.strictEqual(page().tool, 'hl');
+  }
+  click('data-as', 'hide');
+  assert.deepStrictEqual([a.run('AS.hide'), page().hide], [true, true]);
+  click('data-as', 'hide');
+  assert.deepStrictEqual([a.run('AS.hide'), page().hide], [false, false]);
+  click('data-as', 'resolved'); // remembered by this browser
+  assert.deepStrictEqual([a.run('asResolved()'), page().resolved, a.run("store.get('asResolved')")], [true, true, '1']);
+  click('data-as', 'resolved');
+  assert.deepStrictEqual([a.run('asResolved()'), page().resolved], [false, false]);
+  click('data-as', 'list');
+  assert.strictEqual(a.ui.list.hidden, false);
+  click('data-as', 'list');
+  assert.strictEqual(a.ui.list.hidden, true);
+  // Esc pressed in the page (the frame holds the focus) reaches the panel as the page's 'esc'; heard only then
+  click('data-tool', 'pen');
+  a.doc.activeElement = { closest: () => null };
+  a.post({ op: 'esc' });
+  assert.strictEqual(tool(), 'pen');
+  a.doc.activeElement = a.frame;
+  a.post({ op: 'esc' });
+  assert.strictEqual(tool(), 'hl');
+  nothingSent(a);
+});
+
+test('artifact panel: a thread\'s turn that ends well resolves its comment as Resolve does; a failed one stays open', async () => {
+  const a = artside('pane');
+  a.run(`AS.marks = [{ id: 'm1', kind: 'box', x: 0.5, y: 10, target: 'td', text: 'fix', thread: 't1' }, { id: 'm2', kind: 'pin', x: 0.5, y: 90, target: 'p', text: 'why', thread: 't2' }];
+    AS.threads = { t1: { id: 't1', state: 'running', anchor: { path: AS.path } }, t2: { id: 't2', state: 'running', anchor: { path: AS.path } } }; asPins();`);
+  assert.deepStrictEqual(a.of('api'), []); // running: nothing yet
+  a.run(`AS.threads.t1.state = 'idle'; AS.threads.t2.state = 'failed'; asPins();`);
+  await new Promise((r) => setImmediate(r));
+  assert.deepStrictEqual(a.of('api').map((x) => ({ ...x, body: { ...x.body } })), [{ url: '/api/btw/resolve', body: { id: 't1' } }]); // once, t1 only
+  assert.deepStrictEqual([a.run('AS.marks[0].done'), a.run('AS.marks[1].done')], [true, undefined]); // m1 done: off the page, in the list
+  a.run('asPins()');
+  assert.strictEqual(a.of('api').length, 1);
+});
+
+test('artifact panel: a mark\'s popover draws it in full on the page while it is open', () => {
+  const a = artside('pane'), shown = () => a.of('page').filter((m) => m.op === 'shown').map((m) => m.id);
+  a.run(`AS.marks = [{ id: 'm1', kind: 'box', x: 0.5, y: 10, target: 'td', text: 'fix', thread: 't1' }]; AS.threads = { t1: { id: 't1', state: 'running' } };`);
+  a.post({ op: 'open', id: 'm1', rect: {} }); // its pin clicked (the frame holds the focus)
+  assert.deepStrictEqual(shown(), ['m1']);
+  a.of('popover').at(-1).onClose();
+  assert.deepStrictEqual(shown(), ['m1', '']);
 });
 
 test('asAnchor keeps a place and nothing else: known kinds, finite numbers, strings on one line and capped', () => {

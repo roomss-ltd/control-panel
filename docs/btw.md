@@ -116,7 +116,13 @@ Threads start from the two review surfaces beside a **Claude pane's** chat: only
     entries in the thread (the owner's messages and Claude's replies, `said` + `turns`). The disc is filled while a
     reply is unread in this browser (`BTW.unread`; it pulses once as each reply arrives) and dark once read; an amber
     pulsing dot while a turn runs, a red one when a turn failed. Resolving the thread resolves the mark: the pin
-    shrinks to a green check. A reply on a resolved thread reopens it.
+    shrinks to a green check, shown only with the toolbar's Show resolved ([html.md](html.md)). A reply on a resolved
+    thread reopens it.
+  - **A turn that ends well resolves its comment.** When the panel sees a thread go from running to answered
+    (`asThreadMarks`' `ended`), it posts `/api/btw/resolve` as the popover's Resolve does, digest included: the pin
+    and the drawings leave the page, and the mark stays in the list as done. A failed turn (one stopped at its budget
+    too) is left open for a reply. Only a run this tab saw running counts: a thread that finished while the page was
+    closed stays answered until the owner resolves it.
     From Enter until the thread has started, the new mark's pin already shows as a thread's, with the amber dot.
   - **⋯ → Send outcome to main chat** sends what the popover shows (the anchor's label, the owner's comment and the
     last reply) after the page's path and the mark's id, and marks it done. The popover says whether it went. The
