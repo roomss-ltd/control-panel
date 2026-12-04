@@ -72,7 +72,20 @@ body.nav-mini .nav-btn[aria-current].fanned .nav-mk { background: none; box-shad
   .nav-q .nq-t em { font-size: 0.625rem; }
   /* every chat is listed, so the list scrolls on its own and the page rows under it (Browser, Files, CI, the
      machine's rings) stay in view; .nav-list still scrolls when even those don't fit */
-  #nav-q-term { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+  /* the chats' list: a slim thumb on no track, inset from the edge, shown while the pointer is over the list and
+     brighter under it; the gutter is kept so the rows never shift. No scrollbar-width here: in Chrome it would win
+     over these and bring back the native bar with its grey track. */
+  #nav-q-term { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+  #nav-q-term::-webkit-scrollbar { width: 0.5rem; }
+  #nav-q-term::-webkit-scrollbar-thumb { min-height: 2.5rem; border-width: 0.15625rem; background-color: rgba(255, 255, 255, .1); }
+  #nav-q-term::-webkit-scrollbar-thumb:hover { border-width: 0.125rem; background-color: rgba(255, 255, 255, .24); }
+  #nav-q-term::-webkit-scrollbar-thumb:active { background-color: rgba(255, 255, 255, .32); }
+  @media (hover: hover) {
+    #nav-q-term:not(:hover)::-webkit-scrollbar-thumb { background-color: transparent; }
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    #nav-q-term { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .14) transparent; }
+  }
 }
 
 /* No shape behind a nav row in any state (hover, the page you are on, the collapsed rail's open fan): the icon
