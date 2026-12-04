@@ -222,9 +222,8 @@ function termRow(x, idx = 0) { // idx: its number on the tab's map (a tab of sev
     `${(p.ports || []).map((n) => `<span class="port">:${n}</span>`).join('')}${prs}</span></div>` +
     `<div class="act"><span class="chips">${alerts}${x.kind === 'agent' ? compactBtn(a, x.s.name, p.id, 'sm') : ''}${ring(a, x)}<span class="use">${p.n ? `${fmtPct(p.cpu)} · ${fmtB(p.rss)}` : ''}</span>` +
     (subs.length ? `<button class="chip subs" data-subs="${esc(x.key)}" aria-expanded="${open}">${ic('people')}${plural(subs.length, 'subagent')}${caret}</button>` : '') +
-    `</span><span class="hov">${x.kind === 'agent' ? `<button class="icon-btn sm" type="button" data-tchat="${esc(x.key)}" aria-label="Open the chat of ${esc(x.name)}" title="Chat">${ic('chat-round-dots')}</button>` : ''}` +
-    `<button class="icon-btn sm" type="button" data-tscreen="${esc(x.key)}" aria-label="Open the terminal of ${esc(x.name)}" title="Terminal">${ic('terminal-square')}</button>` +
-    `<button class="icon-btn sm" type="button" data-menu="tpane" data-session="${esc(x.s.name)}" data-pane="${p.id}" aria-label="More for ${esc(x.name)}" aria-haspopup="menu">${DOTS}</button></span></div>` +
+    // the row itself opens the pane (chat or terminal): on hover only its menu shows (the peek keeps Chat and Terminal)
+    `</span><span class="hov"><button class="icon-btn sm" type="button" data-menu="tpane" data-session="${esc(x.s.name)}" data-pane="${p.id}" aria-label="More for ${esc(x.name)}" aria-haspopup="menu">${DOTS}</button></span></div>` +
     `<div class="d">${x.st === 'working' && d ? shim(d) : esc(d) || '&nbsp;'}</div>${x.kind === 'agent' ? todoBtn(x) : ''}</div>` + todoList(x);
   if (open) {
     h += '<div class="subs-list">' + subs.map((sa) => `<div class="sa" role="button" tabindex="0" data-opensub="${esc(x.key + '|' + sa.id)}" title="See what it is doing"${dropAttr('s:' + x.key)}><div class="t"><i class="spin"></i>${esc(sa.desc || sa.id)}</div>` +
