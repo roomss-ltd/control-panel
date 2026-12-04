@@ -196,7 +196,8 @@ function checkBuild(v) {
   if (v === S.build || S.reloading) return;
   S.reloading = true;
   $('#update').hidden = false;
-  const busy = () => (typeof AS !== 'undefined' && !!AS.draft) || !!document.querySelector('.btw-pop') ||
+  // unsaved code (a code view's editor, a Files tab) holds it too: a reload would throw the edits away
+  const busy = () => (typeof AS !== 'undefined' && !!AS.draft) || !!document.querySelector('.btw-pop, .code-ed.dirty, .fm-dirty') ||
     [...document.querySelectorAll('textarea, input:not([type]), input[type=text], input[type=search]')].some((e) => e.id !== 'dr-text' && e.value.trim());
   const tick = () => { if (busy()) return setTimeout(tick, 3000); saveDraft(D.key, false); reloadNow(); };
   setTimeout(tick, 1000);
