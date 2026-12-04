@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,8 +38,16 @@ import (
 // btwIDRe checks the page's clientId (the key that makes a retried POST idempotent).
 var btwIDRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
-// btwExec runs one turn's command and returns its stdout; tests replace it, so they never start claude.
-var btwExec = func(c *exec.Cmd) ([]byte, error) { return c.Output() }
+// btwExec runs one turn's command, its stdout and stderr already set; tests replace it, so they never start claude.
+var btwExec = func(c *exec.Cmd) error { return c.Run() }
+
+// btwModels are the models a thread may run on: the main chat's picker, MODELS in web/app.js
+// (TestBtwModelsArePickers keeps the two lists the same). btwEfforts are Claude Code's --effort levels (EFFORTS there).
+// Anything else is refused before it reaches an argv.
+var (
+	btwModels  = []string{"claude-opus-5-5", "claude-fable-5-2", "claude-sonnet-5-5", "claude-haiku-5-5"}
+	btwEfforts = []string{"low", "medium", "high", "xhigh", "max"}
+)
 
 const (
 	btwTimeout    = 15 * time.Minute // one turn
@@ -49,6 +58,8 @@ const (
 	btwMaxText    = 64 << 10         // a comment or reply (it goes on stdin, not argv)
 	btwDigestTo   = 600              // characters of the last reply a digest carries
 	btwDigestSaid = 1000             // characters of the owner's messages a digest carries, all of them together
+	btwLineMax    = 2 << 20          // a line of claude's stream-json; a longer one (a tool result with an image) is skipped
+	btwLiveText   = 32 << 10         // bytes of the text being written that the popover is shown; the transcript has it all
 	// btwCarryOn is Retry's prompt when the failed one is gone (a restart): the fork already holds the question.
 	btwCarryOn = "Your last turn did not finish. Carry on from where you stopped."
 )
@@ -73,12 +84,13 @@ type btwAnchor struct {
 
 // btwThread is one side thread, as btw.json keeps it and the routes send it.
 type btwThread struct {
-	ID      string    `json:"id"`     // the thread's own Claude session id
-	Parent  string    `json:"parent"` // the main session it forked from
-	Key     string    `json:"key"`    // the pane, session:pane
-	Cwd     string    `json:"cwd"`    // where the main Claude started: a resume has to run there
-	Model   string    `json:"model,omitempty"`
-	Perms   []string  `json:"perms"` // the pane's own permission flags (btwPermFlags); null: unknown, none until a reply reads the pane
+	ID      string    `json:"id"`               // the thread's own Claude session id
+	Parent  string    `json:"parent"`           // the main session it forked from
+	Key     string    `json:"key"`              // the pane, session:pane
+	Cwd     string    `json:"cwd"`              // where the main Claude started: a resume has to run there
+	Model   string    `json:"model,omitempty"`  // what its turns run on: the owner's pick in the popover (btwModels), else the pane's
+	Effort  string    `json:"effort,omitempty"` // --effort, when the owner picked one (btwEfforts)
+	Perms   []string  `json:"perms"`            // the pane's own permission flags (btwPermFlags); null: unknown, none until a reply reads the pane
 	Anchor  btwAnchor `json:"anchor"`
 	Created int64     `json:"created"` // unix ms
 	Updated int64     `json:"updated"` // unix ms; while running, when the turn started
@@ -103,6 +115,8 @@ type btwStore struct {
 	queue map[string][]string // replies sent while a turn runs: they go together as the next turn
 	retry map[string]string   // the prompt of a turn that failed, for Retry (lost on restart: Retry carries on)
 	seen  map[string]string   // clientId → thread id
+	live  map[string]*btwLive // what the turn under way is doing, from its stream (btwSee); gone once it ends
+	stop  map[string]func()   // stops the turn under way (or waiting for a slot): POST /api/btw/stop
 }
 
 // btwStores: each server's store (a package map, so server.go needs no field for it).
@@ -117,6 +131,7 @@ func btwRegister(s *server, mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/btw/reply", s.withSession(b.reply))
 	mux.HandleFunc("POST /api/btw/resolve", s.withSession(b.resolve))
 	mux.HandleFunc("POST /api/btw/delete", s.withSession(b.del))
+	mux.HandleFunc("POST /api/btw/stop", s.withSession(b.halt))
 	mux.HandleFunc("GET /api/btw", s.withSession(b.get))
 	mux.HandleFunc("GET /api/btw/list", s.withSession(b.list))
 }
@@ -135,7 +150,8 @@ func btwFor(s *server) *btwStore {
 func btwNewStore(s *server) *btwStore {
 	state := filepath.Dir(s.cfg.auditFile)
 	b := &btwStore{s: s, file: filepath.Join(state, "btw.json"), dir: filepath.Join(state, "btw"), sem: make(chan struct{}, btwMaxRun),
-		th: map[string]*btwThread{}, busy: map[string]bool{}, queue: map[string][]string{}, retry: map[string]string{}, seen: map[string]string{}}
+		th: map[string]*btwThread{}, busy: map[string]bool{}, queue: map[string][]string{}, retry: map[string]string{}, seen: map[string]string{},
+		live: map[string]*btwLive{}, stop: map[string]func(){}}
 	var f struct{ Threads []*btwThread }
 	if raw, err := os.ReadFile(b.file); err == nil && json.Unmarshal(raw, &f) == nil {
 		var orphans []string
@@ -259,10 +275,10 @@ func btwOwner(id string) string { return "\n\nThe owner's comment (side thread "
 
 // btwArgs is a turn's argv: the panel's Claude command (CP_CLAUDE_CMD) with the pane's own permission flags in place
 // of the command's, so a thread may do what its main session may, no more, no less (a pane started with a plain
-// claude must not get threads that skip permissions, nor one that skips them threads that can't edit), plus -p and
-// the pane's model, so its prompt cache stays warm. The first turn forks the main session under the thread's id;
-// later turns resume the thread. Nothing that changes the system prompt or the tool list is added (it would break
-// the cache).
+// claude must not get threads that skip permissions, nor one that skips them threads that can't edit), plus -p, the
+// thread's model and effort (the owner's pick), and stream-json, so the popover shows the turn as it goes. The first
+// turn forks the main session under the thread's id; later turns resume the thread. Nothing that changes the system
+// prompt or the tool list is added (it would break the prompt cache).
 func btwArgs(t btwThread, forked bool) []string {
 	args, _ := btwSplitPerms(strings.Fields(claudeCmd)) // flags unknown (nil): none, never CP_CLAUDE_CMD's
 	args = append(args, t.Perms...)
@@ -275,7 +291,10 @@ func btwArgs(t btwThread, forked bool) []string {
 	if t.Model != "" {
 		args = append(args, "--model", t.Model)
 	}
-	return append(args, "--max-budget-usd", btwMaxUSD, "--output-format", "json")
+	if t.Effort != "" {
+		args = append(args, "--effort", t.Effort)
+	}
+	return append(args, "--max-budget-usd", btwMaxUSD, "--output-format", "stream-json", "--verbose", "--include-partial-messages")
 }
 
 // btwSplitPerms splits Claude Code arguments into the permission flags (--dangerously-skip-permissions,
@@ -335,7 +354,7 @@ func btwCmd(ctx context.Context, t btwThread, forked bool, prompt string) *exec.
 	return c
 }
 
-// btwResult is what `claude -p --output-format json` prints at the end of a turn.
+// btwResult is the last line `claude -p --output-format stream-json` prints: how the turn ended.
 type btwResult struct {
 	Result  string  `json:"result"`
 	Subtype string  `json:"subtype"` // success, or why it stopped (error_max_budget_usd, error_during_execution…)
@@ -343,52 +362,196 @@ type btwResult struct {
 	Cost    float64 `json:"total_cost_usd"`
 }
 
-// btwParse reads the result object: the whole output, else its last line (a wrapper may print before it).
-func btwParse(out []byte) (btwResult, bool) {
-	var r btwResult
-	out = bytes.TrimSpace(out)
-	if json.Unmarshal(out, &r) == nil {
-		return r, true
+// btwLive is what the turn under way is doing, as its stream says, for the popover's live row. The transcript holds
+// every block once it is complete (Claude Code writes each one as it ends), so only the block being written lives
+// here; it goes when the turn ends.
+type btwLive struct {
+	Since int64  `json:"since"`           // unix ms: when the turn's claude started
+	Model string `json:"model,omitempty"` // what it runs on (the stream's init)
+	Doing string `json:"doing,omitempty"` // the block being written: think, text or tool; "" between blocks (a tool runs, or the next request is out)
+	Tool  string `json:"tool,omitempty"`  // the tool whose call is being written
+	Size  int    `json:"size,omitempty"`  // how much of it so far: characters (thinking: its estimated tokens)
+	Text  string `json:"text,omitempty"`  // the text block being written, or last written (until the next block starts): its first btwLiveText bytes
+}
+
+// btwEvent is the part of a stream-json line the live row reads.
+type btwEvent struct {
+	Type    string  `json:"type"`
+	Subtype string  `json:"subtype"`
+	Parent  *string `json:"parent_tool_use_id"` // a subagent's: not the thread's own blocks
+	Model   string  `json:"model"`              // system init
+	Tokens  int     `json:"estimated_tokens"`   // system thinking_tokens: the thinking itself is not streamed
+	Event   struct {
+		Type  string                      `json:"type"`
+		Block struct{ Type, Name string } `json:"content_block"`
+		Delta struct {
+			Text string `json:"text"`
+			JSON string `json:"partial_json"`
+		} `json:"delta"`
+	} `json:"event"`
+}
+
+// see reads one line of thread id's stream into its live state; it returns the turn's result when the line is it.
+func (b *btwStore) see(id string, line []byte) (res btwResult, ok bool) {
+	var e btwEvent
+	if json.Unmarshal(line, &e) != nil || (e.Parent != nil && *e.Parent != "") {
+		return res, false
 	}
-	if i := bytes.LastIndexByte(out, '\n'); i >= 0 && json.Unmarshal(out[i+1:], &r) == nil {
-		return r, true
+	if e.Type == "result" {
+		return res, json.Unmarshal(line, &res) == nil
 	}
-	return r, false
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	l := b.live[id]
+	if l == nil {
+		return res, false
+	}
+	switch ev := e.Event; {
+	case e.Type == "system" && e.Subtype == "init" && e.Model != "":
+		l.Model = trunc(e.Model, 80)
+	case e.Type == "system" && e.Subtype == "thinking_tokens" && l.Doing == "think":
+		l.Size = e.Tokens
+	case e.Type != "stream_event":
+	case ev.Type == "content_block_start":
+		l.Doing, l.Tool, l.Size, l.Text = "", trunc(ev.Block.Name, 60), 0, ""
+		switch ev.Block.Type {
+		case "thinking", "redacted_thinking":
+			l.Doing = "think"
+		case "text":
+			l.Doing = "text"
+		case "tool_use", "server_tool_use":
+			l.Doing = "tool"
+		}
+	case ev.Type == "content_block_delta":
+		l.Size += utf8.RuneCountInString(ev.Delta.Text) + len(ev.Delta.JSON)
+		if len(l.Text) < btwLiveText {
+			l.Text = trunc(l.Text+ev.Delta.Text, btwLiveText)
+		}
+	case ev.Type == "content_block_stop": // its text stays until the transcript shows it (the popover matches the two)
+		l.Doing, l.Tool = "", ""
+	}
+	return res, false
+}
+
+// btwLines is a turn's stdout: each complete line goes to line as claude prints it. A line over max bytes is skipped
+// whole (a tool result with an image can be megabytes; the transcript has it), so a turn keeps at most one line.
+type btwLines struct {
+	max  int
+	line func([]byte)
+	buf  []byte
+	skip bool // inside a line past max: dropped up to its end
+}
+
+func (w *btwLines) Write(p []byte) (int, error) {
+	n := len(p)
+	for len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		part := p
+		if i >= 0 {
+			part = p[:i]
+		}
+		if w.skip = w.skip || len(w.buf)+len(part) > w.max; !w.skip {
+			w.buf = append(w.buf, part...)
+		}
+		if i < 0 {
+			break
+		}
+		if !w.skip && len(w.buf) > 0 {
+			w.line(w.buf)
+		}
+		w.buf, w.skip, p = w.buf[:0], false, p[i+1:]
+	}
+	return n, nil
+}
+
+// btwTail keeps the last 4 KB written to it: a turn's stderr, for its error.
+type btwTail struct{ b []byte }
+
+func (t *btwTail) Write(p []byte) (int, error) {
+	t.b = append(t.b, p...)
+	if len(t.b) > 4<<10 {
+		t.b = append([]byte(nil), t.b[len(t.b)-4<<10:]...)
+	}
+	return len(p), nil
+}
+
+// btwSize is the size of thread id's transcript (0 when it has none): a turn that grew it left its prompt there.
+func (b *btwStore) btwSize(id string) int64 {
+	if p := b.s.term.tr.path(id); p != "" {
+		if fi, err := os.Stat(p); err == nil {
+			return fi.Size()
+		}
+	}
+	return 0
 }
 
 // run plays turns on a thread until its queue is empty. The caller has marked it running and busy; run clears busy
-// as it exits, so a reply never starts a second run on the thread, whatever Resolve did to State meanwhile.
+// as it exits, so a reply never starts a second run on the thread, whatever Resolve did to State meanwhile. Each turn
+// streams into b.live while it runs; POST /api/btw/stop ends it (or its wait for a slot) as failed, with Retry.
 func (b *btwStore) run(id, prompt string) {
 	for prompt != "" {
-		b.sem <- struct{}{}
+		halt, stop := context.WithCancel(context.Background())
+		b.mu.Lock()
+		b.stop[id] = stop
+		b.mu.Unlock()
+		var res btwResult
+		var got, ran, late bool
+		var err error
+		var stderr btwTail
 		t, _ := b.snap(id)
 		forked := b.s.term.tr.path(id) != "" // its transcript exists: resume it (also after a failed turn)
-		ctx, cancel := context.WithTimeout(context.Background(), btwTimeout)
-		p := prompt
-		if forked { // a later turn: the house rules were in the first message, the Outcome line is asked for again
-			p += btwReplyTail(id)
+		size := b.btwSize(id)
+		select {
+		case b.sem <- struct{}{}:
+			ran = true
+			ctx, cancel := context.WithTimeout(halt, btwTimeout)
+			p := prompt
+			if forked { // a later turn: the house rules were in the first message, the Outcome line is asked for again
+				p += btwReplyTail(id)
+			}
+			c := btwCmd(ctx, t, forked, p)
+			out := &btwLines{max: btwLineMax, line: func(l []byte) {
+				if r, ok := b.see(id, l); ok {
+					res, got = r, true
+				}
+			}}
+			c.Stdout, c.Stderr = out, &stderr
+			b.mu.Lock()
+			b.live[id] = &btwLive{Since: time.Now().UnixMilli(), Model: t.Model}
+			b.mu.Unlock()
+			err = btwExec(c)
+			out.Write([]byte{'\n'}) // a last line printed without its newline
+			late = ctx.Err() == context.DeadlineExceeded
+			cancel()
+			<-b.sem
+		case <-halt.Done(): // stopped while it waited for a slot: it never ran
 		}
-		out, err := btwExec(btwCmd(ctx, t, forked, p))
-		cancel()
-		<-b.sem
-		res, ok := btwParse(out)
+		stopped := halt.Err() != nil
+		stop()
 		its := b.items(t) // read before the lock; the digest is written with the new state, under it
-		// the fork was written: its transcript holds this first prompt
-		held := !forked && b.s.term.tr.path(id) != ""
+		// the turn wrote to the fork: its transcript holds this prompt (a first one with its page context)
+		held := ran && b.btwSize(id) > size
 		b.mu.Lock()
+		delete(b.live, id)
+		delete(b.stop, id)
 		th := b.th[id]
 		th.Cost += res.Cost
 		th.Updated = time.Now().UnixMilli()
 		next := strings.Join(b.queue[id], "\n\n")
 		delete(b.queue, id)
 		switch {
-		case err != nil || !ok || res.IsError || strings.HasPrefix(res.Subtype, "error"):
-			msg := cmp.Or(trunc(res.Result, 300), btwErr(err), "claude printed no result")
-			if res.Subtype == "error_max_budget_usd" {
+		case stopped || err != nil || !got || res.IsError || strings.HasPrefix(res.Subtype, "error"):
+			msg := cmp.Or(trunc(res.Result, 300), btwErr(err, stderr.b), "claude printed no result")
+			switch {
+			case stopped:
+				msg = btwStopped
+			case late:
+				msg = fmt.Sprintf("stopped after %d minutes, the most one turn may run: reply to carry on", int(btwTimeout.Minutes()))
+			case res.Subtype == "error_max_budget_usd":
 				msg = "stopped at the $" + btwMaxUSD + " one turn may spend: reply to carry on"
 			}
 			th.State, th.Error = "failed", msg
-			if held { // sent again, the first prompt (its page context too) would ask for the whole job twice
+			if held { // sent again, the prompt (a first one's page context too) would ask for the whole job twice
 				prompt = btwCarryOn
 			}
 			b.retry[id] = strings.TrimSpace(prompt + "\n\n" + next) // nothing typed is lost
@@ -413,13 +576,15 @@ func (b *btwStore) run(id, prompt string) {
 	}
 }
 
-// btwErr says why the command failed: its stderr's end when it exited badly.
-func btwErr(err error) string {
+// btwStopped is a turn's error once the owner stopped it.
+const btwStopped = "stopped by the owner"
+
+// btwErr says why the command failed: the end of its stderr when it printed one.
+func btwErr(err error, stderr []byte) string {
 	if err == nil {
 		return ""
 	}
-	if ee, ok := err.(*exec.ExitError); ok && len(bytes.TrimSpace(ee.Stderr)) > 0 {
-		s := strings.TrimSpace(string(ee.Stderr))
+	if s := strings.TrimSpace(string(stderr)); s != "" {
 		return trunc(s[max(0, len(s)-300):], 300)
 	}
 	return trunc(err.Error(), 300)
@@ -435,6 +600,8 @@ func (b *btwStore) start(w http.ResponseWriter, r *http.Request) {
 		Anchor   btwAnchor
 		Text     string
 		Context  string // for the model only: btwPrompt puts it before the owner's words, the popover never shows it
+		Model    string // the owner's pick (btwModels); none: the pane's
+		Effort   string // btwEfforts; none: Claude Code's default
 		ClientID string `json:"clientId"`
 	}
 	if err := readJSONN(r, &req, 4*btwMaxText); err != nil {
@@ -456,7 +623,7 @@ func (b *btwStore) start(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "context too long or not UTF-8"})
 		return
 	}
-	if msg := btwCheckText(req.Text, req.ClientID); msg != "" {
+	if msg := cmp.Or(btwCheckText(req.Text, req.ClientID), btwCheckModel(req.Model, req.Effort)); msg != "" {
 		writeJSON(w, 400, map[string]any{"error": msg})
 		return
 	}
@@ -480,7 +647,7 @@ func (b *btwStore) start(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now().UnixMilli()
 	t := &btwThread{ID: btwUUID(), Parent: p.Agent.sid, Key: req.Session + ":" + strconv.Itoa(req.Pane), Cwd: p.Agent.startCwd,
-		Model: p.Agent.Model, Perms: perms, Anchor: a, Created: now, Updated: now, State: "running", Said: 1}
+		Model: cmp.Or(req.Model, p.Agent.Model), Effort: req.Effort, Perms: perms, Anchor: a, Created: now, Updated: now, State: "running", Said: 1}
 	b.mu.Lock()
 	if len(b.busy) >= btwMaxBusy {
 		b.mu.Unlock()
@@ -507,6 +674,8 @@ func (b *btwStore) reply(w http.ResponseWriter, r *http.Request) {
 		ID       string
 		Text     string
 		Retry    bool
+		Model    string // the owner's pick for this turn and the next ones (btwModels); none: as before
+		Effort   string
 		ClientID string `json:"clientId"`
 	}
 	if err := readJSONN(r, &req, 4*btwMaxText); err != nil {
@@ -516,7 +685,7 @@ func (b *btwStore) reply(w http.ResponseWriter, r *http.Request) {
 	if req.Retry && req.Text == "" {
 		req.Text = "-" // checked below once the failed prompt is known
 	}
-	if msg := btwCheckText(req.Text, req.ClientID); msg != "" {
+	if msg := cmp.Or(btwCheckText(req.Text, req.ClientID), btwCheckModel(req.Model, req.Effort)); msg != "" {
 		writeJSON(w, 400, map[string]any{"error": msg})
 		return
 	}
@@ -557,6 +726,9 @@ func (b *btwStore) reply(w http.ResponseWriter, r *http.Request) {
 		delete(b.retry, req.ID)
 	} else {
 		t.Said++
+	}
+	if req.Model != "" { // the picker sends both: an effort left to Claude Code's default is ""
+		t.Model, t.Effort = req.Model, req.Effort
 	}
 	if b.busy[t.ID] {
 		b.queue[t.ID] = append(b.queue[t.ID], text)
@@ -617,14 +789,53 @@ func (b *btwStore) resolve(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"thread": snap})
 }
 
-// get serves GET /api/btw?id=: the thread and its conversation.
+// get serves GET /api/btw?id=[&v=]: the thread, what its turn under way is doing (live), and its conversation
+// (items) with the transcript's version (v). Asked with the version it has, the page gets no items while the
+// transcript is unchanged: a poll during a turn costs a stat, not a read of the fork.
 func (b *btwStore) get(w http.ResponseWriter, r *http.Request) {
 	t, ok := b.snap(r.URL.Query().Get("id"))
 	if !ok || t.State == "deleted" {
 		writeJSON(w, 404, map[string]any{"error": "no such thread"})
 		return
 	}
-	writeJSON(w, 200, map[string]any{"thread": t, "items": b.items(t)})
+	out := map[string]any{"thread": t}
+	b.mu.Lock()
+	if l := b.live[t.ID]; l != nil {
+		out["live"] = *l
+	}
+	b.mu.Unlock()
+	v := "0" // stat before the read: a write in between shows as a newer version next time, never as none
+	if p := b.s.term.tr.path(t.ID); p != "" {
+		if fi, err := os.Stat(p); err == nil {
+			v = strconv.FormatInt(fi.Size(), 36) + "." + strconv.FormatInt(fi.ModTime().UnixNano(), 36)
+		}
+	}
+	out["v"] = v
+	if r.URL.Query().Get("v") != v {
+		out["items"] = b.items(t)
+	}
+	writeJSON(w, 200, out)
+}
+
+// halt serves POST /api/btw/stop: the owner stops the turn under way (claude and what it started are killed), or
+// the one waiting for a slot. It ends failed with Retry, which carries on from where it stopped; replies sent during
+// it wait for Retry or the next reply.
+func (b *btwStore) halt(w http.ResponseWriter, r *http.Request) {
+	var req struct{ ID string }
+	if err := readJSON(r, &req); err != nil {
+		writeJSON(w, 400, map[string]any{"error": "bad request"})
+		return
+	}
+	b.mu.Lock()
+	stop, ok := b.stop[req.ID]
+	b.mu.Unlock()
+	if !ok {
+		writeJSON(w, 409, map[string]any{"error": "no turn is running in this thread"})
+		return
+	}
+	stop()
+	b.s.audit.add("btw-stop", req.ID, clientIP(r))
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 // del serves POST /api/btw/delete: the owner takes the comment back. The thread is kept as "deleted" (never served
@@ -693,6 +904,14 @@ func btwCheckText(text, clientID string) string {
 	return ""
 }
 
+// btwCheckModel validates the owner's pick against btwModels and btwEfforts ("" for either: not picked); "" when fine.
+func btwCheckModel(model, effort string) string {
+	if (model != "" && !slices.Contains(btwModels, model)) || (effort != "" && !slices.Contains(btwEfforts, effort)) {
+		return "unknown model or effort"
+	}
+	return ""
+}
+
 // again: the thread a clientId already started or replied to (a retried POST), so it isn't done twice.
 func (b *btwStore) again(clientID string) (btwThread, bool) {
 	if clientID == "" {
@@ -732,7 +951,8 @@ func (b *btwStore) items(t btwThread) []ChatItem {
 // btwSince keeps the items from thread id's own first message (its preamble marks it; failing that, its time) and
 // cuts each message that holds btwOwner(id) (the first, and a first prompt sent again) down to the owner's words
 // after it; a first message from before the context was split off is cut after the rules' btwTailEnd. Every owner
-// message loses its btwReplyTail.
+// message loses its btwReplyTail and the btwCarryOn a Retry put before it; one that held nothing else is left out,
+// so a stopped reply and the rest of it read as one.
 func btwSince(its []ChatItem, id string, created int64) []ChatItem {
 	from := -1
 	for i, it := range its {
@@ -765,8 +985,9 @@ func btwSince(its []ChatItem, id string, created int64) []ChatItem {
 		if j := strings.LastIndex(out[i].Text, tail); j >= 0 {
 			out[i].Text = strings.TrimSpace(out[i].Text[:j])
 		}
+		out[i].Text = strings.TrimSpace(strings.TrimPrefix(out[i].Text, btwCarryOn))
 	}
-	return out
+	return slices.DeleteFunc(out, func(it ChatItem) bool { return it.K == "user" && it.Text == "" && it.Img == 0 })
 }
 
 // btwTurn is one of the owner's messages in a thread and the reply its turn ended on ("" while none came).

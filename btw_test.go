@@ -5,6 +5,7 @@ package main
 // the route guards. Nothing here starts claude.
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -95,12 +97,13 @@ type btwFake struct {
 	hold      chan struct{}
 	refuse    bool   // the Edit comes back as an error (no permission)
 	out       string // what it prints instead of a successful result
+	stream    string // what it prints before it waits on hold (stream-json lines)
 	mu        sync.Mutex
 	calls     []btwCall
 	now, peak int
 }
 
-func (f *btwFake) exec(c *exec.Cmd) ([]byte, error) {
+func (f *btwFake) exec(c *exec.Cmd) error {
 	in, _ := io.ReadAll(c.Stdin)
 	f.mu.Lock()
 	f.calls = append(f.calls, btwCall{c.Args, c.Dir, string(in), c.Env})
@@ -109,6 +112,7 @@ func (f *btwFake) exec(c *exec.Cmd) ([]byte, error) {
 	f.peak = max(f.peak, f.now)
 	f.mu.Unlock()
 	defer func() { f.mu.Lock(); f.now--; f.mu.Unlock() }()
+	io.WriteString(c.Stdout, f.stream)
 	if f.hold != nil {
 		<-f.hold
 	}
@@ -143,9 +147,11 @@ func (f *btwFake) exec(c *exec.Cmd) ([]byte, error) {
 	fh.WriteString(w.String())
 	fh.Close()
 	if f.out != "" {
-		return []byte(f.out), nil
+		io.WriteString(c.Stdout, f.out)
+		return nil
 	}
-	return []byte(`{"type":"result","subtype":"success","is_error":false,"result":"` + reply + `","total_cost_usd":0.25}`), nil
+	io.WriteString(c.Stdout, `{"type":"system","subtype":"init","model":"x"}`+"\n"+`{"type":"result","subtype":"success","is_error":false,"result":"`+reply+`","total_cost_usd":0.25}`+"\n")
+	return nil
 }
 
 // btwPaneProc starts a process whose argv carries flags, as a pane's Claude started with them, and returns its pid.
@@ -197,7 +203,7 @@ func TestBtwForkArgs(t *testing.T) {
 				m = []string{"--model", model}
 			}
 			base := []string{"teamclaude", "run", "--dangerously-skip-permissions", "-p", "--resume"}
-			tail := []string{"--max-budget-usd", btwMaxUSD, "--output-format", "json"}
+			tail := []string{"--max-budget-usd", btwMaxUSD, "--output-format", "stream-json", "--verbose", "--include-partial-messages"}
 			first := slices.Concat(base, []string{btwParent, "--fork-session", "--session-id", id}, m, tail)
 			later := slices.Concat(base, []string{id}, m, tail)
 			c := v.fake.calls
@@ -883,4 +889,260 @@ func TestBtwNeedsLogin(t *testing.T) {
 	if n := v.fake.count(); n != 0 {
 		t.Fatalf("claude ran %d times", n)
 	}
+}
+
+// TestBtwModelsArePickers: the models and efforts a thread may run on are the main chat picker's (web/app.js), so
+// the popover, which offers that list, never offers one the server refuses, nor the server takes one it doesn't show.
+func TestBtwModelsArePickers(t *testing.T) {
+	raw, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := func(name, re string) []string {
+		src := string(raw)
+		i := strings.Index(src, "\nconst "+name+" = [")
+		if i < 0 {
+			t.Fatalf("no %s in web/app.js", name)
+		}
+		var out []string
+		for _, m := range regexp.MustCompile(re).FindAllStringSubmatch(src[i:i+strings.Index(src[i:], "];")], -1) {
+			out = append(out, m[1])
+		}
+		return out
+	}
+	if m := list("MODELS", `\['([^']+)'`); !slices.Equal(m, btwModels) {
+		t.Fatalf("MODELS %q, btwModels %q", m, btwModels)
+	}
+	if e := list("EFFORTS", `'([^']+)'`); !slices.Equal(e, btwEfforts) {
+		t.Fatalf("EFFORTS %q, btwEfforts %q", e, btwEfforts)
+	}
+}
+
+// TestBtwModelPick: the owner's model and effort go to the turn as --model and --effort, a later reply's pick to the
+// turns from then on; anything off the lists is refused before a turn starts.
+func TestBtwModelPick(t *testing.T) {
+	v := btwNewEnv(t, "claude-fable-5-2", nil)
+	body := func(model, effort string) map[string]any {
+		return map[string]any{"session": "dev-1", "pane": 3, "text": "Why?", "model": model, "effort": effort,
+			"anchor": map[string]any{"path": "app.go", "kind": "lines", "from": 1, "to": 2}}
+	}
+	for _, bad := range [][2]string{{"claude-opus-4-1", ""}, {"--dangerously-skip-permissions", ""}, {"claude-sonnet-5-5", "ultra"}, {"", "--verbose"}} {
+		if code, out := v.post(t, "/api/btw", body(bad[0], bad[1])); code != 400 {
+			t.Fatalf("model %q effort %q = %d %v", bad[0], bad[1], code, out)
+		}
+	}
+	code, out := v.post(t, "/api/btw", body("claude-sonnet-5-5", "low"))
+	if code != 200 {
+		t.Fatalf("start = %d %v", code, out)
+	}
+	id := out["thread"].(map[string]any)["id"].(string)
+	v.wait(t, id)
+	flags := func(n int) string {
+		a := v.fake.calls[n].args
+		i := slices.Index(a, "--max-budget-usd")
+		return strings.Join(a[slices.Index(a, "--resume")+2:i], " ")
+	}
+	for i, r := range []map[string]any{
+		{"id": id, "text": "And now?", "model": "claude-haiku-5-5", "effort": ""},
+		{"id": id, "text": "Once more"}, // no pick: as before
+	} {
+		if code, out := v.post(t, "/api/btw/reply", r); code != 200 {
+			t.Fatalf("reply %d = %d %v", i, code, out)
+		}
+		v.wait(t, id)
+	}
+	if code, _ := v.post(t, "/api/btw/reply", map[string]any{"id": id, "text": "x", "model": "gpt-6"}); code != 400 {
+		t.Fatalf("a reply with an unknown model = %d", code)
+	}
+	got := []string{flags(0), flags(1), flags(2)}
+	want := []string{"--fork-session --session-id " + id + " --model claude-sonnet-5-5 --effort low", "--model claude-haiku-5-5", "--model claude-haiku-5-5"}
+	if !slices.Equal(got, want) || v.fake.count() != 3 {
+		t.Fatalf("turn flags %q, want %q", got, want)
+	}
+}
+
+// TestBtwSee: the live row follows the stream: the model, the block being written and how far it got (a thinking
+// block by its estimated tokens, since its words aren't streamed), the text so far, kept once the block ends until
+// the next begins; a subagent's events are not the thread's.
+func TestBtwSee(t *testing.T) {
+	b := &btwStore{live: map[string]*btwLive{"t": {Since: 1}}}
+	ev := func(e string) string { return `{"type":"stream_event","event":` + e + `}` }
+	steps := []struct {
+		line string
+		want btwLive
+	}{
+		{`{"type":"system","subtype":"init","model":"claude-sonnet-5-5"}`, btwLive{Since: 1, Model: "claude-sonnet-5-5"}},
+		{ev(`{"type":"content_block_start","content_block":{"type":"thinking"}}`), btwLive{Since: 1, Model: "claude-sonnet-5-5", Doing: "think"}},
+		{ev(`{"type":"content_block_delta","delta":{"type":"thinking_delta","thinking":""}}`), btwLive{Since: 1, Model: "claude-sonnet-5-5", Doing: "think"}},
+		{`{"type":"system","subtype":"thinking_tokens","estimated_tokens":233}`, btwLive{Since: 1, Model: "claude-sonnet-5-5", Doing: "think", Size: 233}},
+		{ev(`{"type":"content_block_start","content_block":{"type":"tool_use","name":"Write"}}`), btwLive{Since: 1, Model: "claude-sonnet-5-5", Doing: "tool", Tool: "Write"}},
+		{ev(`{"type":"content_block_delta","delta":{"type":"input_json_delta","partial_json":"{\"file_path\":"}}`), btwLive{Since: 1, Model: "claude-sonnet-5-5", Doing: "tool", Tool: "Write", Size: 13}},
+		{`{"type":"stream_event","parent_tool_use_id":"toolu_1","event":{"type":"content_block_start","content_block":{"type":"text"}}}`, btwLive{Since: 1, Model: "claude-sonnet-5-5", Doing: "tool", Tool: "Write", Size: 13}},
+		{ev(`{"type":"content_block_stop"}`), btwLive{Since: 1, Model: "claude-sonnet-5-5", Size: 13}},
+		{ev(`{"type":"content_block_start","content_block":{"type":"text"}}`), btwLive{Since: 1, Model: "claude-sonnet-5-5", Doing: "text"}},
+		{ev(`{"type":"content_block_delta","delta":{"type":"text_delta","text":"Merged the "}}`), btwLive{Since: 1, Model: "claude-sonnet-5-5", Doing: "text", Size: 11, Text: "Merged the "}},
+		{ev(`{"type":"content_block_delta","delta":{"type":"text_delta","text":"two tables — done."}}`), btwLive{Since: 1, Model: "claude-sonnet-5-5", Doing: "text", Size: 29, Text: "Merged the two tables — done."}},
+		{ev(`{"type":"content_block_stop"}`), btwLive{Since: 1, Model: "claude-sonnet-5-5", Size: 29, Text: "Merged the two tables — done."}},
+		{`not json`, btwLive{Since: 1, Model: "claude-sonnet-5-5", Size: 29, Text: "Merged the two tables — done."}},
+	}
+	for i, s := range steps {
+		if r, ok := b.see("t", []byte(s.line)); ok || r != (btwResult{}) {
+			t.Fatalf("step %d read as a result", i)
+		}
+		if got := *b.live["t"]; got != s.want {
+			t.Fatalf("step %d: %+v, want %+v", i, got, s.want)
+		}
+	}
+	b.live["t"].Doing = "text"
+	for range 3000 { // a long reply: the popover gets its first btwLiveText bytes
+		b.see("t", []byte(ev(`{"type":"content_block_delta","delta":{"type":"text_delta","text":"0123456789abcdef"}}`)))
+	}
+	if l := b.live["t"]; len(l.Text) > btwLiveText || !strings.HasSuffix(l.Text, "…") || l.Size != 29+3000*16 {
+		t.Fatalf("a long text keeps %d bytes, size %d", len(l.Text), l.Size)
+	}
+	if r, ok := b.see("t", []byte(`{"type":"result","subtype":"success","is_error":false,"result":"ok","total_cost_usd":0.5}`)); !ok || r.Result != "ok" || r.Cost != 0.5 {
+		t.Fatalf("result = %+v %v", r, ok)
+	}
+	if _, ok := b.see("gone", []byte(ev(`{"type":"content_block_start","content_block":{"type":"text"}}`))); ok || b.live["gone"] != nil {
+		t.Fatalf("a thread with no turn under way got a live row")
+	}
+}
+
+// TestBtwLines: stdout split into lines as they come, whatever the chunks; a line past the cap is skipped whole and
+// the next one still reads.
+func TestBtwLines(t *testing.T) {
+	var got []string
+	w := &btwLines{max: 10, line: func(l []byte) { got = append(got, string(l)) }}
+	for _, chunk := range []string{"ab", "c\nde", "f\n\n0123456789abcdef", "ghij\nok\nlast"} {
+		w.Write([]byte(chunk))
+	}
+	w.Write([]byte{'\n'}) // what run writes once the command is done: a last line without its newline
+	if want := []string{"abc", "def", "ok", "last"}; !slices.Equal(got, want) {
+		t.Fatalf("lines %q, want %q", got, want)
+	}
+	var tail btwTail
+	tail.Write(bytes.Repeat([]byte("x"), 5000))
+	tail.Write([]byte("the end"))
+	if len(tail.b) != 4<<10 || !bytes.HasSuffix(tail.b, []byte("the end")) {
+		t.Fatalf("stderr tail kept %d bytes", len(tail.b))
+	}
+}
+
+// TestBtwLiveRoute: GET /api/btw carries the turn's live row while it runs, and no items when the page already has
+// the transcript's version.
+func TestBtwLiveRoute(t *testing.T) {
+	hold := make(chan struct{})
+	v := btwNewEnv(t, "", hold)
+	v.fake.stream = `{"type":"system","subtype":"init","model":"claude-sonnet-5-5"}` + "\n" + strings.Repeat("y", btwLineMax+5) + "\n" +
+		`{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"text"}}}` + "\n" +
+		`{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Merging"}}}` + "\n"
+	id := v.start(t, "Combine the tables", "")
+	v.fake.waitCalls(t, 1)
+	get := func(q string) map[string]any {
+		r := v.do(t, "GET", "/api/btw?id="+id+q, "", v.authed(v.tok))
+		var out map[string]any
+		json.NewDecoder(r.Body).Decode(&out)
+		return out
+	}
+	var out map[string]any
+	for i := 0; i < 200; i++ {
+		if out = get(""); out["live"] != nil && out["live"].(map[string]any)["text"] == "Merging" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	l, _ := out["live"].(map[string]any)
+	if l == nil || l["model"] != "claude-sonnet-5-5" || l["doing"] != "text" || l["text"] != "Merging" || l["since"].(float64) == 0 {
+		t.Fatalf("live = %v", out["live"])
+	}
+	if _, has := out["items"]; !has || out["v"] != "0" {
+		t.Fatalf("before the fork is written: items %v, v %v", out["items"], out["v"])
+	}
+	hold <- struct{}{}
+	v.wait(t, id)
+	out = get("")
+	ver, _ := out["v"].(string)
+	if out["live"] != nil || ver == "0" || len(out["items"].([]any)) == 0 {
+		t.Fatalf("after the turn: live %v, v %q, items %v", out["live"], ver, out["items"])
+	}
+	if again := get("&v=" + ver); again["items"] != nil || again["v"] != ver || again["thread"] == nil {
+		t.Fatalf("unchanged transcript sent again: %v", again)
+	}
+}
+
+// TestBtwStop: Stop kills the turn's claude and what it started (its process group), and the turn ends failed with
+// Retry, which carries on (the fork holds the prompt) and reads as the same reply; a turn stopped while it waited for
+// a slot never ran, so Retry sends its words. A thread with nothing running answers 409.
+func TestBtwStop(t *testing.T) {
+	if _, err := os.Stat("/proc/self/cmdline"); err != nil {
+		t.Skip("a pane's flags are read from /proc")
+	}
+	hold := make(chan struct{})
+	v := btwNewEnv(t, "", hold)
+	dir := t.TempDir()
+	script := filepath.Join(dir, "claude")
+	os.WriteFile(script, []byte(`#!/bin/sh
+while [ $# -gt 0 ]; do [ "$1" = --session-id ] && id=$2; shift; done
+cat >/dev/null
+mkdir -p "$BTW_ROOT/-proj" && echo '{"type":"user","timestamp":"2099-01-01T00:00:00Z","message":{"role":"user","content":"[Side thread on app.go] Combine the tables"}}' >> "$BTW_ROOT/-proj/$id.jsonl"
+echo '{"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"thinking"}}}'
+sleep 30 & wait
+`), 0o755)
+	t.Setenv("BTW_ROOT", v.s.term.tr.root)
+	old := claudeCmd
+	claudeCmd = script
+	t.Cleanup(func() { claudeCmd = old })
+	btwExec = func(c *exec.Cmd) error { return c.Run() }
+	id := v.start(t, "Combine the tables", "")
+	for i := 0; i < 300; i++ {
+		v.b.mu.Lock()
+		l := v.b.live[id]
+		thinking := l != nil && l.Doing == "think"
+		v.b.mu.Unlock()
+		if thinking {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t0 := time.Now()
+	if code, out := v.post(t, "/api/btw/stop", map[string]any{"id": id}); code != 200 {
+		t.Fatalf("stop = %d %v", code, out)
+	}
+	if th := v.wait(t, id); th.State != "failed" || th.Error != btwStopped || time.Since(t0) > 5*time.Second {
+		t.Fatalf("after Stop: %+v in %v", th, time.Since(t0))
+	}
+	if code, _ := v.post(t, "/api/btw/stop", map[string]any{"id": id}); code != 409 {
+		t.Fatalf("stop with nothing running = %d", code)
+	}
+	btwExec = v.fake.exec
+	if code, out := v.post(t, "/api/btw/reply", map[string]any{"id": id, "retry": true}); code != 200 {
+		t.Fatalf("retry = %d %v", code, out)
+	}
+	hold <- struct{}{}
+	if th := v.wait(t, id); th.State != "idle" || v.fake.calls[0].stdin != btwCarryOn+btwReplyTail(id) {
+		t.Fatalf("Retry after Stop: %+v, sent %q", th, v.fake.calls[0].stdin)
+	}
+	th, _ := v.b.snap(id)
+	if its := v.b.items(th); slices.ContainsFunc(its, func(it ChatItem) bool { return it.K == "user" && strings.Contains(it.Text, "Carry on") }) {
+		t.Fatalf("the carry-on prompt shows as the owner's words: %+v", its)
+	}
+
+	// three threads, two slots: the third waits, and a Stop then ends it without a turn
+	ids := []string{v.start(t, "one", ""), v.start(t, "two", ""), v.start(t, "three", "")}
+	v.fake.waitCalls(t, 3)
+	if code, _ := v.post(t, "/api/btw/stop", map[string]any{"id": ids[2]}); code != 200 {
+		t.Fatalf("stop a waiting turn = %d", code)
+	}
+	if th := v.wait(t, ids[2]); th.Error != btwStopped || v.fake.count() != 3 {
+		t.Fatalf("a waiting turn stopped: %+v, %d calls", th, v.fake.count())
+	}
+	hold <- struct{}{}
+	hold <- struct{}{}
+	v.post(t, "/api/btw/reply", map[string]any{"id": ids[2], "retry": true})
+	v.fake.waitCalls(t, 4)
+	if in := v.fake.calls[3].stdin; !strings.HasSuffix(in, "three") {
+		t.Fatalf("Retry of a turn that never ran sent %q", in)
+	}
+	hold <- struct{}{}
+	v.wait(t, ids[2])
 }
