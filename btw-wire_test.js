@@ -190,7 +190,7 @@ test('threaded marks: a turn that ended well since last seen is ended (auto-reso
 
 // review.js (the layer in the page) in a few stubbed DOM nodes: a page scrolled 1,200 px down, one cell under the
 // pointer whose box is far from where the gesture ends. What it posts to the panel, and what it draws.
-function reviewPage() {
+function reviewPage(opts = {}) {
   const vm = require('node:vm');
   const posted = [], doc = {}, win = {}, created = [], made = (el) => (created.push(el), el);
   const stub = () => { const o = { on: {}, style: {}, classList: { toggle() {} }, setAttribute() {}, setPointerCapture() {}, append() {}, innerHTML: '' }; o.addEventListener = (t, f) => (o.on[t] ||= []).push(f); return o; };
@@ -199,10 +199,11 @@ function reviewPage() {
   const cell = { tagName: 'TD', localName: 'td', id: '', className: '', innerText: 'Review the logging control', outerHTML: '<td>Review the logging control number 3</td>',
     parentElement: body, previousElementSibling: null, closest: () => null, getBoundingClientRect: () => ({ left: 0, top: -900, width: 800, height: 2000 }) };
   body.children = [cell];
-  Object.assign(doc, { body, head: { append() {} }, documentElement: { scrollWidth: 1000, scrollHeight: 4000, style: {} }, readyState: 'complete',
+  Object.assign(doc, { body, head: { append() {} }, documentElement: { scrollWidth: 1000, scrollHeight: 4000, style: {} }, readyState: opts.loading ? 'loading' : 'complete',
+    querySelector: (k) => opts.controls?.[k] ?? null, getElementsByName: () => [],
     elementFromPoint: () => cell, execCommand: () => true, querySelectorAll: () => [cell], addEventListener: (t, f) => ((doc.on[t] ||= []).push(f)), on: {},
     createElement: () => made(Object.assign(stub(), { attachShadow: () => ({ set innerHTML(v) {}, querySelector: (s) => ({ '.ink': svg, '.pins': pins }[s]), append() {}, addEventListener() {} }) })) });
-  Object.assign(win, { document: doc, parent: { postMessage: (o) => posted.push(o) }, scrollX: 0, scrollY: 1200, innerHeight: 800, CSS: { escape: (s) => s },
+  Object.assign(win, { __cpState: opts.state, Event: class { constructor(type, o) { Object.assign(this, { type }, o); } }, document: doc, parent: { postMessage: (o) => posted.push(o) }, scrollX: 0, scrollY: 1200, innerHeight: 800, CSS: { escape: (s) => s },
     addEventListener: (t, f) => ((win.on[t] ||= []).push(f)), on: {}, getSelection: () => sel, setTimeout: (f) => f(), requestAnimationFrame: (f) => f() });
   // the selection: none, until select() makes one on the cell's text (two lines, the last ending at 520, 330 in the view)
   const none = () => ({ isCollapsed: true, rangeCount: 0, toString: () => '', removeAllRanges() {}, addRange: (r) => { sel = some(r); } });
@@ -279,6 +280,90 @@ test('review.js: running threads fold their drawings into the pin, Hide marks ta
   // Esc in the page: a key here never reaches the panel, so the page tells it (the panel puts the tool back to Browse)
   p.win.on.keydown.forEach((f) => f({ key: 'Escape', target: p.doc.body }));
   assert.ok(p.posted.some((m) => m.op === 'esc'));
+});
+
+// a form control in reviewPage's page: kind, its id (unique there), its other fields; what it fired goes in fired
+function control(localName, id, more = {}) {
+  const fired = [];
+  return { localName, id, name: '', type: '', value: '', parentElement: { children: [] }, fired, dispatchEvent: (e) => fired.push(e.type), ...more };
+}
+
+test('review.js: saved control values come back as the page loads, with their events; trusted changes are recorded', () => {
+  const opt = (value) => ({ value });
+  const work = control('select', 'w3', { value: 'Pending', options: ['Pending', 'In progress', 'Done'].map(opt) });
+  const done = control('input', 'c', { type: 'checkbox', checked: false });
+  const more = control('details', 'more', { open: false });
+  const note = control('input', 'n', { type: 'text', name: 'note', value: '' });
+  const pass = control('input', 'pw', { type: 'password', value: '' });
+  const gone = control('select', 'w9', { value: 'Pending', options: [opt('Pending')] }); // its saved value is no option now
+  let saved = 0;
+  const form = new Map([['#w3', 'In progress'], ['#c', true], ['#more', true], ['#n[name="note"]', 'call Bob'], ['#w9', 'Done'], ['#old', 'x'], ['#c2', 'not a flag']]);
+  const controls = { '#w3': work, '#c': done, '#more': more, '#n[name="note"]': note, '#w9': gone, '#c2': control('input', 'c2', { type: 'checkbox', checked: false }) };
+  reviewPage({ state: { form, save: () => saved++ }, controls });
+  assert.deepStrictEqual([work.value, done.checked, more.open, note.value, gone.value], ['In progress', true, true, 'call Bob', 'Pending']);
+  assert.deepStrictEqual(work.fired, ['input', 'change']); // the page's own handlers follow (a row recolours)
+  assert.deepStrictEqual(more.fired, []); // a details fires its own toggle
+  assert.deepStrictEqual(gone.fired, []);
+  assert.strictEqual(form.get('#old'), 'x'); // matched nothing (the page was rewritten): kept, left alone
+  assert.strictEqual(saved, 0); // restoring records nothing
+
+  // the owner's own changes are recorded by locator (its name with it); a script's, and a password, never
+  const p = reviewPage({ state: { form, save: () => saved++ }, controls });
+  const fire = (type, target, isTrusted = true) => p.doc.on[type].forEach((f) => f({ type, target, isTrusted }));
+  work.value = 'Done';
+  fire('change', work);
+  note.value = 'call Ann';
+  fire('input', note);
+  pass.value = 'hunter2';
+  fire('input', pass);
+  more.open = false;
+  fire('toggle', more);
+  done.checked = false;
+  fire('change', done, false);
+  assert.deepStrictEqual([form.get('#w3'), form.get('#n[name="note"]'), form.get('#pw'), form.get('#more'), form.get('#c')], ['Done', 'call Ann', undefined, false, true]);
+  assert.strictEqual(saved, 3);
+  // as the state goes, a control holds what the page shows now: its script emptied the box after its own Add
+  note.value = '';
+  p.win.__cpState.before();
+  assert.strictEqual(form.get('#n[name="note"]'), '');
+  assert.strictEqual(form.get('#old'), 'x');
+});
+
+test('review.js: a control the page makes once loaded gets its saved value then', () => {
+  const late = control('select', 'late', { value: 'a', options: [{ value: 'a' }, { value: 'b' }] }), controls = {};
+  const p = reviewPage({ state: { form: new Map([['#late', 'b']]), save() {} }, controls, loading: true });
+  assert.strictEqual(late.value, 'a');
+  controls['#late'] = late; // the page's DOMContentLoaded made it
+  p.win.on.load.forEach((f) => f());
+  assert.strictEqual(late.value, 'b');
+});
+
+test('pagestate.js: in a sandbox where storage throws, a Storage seeded from the saved state stands in; writes go to the panel once per task', () => {
+  const vm = require('node:vm');
+  const run = (seed, sandboxed = true) => {
+    const posted = [], timers = [], removed = [];
+    const data = { type: 'application/json', textContent: JSON.stringify(seed), remove: () => removed.push('data') };
+    const win = { parent: { postMessage: (o) => posted.push(o) }, setTimeout: (f) => timers.push(f), document: { currentScript: { previousElementSibling: data, remove: () => removed.push('me') } } };
+    const ctx = vm.createContext(win);
+    vm.runInContext(`window = globalThis; ${sandboxed // as a browser has them: own accessors of window
+      ? "for (const n of ['localStorage', 'sessionStorage']) Object.defineProperty(globalThis, n, { get() { throw new Error('SecurityError: sandboxed'); }, configurable: true, enumerable: true });"
+      : "localStorage = sessionStorage = 'real';"}`, ctx);
+    vm.runInContext(require('node:fs').readFileSync(require('node:path').join(__dirname, 'web/pagestate.js'), 'utf8'), ctx);
+    return { posted, timers, removed, run: (code) => vm.runInContext(code, ctx) };
+  };
+  const p = run({ form: { '#w': 'Done' }, local: { gaps: '{"g3":"In progress"}' } });
+  assert.deepStrictEqual(p.removed, ['data', 'me']); // the page's DOM is its own again
+  assert.strictEqual(p.run('localStorage.getItem("gaps")'), '{"g3":"In progress"}'); // the bare name too, as a page writes it
+  assert.strictEqual(p.run('window.localStorage.getItem("none")'), null);
+  p.run('localStorage.setItem("gaps", JSON.stringify({ g3: "Done" })); localStorage.setItem("n", 2); sessionStorage.setItem("tab", "b"); localStorage.removeItem("none")');
+  assert.strictEqual(p.posted.length, 0);
+  assert.strictEqual(p.timers.length, 1); // one post for the task's writes
+  p.timers[0]();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(p.posted)), [{ type: 'cp-comments', op: 'state', state: { form: { '#w': 'Done' }, local: { gaps: '{"g3":"Done"}', n: '2' }, session: { tab: 'b' } } }]);
+  assert.deepStrictEqual([p.run('localStorage.length'), p.run('localStorage.key(1)')], [2, 'n']);
+  assert.strictEqual(p.run('typeof window.__cpState.save'), 'function'); // review.js's way in
+  // storage that works (not sandboxed) is left alone
+  assert.strictEqual(run({}, false).run('localStorage'), 'real');
 });
 
 test('review.js: a selection shows the bar first (Copy, Comment, Ask); only Comment or Ask proposes, and Esc drops it', () => {

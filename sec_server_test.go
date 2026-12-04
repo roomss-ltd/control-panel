@@ -28,7 +28,8 @@ func TestHookRoutesNeedAccessSessionAndSameOrigin(t *testing.T) {
 		{"GET", "/api/btw?id=x", ""},
 		{"GET", "/api/btw/list?path=x", ""},
 		{"GET", "/api/term/todos", ""},
-		{"PUT", "/api/fs/file?path=~/saved.txt&mtime=0", "code"}, // the code editor's save
+		{"PUT", "/api/fs/file?path=~/saved.txt&mtime=0", "code"},             // the code editor's save
+		{"PUT", "/api/fs/pagestate?path=~/page.html", `{"form":{"#a":"x"}}`}, // an artefact page's state
 	}
 	jwt := map[string]string{"Cf-Access-Jwt-Assertion": e.jwt}
 	for _, rt := range routes {

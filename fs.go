@@ -317,7 +317,8 @@ func (s *server) fsRaw(w http.ResponseWriter, r *http.Request) {
 	}
 	// an HTML page shown (in a frame, a browser tab, or ?review=1 beside a chat), not read or downloaded: the pictures,
 	// media and stylesheets it names by a path come inside it (fsInlineAssets), since from /api/fs/raw a relative URL
-	// leads nowhere. With ?review=1 the comment layer (web/review.js) goes in at its end, inside the page's sandbox.
+	// leads nowhere. With ?review=1 the comment layer (web/review.js) goes in at its end, inside the page's sandbox,
+	// and the page's saved state (pagestate.go) with web/pagestate.js at its start, before any of its own scripts.
 	review, dest := s.assets["review.js"] != nil && r.URL.Query().Get("review") == "1", r.Header.Get("Sec-Fetch-Dest")
 	if (review || disp == "inline" && (dest == "iframe" || dest == "frame" || dest == "document")) && strings.HasPrefix(ct, "text/html") && fi.Size() <= 16<<20 {
 		b, err := io.ReadAll(f)
@@ -327,6 +328,9 @@ func (s *server) fsRaw(w http.ResponseWriter, r *http.Request) {
 		}
 		b = s.fsInlineAssets(b, filepath.Dir(p))
 		if review {
+			if ps := s.assets["pagestate.js"]; ps != nil {
+				b = fsAtStart(b, slices.Concat([]byte(`<script type="application/json">`), s.pageStateSeed(r.URL.Query().Get("path")), []byte("</script><script>"), ps.body, []byte("</script>")))
+			}
 			b = append(append(append(b, "\n<script>"...), s.assets["review.js"].body...), "</script>\n"...)
 		}
 		h.Set("Content-Type", "text/html; charset=utf-8")

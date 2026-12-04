@@ -164,8 +164,12 @@ func TestFsRawShowsAPageWithThePicturesBesideIt(t *testing.T) {
 		extra string
 		hdr   map[string]string
 	}{{"&review=1", nil}, {"", map[string]string{"Sec-Fetch-Dest": "iframe"}}, {"", map[string]string{"Sec-Fetch-Dest": "document"}}} {
-		if got := get(c.extra, c.hdr); !strings.HasPrefix(got, want) {
-			t.Errorf("%s %v served\n%s\nwant\n%s", c.extra, c.hdr, got, want)
+		w := want
+		if c.extra != "" { // beside a chat: the page's state and its storage go first (pagestate.go)
+			w = `<script type="application/json">{}</script><script>` + string(f.s.assets["pagestate.js"].body) + `</script>` + want
+		}
+		if got := get(c.extra, c.hdr); !strings.HasPrefix(got, w) {
+			t.Errorf("%s %v served\n%s\nwant\n%s", c.extra, c.hdr, got, w)
 		}
 	}
 	// read (the editor's fetch) or downloaded: the bytes as they are

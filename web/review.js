@@ -15,7 +15,8 @@
 // What shows: 'tool' also brings hide (the owner hid the drawings: pins only) and resolved (the resolved marks' pins
 // show; hidden by default), and {op:'shown', id} names the mark whose popover is open, drawn in full whatever else is
 // hidden. A thread still running draws its pin only (its drawings fold into it). Esc in the page asks the panel to
-// put its tool back to Browse ({op:'esc'}): a key pressed here never reaches the panel.
+// put its tool back to Browse ({op:'esc'}): a key pressed here never reaches the panel. The values the owner gives the
+// page's form controls go into the page's state ({op:'state'}, pagestate.js), and come back as it loads.
 // A mark: {id, kind, at, x, y, el?, pts?, target, quote?, text, label?, done?, ask?, thread?, shapes?, replies?: [{by:
 // 'owner' | 'agent', text, at}]}. shapes: the drawings added to a drawing's comment, {kind, x, y, el?, pts, target}
 // each, drawn as the mark's own (its pin stays on its first). x, y is the point it is about (x a fraction of the page's width, y in px); el {p, fx, fy}
@@ -377,6 +378,53 @@ svg.on{pointer-events:auto;cursor:crosshair}
     e.preventDefault();
     parent.postMessage({ cpSideTab: e.code === 'BracketRight' ? 1 : -1 }, '*');
   }, true);
+  // Page state (pagestate.js keeps it, window.__cpState): the value of each form control as the owner sets it (trusted
+  // input, change and toggle only, never a script's), by its locator: the control's path (its id when unique) with
+  // its name, a CSS selector. Saved values go back as the page loads, each with the events a change of it fires, so
+  // the page's own scripts follow (a row recolours with its status): now, before its load handlers, and once loaded
+  // for controls its scripts made. A locator nothing matches any more (the page was rewritten) is left alone.
+  const ST = window.__cpState;
+  const KEPT = /^(text|search|email|url|tel|number|range|date|datetime-local|month|week|time|color|checkbox|radio)$/;
+  const keeps = (el) => ['select', 'textarea', 'details'].includes(el?.localName) || (el?.localName === 'input' && KEPT.test(el.type)); // never a password
+  const locate = (el) => { const p = pathOf(el); return p && el.name ? `${p}[name="${CSS.escape(el.name)}"]` : p; };
+  const flag = (el) => el.localName === 'details' || el.type === 'checkbox' || el.type === 'radio';
+  const many = (el) => el.localName === 'select' && el.multiple;
+  const valueOf = (el) => (el.localName === 'details' ? el.open : flag(el) ? el.checked : many(el) ? [...el.selectedOptions].map((o) => o.value) : el.value);
+  function record(e) {
+    const el = e.target;
+    if (!ST || !e.isTrusted || !keeps(el)) return;
+    const k = locate(el);
+    if (!k) return;
+    if (el.type === 'radio' && el.name) for (const r of document.getElementsByName(el.name)) if (r !== el && r.form === el.form) ST.form.delete(locate(r)); // the one it unchecked
+    ST.form.set(k, valueOf(el));
+    ST.save();
+  }
+  for (const t of ['input', 'change', 'toggle']) document.addEventListener(t, record, true); // toggle does not bubble
+  // put: control el takes saved value v, if v is its kind of value (a flag, a list for a multiple select, else text)
+  function put(el, v) {
+    if (flag(el) ? typeof v !== 'boolean' : many(el) ? !Array.isArray(v) : typeof v !== 'string') return;
+    if (JSON.stringify(valueOf(el)) === JSON.stringify(v)) return;
+    if (el.localName === 'details') { el.open = v; return; } // its own toggle follows
+    if (flag(el)) el.checked = v;
+    else if (many(el)) for (const o of el.options) o.selected = v.includes(o.value);
+    else if (el.localName === 'select' && ![...el.options].some((o) => o.value === v)) return;
+    else el.value = v;
+    for (const t of ['input', 'change']) el.dispatchEvent(new Event(t, { bubbles: true }));
+  }
+  const find = (k) => { try { const el = document.querySelector(k); return keeps(el) ? el : null; } catch { return null; } }; // null: not a selector, or no control
+  const left = new Map(ST ? ST.form : []);
+  function restore() {
+    for (const [k, v] of left) {
+      const el = find(k);
+      if (el) { left.delete(k); put(el, v); }
+    }
+  }
+  // as the state goes, a control the owner set holds what the page shows now (its script may have changed it since:
+  // a box it emptied after its Add)
+  if (ST) ST.before = () => { for (const k of ST.form.keys()) { const el = find(k); if (el && !left.has(k)) ST.form.set(k, valueOf(el)); } };
+  restore();
+  if (document.readyState !== 'complete') addEventListener('load', restore);
+
   let st = 0;
   addEventListener('scroll', () => { clearTimeout(st); st = setTimeout(() => post({ op: 'scrolled', y: scrollY }), 150); }, { passive: true });
 

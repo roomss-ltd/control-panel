@@ -353,6 +353,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /api/fs/raw", s.withSession(s.fsRaw))
 	mux.HandleFunc("GET /api/fs/thumb", s.withSession(s.fsThumb))
 	mux.HandleFunc("PUT /api/fs/file", s.withSession(s.fsWrite))
+	mux.HandleFunc("PUT /api/fs/pagestate", s.withSession(s.fsPageState))
 	mux.HandleFunc("POST /api/fs/xlsx", s.withSession(s.fsXlsx))
 	mux.HandleFunc("POST /api/fs/timing", s.withSession(s.fsTiming))
 	mux.HandleFunc("POST /api/fs/upload", s.withSession(s.fsUpload))

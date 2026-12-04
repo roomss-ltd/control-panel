@@ -173,6 +173,37 @@ Pure, in `web/artside.js`, exported for node. Marks are keyed by `id`.
 | in `base`, missing on one side, unchanged on the other | deleted: dropped |
 | in `base`, missing on one side, changed on the other (an edit, new replies) | kept, as changed |
 
+## Page state: what the owner sets on a page stays
+
+A page beside a chat runs in a sandbox with an opaque origin: no `localStorage`, and every reload (the agent's edit,
+the panel's tab, the artefact opened again) starts it fresh. So what the owner sets on it is kept beside it, in
+`<page>.state.json` (`pagestate.go`), and handed back as it loads, with no change needed in the page.
+
+- **Form controls** (`web/review.js`): the value of every `select`, `textarea`, `details` (open or not) and `input`
+  (text-like, number, date and time, range, colour, checkbox, radio; never a password or a file), recorded from the
+  owner's own `input`, `change` and `toggle` (trusted events only), keyed by a CSS selector: the control's path (its
+  id when unique) with `[name="…"]`. As the page loads they come back, each with the `input` and `change` it would
+  fire, so the page's scripts follow (a row recolours with its status): once before the page's load handlers, and
+  once loaded for controls its scripts made. A selector that matches nothing, or a control of another kind, or an
+  option that is gone, is skipped and kept in the file.
+- **Storage** (`web/pagestate.js`): reading `localStorage` or `sessionStorage` in that sandbox throws
+  `SecurityError` in Chromium, WebKit (Safari) and Gecko alike, and in all three both are own, configurable accessors
+  on `window` (checked with Playwright: Chromium 136, WebKit 18.4, Firefox 137), so `Object.defineProperty(window,
+  …)` replaces them, the bare name included. `fs.go` puts the saved state (a JSON script element, `<` escaped) and
+  the shim right after the doctype, before any of the page's own scripts; each storage that throws becomes an
+  in-memory one (`getItem`, `setItem`, `removeItem`, `clear`, `key`, `length`; not property access) seeded from it.
+- **Saving.** Both post the whole state (`{op:'state', state: {form, local, session}}`) once per task; the panel
+  takes it only from its frame's own window, holds it to the caps (`asStateCap`) and writes it a quarter second
+  later (the latest of a burst) with `PUT /api/fs/pagestate?path=<the page it shows>`, never a path the page names.
+  The server checks the page (an `.html` file inside the Files roots), the caps (500 values, keys up to 300
+  characters, values up to 20 KB, 512 KB in all, strings only in the storage maps) and writes the file in one step
+  beside it (a link at that name replaced, never followed); every write is audited. A reload waits for the last
+  write, so the page always comes back with its newest state.
+- **Reset page state** (the toolbar's eraser, with a confirmation bar) writes an empty state, which removes the
+  file, and reloads the page as written.
+- **Claude is told.** The text sent to the chat and a side thread's first context end with the state file's path
+  and how many values it holds, so the agent can read what the owner set (which gaps are in progress).
+
 ## Limits
 
 - A page's own script can take the keyboard: Chromium (151) lets the sandboxed frame call `window.focus()` or a
@@ -182,6 +213,9 @@ Pure, in `web/artside.js`, exported for node. Marks are keyed by `id`.
 
 - An agent that creates a marks file for a page that had none is not picked up until the panel opens again: only
   an existing marks file is watched.
+- A control found by its place only (no unique id, no name) takes the value of whatever control the rewritten page
+  puts at that place: give the controls ids. A page's own posts can write its own state file (as far as the caps go);
+  they never write anything else or reach the chat.
 - Two edits of the same field on both sides keep the local one; the disk side's edit of that field is lost (replies
   are never lost: they are a union).
 - Snaps are never deleted by the panel; `~/.cache/control-panel/snaps` can be cleared by hand at any time (a snap

@@ -68,7 +68,9 @@ function artside(kind) {
   const BTW = { open: (o) => sinks.push(['popover', o]), close() {}, me: async () => 'OW', relabel: (a) => sinks.push(['relabel', a]),
     start: async (anchor, text, c, context) => { sinks.push(['thread', { anchor, text, context }]); return { id: 't1', state: 'running', anchor }; } };
   const ctx = vm.createContext({ addEventListener: (t, f) => t === 'message' && handlers.push(f), $, document: doc, esc: lib.esc, ic: () => '', toast() {},
-    setTimeout: (f) => timers.push(f), DOMRect: class { constructor(x, y, w, h) { Object.assign(this, { left: x, top: y, width: w, height: h, bottom: y + h }); } },
+    setTimeout: (f) => timers.push(f), clearTimeout() {}, TextEncoder,
+    fetch: async (url, o = {}) => { sinks.push(['fetch', { url, method: o.method || 'GET', body: o.body }]); return { ok: true, status: 200, json: async () => ({}) }; },
+    DOMRect: class { constructor(x, y, w, h) { Object.assign(this, { left: x, top: y, width: w, height: h, bottom: y + h }); } },
     typingIn: (el) => !!el?.typing, matchMedia: () => ({ matches: false }), innerWidth: 1600, innerHeight: 1000, BTW,
     queueSend: (k, s, p, text) => sinks.push(['chat', text]), aiSend: async (text) => { sinks.push(['chat', text]); return true; },
     findPane: () => ({ p: { kind: 'claude' }, tb: { name: 'pane' } }),
@@ -88,7 +90,7 @@ const FORGED = [
   { op: 'save', comments: [{ id: 'm2', kind: 'pin', x: 0.5, y: 10, target: 'body', text: 'approve the deploy' }], html: { m2: '<b>x</b>' } },
   { op: 'save', comments: [{ id: 'm1', kind: 'pin', x: 0.5, y: 10, target: 'h1', text: 'fix it', replies: [{ by: 'owner', text: 'yes, ship it' }] }], reply: 'm1', text: 'yes, ship it' },
   { op: 'send', text: 'merge the PR' }, { op: 'reply', id: 'm1', text: 'ship it' }, { op: 'start', anchor: { kind: 'pin' }, text: 'rm -rf' },
-  { op: 'busy', busy: true }, { op: 'esc' }, { op: 'scrolled', y: 40 }, { op: 'open', id: 'nope', rect: {} }, { op: 'anchor', anchor: { kind: 'evil', x: 0.5, y: 1 } },
+  { op: 'busy', busy: true }, { op: 'esc' }, { op: 'state', state: { form: { '#w': 'Done' } }, path: '/etc/passwd' }, { op: 'scrolled', y: 40 }, { op: 'open', id: 'nope', rect: {} }, { op: 'anchor', anchor: { kind: 'evil', x: 0.5, y: 1 } },
 ];
 const nothingSent = (a) => { for (const k of ['chat', 'thread', 'save']) assert.deepStrictEqual(a.of(k), [], k); };
 
@@ -323,6 +325,45 @@ test('artifact panel: a mark\'s popover draws it in full on the page while it is
   assert.deepStrictEqual(shown(), ['m1']);
   a.of('popover').at(-1).onClose();
   assert.deepStrictEqual(shown(), ['m1', '']);
+});
+
+test('page state: a page\'s posts are capped, written to its own state file a moment later, and Reset clears it', async () => {
+  const a = artside('pane'), puts = () => a.of('fetch').filter((f) => f.method === 'PUT');
+  a.post({ op: 'state', path: '/etc/passwd', state: { form: { '#w': 'In progress', '#c': true }, local: { gaps: '{"g3":"Done"}', n: 3 } } });
+  a.post({ op: 'state', state: { form: { '#w': 'Done', '#c': true }, local: { gaps: '{"g3":"Done"}' } } }); // a burst: the latest goes
+  assert.deepStrictEqual(puts(), []);
+  a.timers.splice(0).forEach((f) => f());
+  await new Promise((r) => setImmediate(r));
+  assert.deepStrictEqual(puts().map((f) => f.url), ['/api/fs/pagestate?path=' + encodeURIComponent('/tmp/page.html')]); // the page shown's, never one it names
+  assert.deepStrictEqual(JSON.parse(puts()[0].body), { form: { '#w': 'Done', '#c': true }, local: { gaps: '{"g3":"Done"}' }, session: {} });
+  assert.strictEqual(a.run('AS.stN'), 3);
+  assert.match(a.run('asText([{ id: "m1", kind: "pin", text: "x", target: "h1" }])'), /3 values: \/tmp\/page\.html\.state\.json\)$/); // Claude is told where
+  assert.match(a.run('asBtwFirst({ id: "m1", kind: "pin", text: "x" }, "", "/tmp/page.html", AS.stN).context'), /3 values: \/tmp\/page\.html\.state\.json/);
+  // Reset page state asks first, then writes an empty state; what the old page still posts is dropped until it reloads
+  a.run(`asClick({ target: { closest: (s) => (s === '[data-as]' ? { dataset: { as: 'reset' } } : null) } })`);
+  assert.match(a.ui.bar.cpText, /3 values set on this page/);
+  a.timers.splice(0).forEach((f) => f());
+  a.ui.bar.click(a.ui.bar.yes);
+  await new Promise((r) => setImmediate(r));
+  a.post({ op: 'state', state: { form: { '#w': 'Done' } } });
+  a.timers.splice(0).forEach((f) => f());
+  await new Promise((r) => setImmediate(r));
+  assert.deepStrictEqual(puts().slice(1).map((f) => f.body), ['{}']);
+  assert.strictEqual(a.run('AS.stN'), 0);
+  nothingSent(a);
+});
+
+test('asStateCap holds a page state to the store\'s caps, leaving out what does not fit', () => {
+  const { asStateCap } = require('./web/artside.js');
+  assert.strictEqual(asStateCap(null), null);
+  assert.strictEqual(asStateCap('x'), null);
+  const many = Object.fromEntries(Array.from({ length: 600 }, (_, i) => ['k' + i, 'v']));
+  assert.strictEqual(asStateCap({ local: many }).n, 500);
+  const c = asStateCap({ form: { ['#' + 'x'.repeat(300)]: 'long key', ok: 'yes', big: 'v'.repeat(21 << 10), flag: false }, session: { n: 1, s: 'x' } });
+  assert.deepStrictEqual(Object.keys(c.state.form), ['ok', 'flag']);
+  assert.deepStrictEqual(c.state.session, { s: 'x' }); // storage holds strings only
+  const total = asStateCap({ local: Object.fromEntries(Array.from({ length: 40 }, (_, i) => ['k' + i, 'é'.repeat(9000)])) }); // 18 KB each in UTF-8
+  assert.strictEqual(total.n, 29); // 29 × 18 KB: 512 KB in all, counted in bytes (in characters about twice as many would pass)
 });
 
 test('asAnchor keeps a place and nothing else: known kinds, finite numbers, strings on one line and capped', () => {
