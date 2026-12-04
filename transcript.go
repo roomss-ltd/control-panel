@@ -1023,6 +1023,23 @@ type Shell struct {
 	Cmd     string `json:"cmd,omitempty"`
 	Started int64  `json:"started"`
 	until   int64  // a monitor's timeout (0: none)
+	out     string // the file its output goes to, when the transcript names it: its mtime says when it last spoke
+}
+
+// bgOutRe: where a background command's output goes, as its tool result's text says it (a subagent's results carry
+// only the text).
+var bgOutRe = regexp.MustCompile(`Output is being written to: (/[^\s"\\]{1,400})`)
+
+// quiet: how long it has said nothing: since its output file last changed, or since it started when there is no file.
+func (sh Shell) quiet(now time.Time) int64 {
+	last := sh.Started
+	if fi, err := os.Stat(sh.out); sh.out != "" && err == nil {
+		last = max(last, fi.ModTime().Unix())
+	}
+	if last == 0 { // no start and no file: unknown, not silent
+		return 0
+	}
+	return now.Unix() - last
 }
 
 // Claude Code tells a session a background task ended with a <task-notification> in its transcript;
@@ -1080,16 +1097,19 @@ func (te *taskEnds) started(l []byte) {
 		return
 	}
 	var e struct {
-		Timestamp string
-		Message   struct{ Content json.RawMessage }
-		R         struct {
+		Timestamp, Type string
+		Message         struct{ Content json.RawMessage }
+		R               struct {
 			BackgroundTaskID string `json:"backgroundTaskId"`
+			OutputPath       string `json:"backgroundOutputPath"`
 			TaskID           string `json:"taskId"`
 			TimeoutMs        int64  `json:"timeoutMs"`
 			Persistent       bool
 		} `json:"toolUseResult"`
 	}
-	if json.Unmarshal(l, &e) != nil {
+	// api-request-blob (Claude Code 2.1.3xx): a copy of a request the session sent, its history included, with no
+	// timestamp. Not an event: read as one, every background call in it started again "at 0", before the process.
+	if json.Unmarshal(l, &e) != nil || e.Type == "api-request-blob" {
 		return
 	}
 	var cs []struct {
@@ -1131,6 +1151,10 @@ func (te *taskEnds) started(l []byte) {
 			}
 			if sh.Started == 0 {
 				sh.Started = at
+			}
+			sh.out = e.R.OutputPath
+			if m := bgOutRe.FindSubmatch(c.Content); sh.out == "" && m != nil {
+				sh.out = string(m[1])
 			}
 			if sh.Kind == "monitor" && !e.R.Persistent && e.R.TimeoutMs > 0 {
 				sh.until = sh.Started + e.R.TimeoutMs/1000

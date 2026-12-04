@@ -315,7 +315,8 @@ const { termKind, askOf, termState, termPurpose } = require('./web/lib.js');
 test('termState: one word per pane, from what runs in it', () => {
   const agent = (state, last = '') => ({ kind: 'claude', state, agent: { last } });
   assert.strictEqual(termState(agent('working')), 'working');
-  assert.strictEqual(termState(agent('stalled')), 'working', 'quiet for a while is still a turn going');
+  assert.strictEqual(termState(agent('stalled')), 'slow', 'silent for a long while: the clock, not the spinner (it may be stuck)');
+  assert.strictEqual(termState(agent('background')), 'working', 'between turns, a background command still speaking');
   assert.strictEqual(termState(agent('asking')), 'input', 'a dialog on screen: a quick answer');
   assert.strictEqual(termState(agent('waiting', "It's built and tested end to end, except for the Cloudflare calls: new-box can't run until you create a Cloudflare API token for Access (step 1 below).")), 'blocked');
   assert.strictEqual(termState(agent('waiting', 'I renamed the files. Should I also update the imports?')), 'input');

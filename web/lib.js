@@ -519,7 +519,8 @@ function askOf(last, promptQ) {
 function termState(p) {
   const k = termKind(p);
   if (k === 'agent') {
-    if (['working', 'background', 'starting', 'stalled', 'stuck'].includes(p.state)) return 'working';
+    if (p.state === 'stalled' || p.state === 'stuck') return 'slow'; // nothing moved for a long while: the clock, not the spinner
+    if (['working', 'background', 'starting'].includes(p.state)) return 'working';
     if (p.state === 'asking') return 'input';
     if (p.state === 'stopped' || p.state === 'exited') return 'stopped';
     return askOf(p.agent?.last).k;

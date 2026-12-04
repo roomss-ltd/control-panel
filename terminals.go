@@ -207,11 +207,21 @@ func paneState(p zPane, in paneInfo, ag *agentInfo, fb *Pane, probe *Prompt, now
 			state, detail = "waiting", ag.tail.title
 		case "shell": // the turn is over but a background command it started still runs; Claude resumes when it ends
 			state, detail = "background", "Background command running"
+			quiet := int64(0) // none the transcript names: nothing to measure, so never called stalled
 			if n := len(ag.shells); n > 0 {
 				detail = "In the background: " + cmp.Or(ag.shells[0].Desc, ag.shells[0].Cmd)
 				if n > 1 {
 					detail += " and " + strconv.Itoa(n-1) + " more"
 				}
+				quiet = ag.shells[0].quiet(now)
+				for _, sh := range ag.shells[1:] {
+					quiet = min(quiet, sh.quiet(now))
+				}
+			}
+			// nothing it waits on has said a word for stallAfter (a sign-in waiting for a code nobody types, a hung
+			// job): stalled, not working
+			if quiet >= stallAfter && in.CPU < 2 {
+				state, detail = "stalled", "Silent for "+fmtDur(quiet)+" · "+detail
 			}
 		default:
 			state, detail = "unknown", ag.cp.Status

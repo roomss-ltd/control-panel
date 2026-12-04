@@ -780,3 +780,35 @@ func TestLatestAndTitleFromTheEndMatchParseChat(t *testing.T) {
 		}
 	}
 }
+
+// Claude Code 2.1.3xx writes api-request-blob lines: copies of the requests it sent, history included, with no
+// timestamp. They must not start a background command again "at 0" (which hid every one of them, as older than the
+// process), and a command whose output file has said nothing for a while is measured by that file.
+func TestBackgroundCommandsIgnoreRequestCopiesAndMeasureSilence(t *testing.T) {
+	var sc subagentCache
+	dir := t.TempDir()
+	parent, out := filepath.Join(dir, "sess.jsonl"), filepath.Join(dir, "b9.output")
+	os.WriteFile(out, []byte("Waiting for the code...\n"), 0o600)
+	call := `{"type":"assistant","timestamp":"2026-12-03T23:54:15Z","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"az login","description":"Azure sign-in","run_in_background":true}}]}}`
+	result := `{"type":"user","timestamp":"2026-12-03T23:54:16Z","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"Command running in background with ID: b9. Output is being written to: ` + out + `"}]},"toolUseResult":{"backgroundTaskId":"b9","backgroundOutputPath":"` + out + `"}}`
+	blob := `{"type":"api-request-blob","sessionId":"s","messages":[{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"az login","description":"Azure sign-in","run_in_background":true}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"Command running in background with ID: b9"}]}],"message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"az login","description":"Azure sign-in","run_in_background":true}},{"type":"tool_result","tool_use_id":"t1","content":"Command running in background with ID: b9"}]},"toolUseResult":{"backgroundTaskId":"b9"}}`
+	os.WriteFile(parent, []byte(call+"\n"+result+"\n"+blob+"\n"), 0o600)
+	procStart := time.Date(2026, 12, 3, 22, 31, 0, 0, time.UTC).Unix()
+	at := time.Date(2026, 12, 4, 1, 0, 0, 0, time.UTC)
+	os.Chtimes(out, at.Add(-time.Hour), at.Add(-time.Hour)) // its output last moved an hour ago
+	sh := sc.shells(parent, procStart, at)
+	if len(sh) != 1 || sh[0].ID != "b9" || sh[0].Desc != "Azure sign-in" || sh[0].Started != time.Date(2026, 12, 3, 23, 54, 15, 0, time.UTC).Unix() {
+		t.Fatalf("shells after a request copy: %+v", sh)
+	}
+	if q := sh[0].quiet(at); q != 3600 {
+		t.Fatalf("silent for %d s, want 3600 (its output file's mtime)", q)
+	}
+	ag := &agentInfo{cp: claudeProc{Status: "shell", Since: at.Unix() - 3600}, shells: sh}
+	if _, state, det, _ := paneState(zPane{}, paneInfo{Root: 11, Agent: "claude"}, ag, nil, nil, at, 0); state != "stalled" || det != "Silent for 1h · In the background: Azure sign-in" {
+		t.Fatalf("a silent background command: %s %q", state, det)
+	}
+	os.Chtimes(out, at.Add(-time.Minute), at.Add(-time.Minute)) // it speaks again
+	if _, state, _, _ := paneState(zPane{}, paneInfo{Root: 11, Agent: "claude"}, ag, nil, nil, at, 0); state != "background" {
+		t.Fatalf("a background command that just wrote: %s", state)
+	}
+}
