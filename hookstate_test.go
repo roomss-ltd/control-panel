@@ -38,7 +38,7 @@ func hkRun(t *testing.T, name string, seq []hkSeq) {
 }
 
 func TestHkReduceRecordedClasses(t *testing.T) {
-	const sub = "a7be58efbfc874f86" // Claude Code's own suggestion agent, and a real subagent: their events never move the session
+	const sub = "a0000000000000001" // Claude Code's own suggestion agent, and a real subagent: their events never move the session
 	hkRun(t, "a turn with tools", []hkSeq{
 		{hkEvent{T: 9444, E: "SessionStart", D: "startup"}, "ready", "Ready"},
 		{hkEvent{T: 20964, E: "UserPromptSubmit"}, "working", "Thinking"},
@@ -82,8 +82,8 @@ func TestHkReduceRecordedClasses(t *testing.T) {
 		{hkEvent{T: 724972, E: "PreToolUse", Tool: "Agent", U: "g1", D: "Run build.sh and report output"}, "working", "Running Agent: Run build.sh and report output"},
 		{hkEvent{T: 725030, E: "PostToolUse", Tool: "Agent", U: "g1"}, "working", "Thinking"},
 		{hkEvent{T: 726188, E: "Stop", BG: []hkTask{{"subagent", "Run build.sh and report output"}}}, "background", "Waiting on 1 background agent: Run build.sh and report output"},
-		{hkEvent{T: 726487, E: "PreToolUse", A: "af48438271ab3c53a", Tool: "Bash", U: "s1", D: "./build.sh"}, "background", "Waiting on 1 background agent: Run build.sh and report output"},
-		{hkEvent{T: 816851, E: "PostToolUse", A: "af48438271ab3c53a", Tool: "Bash", U: "s1"}, "background", "Waiting on 1 background agent: Run build.sh and report output"},
+		{hkEvent{T: 726487, E: "PreToolUse", A: "a1b2c3d4e5f6a7b8c", Tool: "Bash", U: "s1", D: "./build.sh"}, "background", "Waiting on 1 background agent: Run build.sh and report output"},
+		{hkEvent{T: 816851, E: "PostToolUse", A: "a1b2c3d4e5f6a7b8c", Tool: "Bash", U: "s1"}, "background", "Waiting on 1 background agent: Run build.sh and report output"},
 		{hkEvent{T: 818354, E: "UserPromptSubmit"}, "working", "Thinking"},
 		{hkEvent{T: 820033, E: "Stop"}, "waiting", ""},
 	})
@@ -110,7 +110,7 @@ func TestHkReduceRecordedClasses(t *testing.T) {
 	hkRun(t, "a manual /compact", []hkSeq{
 		{hkEvent{T: 874267, E: "Stop", D: "Want me to merge it?"}, "waiting", ""},
 		{hkEvent{T: 874268, E: "PreCompact", D: "manual"}, "compacting", "Compacting…"},
-		{hkEvent{T: 888695, E: "SubagentStop", A: "afc4779da889d6077"}, "compacting", "Compacting…"},
+		{hkEvent{T: 888695, E: "SubagentStop", A: "a0000000000000002"}, "compacting", "Compacting…"},
 		{hkEvent{T: 888750, E: "SessionStart", D: "compact"}, "compacting", "Compacting…"},
 		{hkEvent{T: 888789, E: "PostCompact", D: "manual"}, "waiting", ""},
 	})
@@ -277,7 +277,7 @@ func TestHkScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	script, dir := hkPaths(state)
-	sid := "43a0c0db-4bab-4093-9e79-b45fdb452be4"
+	sid := "11111111-2222-4333-8444-555555555555"
 	run := func(input string, zellij bool) string {
 		t.Helper()
 		c := exec.Command("sh", "-c", hkCommand(script))
