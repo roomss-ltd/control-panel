@@ -505,8 +505,13 @@ func TestBtwDigestAndHook(t *testing.T) {
 	if code, out, _ := btwRunHook(t, dir, strings.NewReader(in)); code != 0 || out != "" {
 		t.Fatalf("delivered twice: %d %q", code, out)
 	}
+	v.post(t, "/api/btw/resolve", map[string]any{"id": id, "auto": true}) // the page's, when Claude finished the thread
+	if code, out, _ := btwRunHook(t, dir, strings.NewReader(in)); code != 0 || !strings.Contains(out, "Resolved: Claude finished the thread.") || strings.Contains(out, "by the owner") {
+		t.Fatalf("after an automatic Resolve: %d %q", code, out)
+	}
 	v.post(t, "/api/btw/resolve", map[string]any{"id": id}) // the main session hears of a Resolve on its next prompt
-	if code, out, _ := btwRunHook(t, dir, strings.NewReader(in)); code != 0 || !strings.Contains(out, "(resolved, turns: 2)") || !strings.Contains(out, "Owner: Rename this?") {
+	if code, out, _ := btwRunHook(t, dir, strings.NewReader(in)); code != 0 || !strings.Contains(out, "(resolved, turns: 2)") || !strings.Contains(out, "Owner: Rename this?") ||
+		!strings.Contains(out, "Resolved by the owner") {
 		t.Fatalf("after Resolve: %d %q", code, out)
 	}
 	for _, garbage := range []string{"", "not json", `{"session_id":"../../etc/passwd"}`, `{"session_id":"` + id + `"}`} {
@@ -576,6 +581,16 @@ func TestBtwDigestNamesEveryRequest(t *testing.T) {
 	if !strings.Contains(sec, "Owner: change 85 to 89\nOutcome: Changed 85 to 89 in the table.\nOwner (later): thanks\nOutcome: no change.\nResolved by the owner") ||
 		strings.Contains(sec, "Outcome: You may") {
 		t.Fatalf("outcomes of a resolved thread:\n%s", sec)
+	}
+	th.Auto = true // the page resolved it when Claude finished: the main session hears that, not that the owner did
+	v.b.mu.Lock()
+	v.b.digest(th, tips)
+	v.b.mu.Unlock()
+	raw, _ = os.ReadFile(file)
+	d = string(raw)
+	sec = d[strings.Index(d, "## Thread "+id):]
+	if !strings.Contains(sec, "Outcome: no change.\nResolved: Claude finished the thread.\n") || strings.Contains(sec, "by the owner") {
+		t.Fatalf("an automatic resolve:\n%s", sec)
 	}
 }
 

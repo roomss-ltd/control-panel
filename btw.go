@@ -92,9 +92,10 @@ type btwThread struct {
 	Effort  string    `json:"effort,omitempty"` // --effort, when the owner picked one (btwEfforts)
 	Perms   []string  `json:"perms"`            // the pane's own permission flags (btwPermFlags); null: unknown, none until a reply reads the pane
 	Anchor  btwAnchor `json:"anchor"`
-	Created int64     `json:"created"` // unix ms
-	Updated int64     `json:"updated"` // unix ms; while running, when the turn started
-	State   string    `json:"state"`   // running, idle, failed, resolved (deleted: kept for tokens.go, never served)
+	Created int64     `json:"created"`        // unix ms
+	Updated int64     `json:"updated"`        // unix ms; while running, when the turn started
+	State   string    `json:"state"`          // running, idle, failed, resolved (deleted: kept for tokens.go, never served)
+	Auto    bool      `json:"auto,omitempty"` // resolved by the page when Claude finished the thread, not by the owner
 	Turns   int       `json:"turns"`
 	Said    int       `json:"said"` // the owner's messages: with turns, the entries the thread shows
 	Cost    float64   `json:"cost"` // USD, as claude -p reports it
@@ -732,13 +733,13 @@ func (b *btwStore) reply(w http.ResponseWriter, r *http.Request) {
 	}
 	if b.busy[t.ID] {
 		b.queue[t.ID] = append(b.queue[t.ID], text)
-		t.State, t.Error = "running", "" // a reply reopens a thread resolved during the turn
+		t.State, t.Error, t.Auto = "running", "", false // a reply reopens a thread resolved during the turn
 	} else {
 		if p := b.retry[t.ID]; p != "" { // a reply after a failure carries what the failed turn was asked
 			text = p + "\n\n" + text
 			delete(b.retry, t.ID)
 		}
-		t.State, t.Error, t.Updated, start = "running", "", time.Now().UnixMilli(), true
+		t.State, t.Error, t.Auto, t.Updated, start = "running", "", false, time.Now().UnixMilli(), true
 		b.busy[t.ID] = true
 	}
 	if req.ClientID != "" {
@@ -754,11 +755,14 @@ func (b *btwStore) reply(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"thread": snap})
 }
 
-// resolve serves POST /api/btw/resolve: the owner is done with the thread (a reply reopens it). A turn still running
-// carries on and keeps its run: only State changes. Its digest section is rewritten, so the main session's next prompt
-// hears that the owner resolved it.
+// resolve serves POST /api/btw/resolve: the owner is done with the thread (a reply reopens it), or, with auto, the
+// page resolved it because Claude finished it. A turn still running carries on and keeps its run: only State changes.
+// Its digest section is rewritten, so the main session's next prompt hears who resolved it.
 func (b *btwStore) resolve(w http.ResponseWriter, r *http.Request) {
-	var req struct{ ID string }
+	var req struct {
+		ID   string
+		Auto bool
+	}
 	if err := readJSON(r, &req); err != nil {
 		writeJSON(w, 400, map[string]any{"error": "bad request"})
 		return
@@ -767,7 +771,7 @@ func (b *btwStore) resolve(w http.ResponseWriter, r *http.Request) {
 	t, ok := b.th[req.ID]
 	ok = ok && t.State != "deleted"
 	if ok {
-		t.State, t.Updated = "resolved", time.Now().UnixMilli()
+		t.State, t.Auto, t.Updated = "resolved", req.Auto, time.Now().UnixMilli()
 		b.save()
 	}
 	var snap btwThread
@@ -785,7 +789,11 @@ func (b *btwStore) resolve(w http.ResponseWriter, r *http.Request) {
 		b.digest(*th, its)
 	}
 	b.mu.Unlock()
-	b.s.audit.add("btw-resolve", snap.ID+" on "+btwWhere(snap.Anchor), clientIP(r))
+	how := ""
+	if req.Auto {
+		how = " (Claude finished it)"
+	}
+	b.s.audit.add("btw-resolve", snap.ID+" on "+btwWhere(snap.Anchor)+how, clientIP(r))
 	writeJSON(w, 200, map[string]any{"thread": snap})
 }
 
@@ -1080,7 +1088,9 @@ func (b *btwStore) digest(t btwThread, its []ChatItem) {
 			fmt.Fprintf(&sec, "Outcome: %s\n", btwOneLine(oc, 200))
 		}
 	}
-	if t.State == "resolved" {
+	if t.State == "resolved" && t.Auto {
+		sec.WriteString("Resolved: Claude finished the thread.\n")
+	} else if t.State == "resolved" {
 		sec.WriteString("Resolved by the owner: nothing in it is left to do.\n")
 	}
 	// The reply, an error and file names are the model's (a page it read can steer them): one line each, so none can
