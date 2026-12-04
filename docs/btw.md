@@ -8,9 +8,10 @@ or fill its history.
 ## How it works
 
 - **Each thread is a fork of the pane's Claude session.** The first turn runs
-  `<CP_CLAUDE_CMD> -p --resume <main> --fork-session --session-id <thread> [--model <model>] --max-budget-usd 10 --output-format json`
+  `<CP_CLAUDE_CMD> -p --resume <main> --fork-session --session-id <thread> [--model <model>] [--effort <effort>] --max-budget-usd 10 --output-format stream-json --verbose --include-partial-messages`
   in the folder the main Claude started in, with the prompt on stdin. The thread starts with the main session's whole
-  context and reuses its prompt cache. The main transcript is not touched. Later turns run `-p --resume <thread>`.
+  context, and reuses its prompt cache when it runs on the pane's model. The main transcript is not touched. Later
+  turns run `-p --resume <thread>`.
 - **The pane's permissions and model.** The command is `CP_CLAUDE_CMD`, but its permission flags
   (`--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `--permission-mode`) are replaced by the
   ones the pane's own Claude was started with, read from its argv (`/proc/<pid>/cmdline`, kept on the thread as
@@ -19,8 +20,24 @@ or fill its history.
   cannot be read (the process is gone, not Linux), no thread starts (409): `CP_CLAUDE_CMD`'s flags could be broader
   than the pane's. A thread saved without them (by an older build) takes the pane's at its next reply, while the pane
   still runs the thread's main session; otherwise its turns run with no permission flags, never `CP_CLAUDE_CMD`'s. The panel adds nothing that
-  changes the system prompt or the tool list, because that would break the prompt cache. `--model` is passed only
-  once the pane has replied at least once (before that the panel does not know its model).
+  changes the system prompt or the tool list, because that would break the prompt cache.
+- **The model is the owner's pick.** The popover's model pill sends `model` and `effort` with a new thread, a reply
+  and Retry; the thread keeps them (`model`, `effort`) for its later turns until the owner picks again. `btw.go`
+  takes only the four models of the main chat's picker (`btwModels`: Opus 5.5, Fable 5.2, Sonnet 5.5, Haiku 5.5;
+  `TestBtwModelsArePickers` holds it to `MODELS` in `app.js`) and its five efforts (`btwEfforts`); anything else is
+  400 "unknown model or effort". With no pick the thread runs on the pane's model, as before. An effort left unset
+  is Claude Code's own default. The popover's default is **Sonnet 5.5**, effort unset. Measured on one fork of a
+  ~40k-token session asked to merge two tables in a page: Haiku 10.7 s ($0.007), Sonnet 20.8 s ($0.14), Opus 32.4 s
+  ($0.28), Fable 34.7 s ($0.52); Sonnet at medium or low effort took 20.4 s and 17.7 s, so the effort hardly moves it.
+  Haiku is faster but did half the work Sonnet did. A thread on another model than the pane's does not reuse the
+  pane's prompt cache, so its first turn pays to read the whole context once.
+- **A turn streams.** `btw.go` reads the turn's stdout line by line as it comes (`btwLines`: a line over 2 MB is
+  skipped, never buffered) and keeps what the block under way is doing in memory (`btwLive`: thinking with Claude
+  Code's token estimate, text with what it has written so far up to 32 KB, or a tool with the size of its input so
+  far). Lines from a subagent (`parent_tool_use_id`) are left out. The closing `result` line gives the cost and any
+  error; stderr keeps its last 4 KB for the error message. The finished blocks are in the fork's transcript, which
+  Claude Code writes as each block ends, so the thread's record is the transcript and the live block is only what
+  has not reached it yet.
 - **The first message** says what the thread is about and sets its rules, then gives the context the page sent
   (`context`: for the model only), then the owner's words after a line naming the thread:
 
@@ -49,7 +66,11 @@ or fill its history.
 - **One turn at a time per thread.** Replies sent while a turn runs wait, and go together as the next turn. At most
   two turns run at once across all threads; a third waits for a free slot. At most eight threads are at work
   (running or waiting) at once: past that, a new thread, or a reply that would start a turn, gets 429. A turn stops
-  after 15 minutes or once it has spent $10 (`--max-budget-usd`); a reply carries on. Resolving
+  after 15 minutes or once it has spent $10 (`--max-budget-usd`); a reply carries on. **Stop** (`/api/btw/stop`)
+  ends the turn under way at once (its whole process group), or one waiting for a slot, and marks it failed,
+  "stopped by the owner"; replies sent during it wait for Retry or the next reply, so nothing typed is lost. Retry,
+  or a reply, asks the thread to carry on from where it stopped whenever the turn wrote to the fork; one stopped
+  before it wrote resends its prompt. Resolving
   a thread while its turn runs lets the turn finish; a reply sent after that waits for it too, and reopens the
   thread.
 - **The main session learns what its threads did** without seeing their messages. After every turn, and on
@@ -58,7 +79,8 @@ or fill its history.
   `Outcome:` line (an earlier turn that gave none: its reply's first sentence, never a closing tip), the last reply
   (up to 600 characters), and the files the thread edited. What the model wrote (its reply, an error, a file's name)
   is flattened to one line, so it cannot pass for an `Owner` line or a section marker. A resolved thread says
-  "Resolved by the owner", so the main session does not suggest resolving it. A change asked for in a later reply
+  "Resolved by the owner", so the main session does not suggest resolving it; one the page resolved because Claude
+  finished it (`auto`) says "Resolved: Claude finished the thread." A change asked for in a later reply
   reads as the owner's request:
 
   ```
@@ -75,7 +97,7 @@ or fill its history.
   `btw-hook` (below), which hands the digest to the model as hidden context and marks it delivered
   (`<main session id>.delivered.md`). The main chat does not show it.
 - **State:** `<state>/btw.json` (mode 0600) keeps the threads. `<state>` is the folder of the audit log
-  (`~/.local/state/control-panel` by default). Starting, replying and resolving are audited.
+  (`~/.local/state/control-panel` by default). Starting, replying, stopping and resolving are audited.
 - **Token counts:** a fork's transcript begins with copies of the main session's entries. The token page skips the
   entries timestamped before the thread started, so they are not counted twice.
 
@@ -194,14 +216,15 @@ The panel never edits the settings file itself.
 
 | Route | Body or query | Answer |
 |---|---|---|
-| `POST /api/btw` | `{key, session, pane, anchor:{path, kind:"mark"\|"lines"\|"quote", markId?, from?, to?, quote?, label?}, text, context?, clientId}` | `{thread}`; 409 when the pane has no Claude session. `text` is the owner's words, `context` (up to 64 KB) what only the model reads, `label` (up to 400 bytes) the header's name for the anchor |
-| `POST /api/btw/reply` | `{id, text, clientId}`, or `{id, retry:true}` after a failed turn | `{thread}`; waits in the queue while a turn runs |
-| `GET /api/btw?id=` | | `{thread, items}`: the thread's chat items from its first message on |
+| `POST /api/btw` | `{key, session, pane, anchor:{path, kind:"mark"\|"lines"\|"quote", markId?, from?, to?, quote?, label?}, text, context?, model?, effort?, clientId}` | `{thread}`; 409 when the pane has no Claude session, 400 for a model or effort the picker doesn't offer. `text` is the owner's words, `context` (up to 64 KB) what only the model reads, `label` (up to 400 bytes) the header's name for the anchor |
+| `POST /api/btw/reply` | `{id, text, model?, effort?, clientId}`, or `{id, retry:true, model?, effort?}` after a failed turn | `{thread}`; waits in the queue while a turn runs. A `model` sets the thread's model and effort from this turn on |
+| `GET /api/btw?id=[&v=]` | | `{thread, live?, v, items?}`: `items` are the thread's chat items from its first message on, `v` the fork transcript's version; asked with the `v` it has, the page gets no `items` while the transcript is unchanged. `live` is the turn under way: `{since, model, doing:"think"\|"text"\|"tool"\|"", tool?, size?, text?}` |
+| `POST /api/btw/stop` | `{id}` | `{ok}`; 409 when no turn is running |
 | `GET /api/btw/list?path=` or `?key=` | | `{threads}`, newest first |
-| `POST /api/btw/resolve` | `{id}` | `{thread}`; rewrites the thread's digest section |
+| `POST /api/btw/resolve` | `{id, auto?}` | `{thread}`; rewrites the thread's digest section. `auto: true`: the page resolved it because Claude finished the thread, not the owner (the digest and the audit say so) |
 | `POST /api/btw/delete` | `{id}` | `{ok}`; 409 while a turn runs. The thread is kept as `deleted` and never served again (404 on every route, left out of lists), so the token count still skips its fork's copied entries. Its fork's transcript and its digest section stay: its edits are on disk |
 
-A thread is `{id, parent, key, cwd, model, anchor, created, updated, state, turns, said, cost, last, error}`. The
+A thread is `{id, parent, key, cwd, model, effort, anchor, created, updated, state, auto, turns, said, cost, last, error}`. The
 times are unix milliseconds, `state` is `running`, `idle`, `failed` or `resolved`, and `said` counts the owner's
 messages (Retry is not one). A `clientId` (`[A-Za-z0-9_-]{1,64}`) makes a retried POST happen once.
 
@@ -227,22 +250,29 @@ Figma comment thread:
   circle; filled green once resolved), **⋯** and close. The ⋯ menu holds **Send outcome to main chat** (the comment
   and the last reply, sent through `ctx.send`), **Copy link** and **Delete thread** (a second click confirms).
 - **Entries,** no bubbles: a round avatar (the owner's initials from the sign-in address, `Y` without one; Claude's
-  mark on its orange), the name ("You", "Claude"), the time ("now", "4m", "3h", "2d"), then the words: the owner's
-  as typed, Claude's as markdown, without its closing `Outcome:` line. Everything Claude wrote between two owner
-  messages is one reply; the files it edited sit under its words, one row per file with its edits summed ("Edited
-  page.html +14 −14 · 9 edits"; a refused edit is its own "Edit refused" row); its other tool calls (reads,
-  searches, commands) are left out.
-- **While a turn runs:** "Claude is replying…" with the running dots under the last entry; the reply comes in as the
-  thread's transcript grows (polled every 1.5 s). The Reply box stays typable, but nothing sends until the reply is
-  in. A failed turn shows its error with **Retry** under the entries.
+  mark on its orange), the name ("You", "Claude"), for Claude the model it ran on and how long it took ("Sonnet 5.5
+  · 42s"), the time ("now", "4m", "3h", "2d"), then the words. The owner's are as typed. Everything Claude did between
+  two owner messages is one reply, drawn by the main chat's renderer (`chatHTML` in `app.js`), at the popover's
+  size: its thinking, its tool calls folded under one line once it is done (open one to see it; it stays open as the
+  reply is drawn again), its words as markdown without the closing `Outcome:` line, and the files it changed. A
+  subagent's own chat is not shown here.
+- **While a turn runs:** the reply comes in block by block as the fork's transcript grows, and under it the live
+  row: the main chat's orb and what the turn is doing ("Thinking · 1,234 tokens", "Writing a file · 3,217
+  characters", "Running Bash", "Writing the reply"), with a timer. The text being written shows as it comes. It is
+  polled every 0.7 s. The send arrow turns into **Stop**. The Reply box stays typable, but nothing sends until the
+  reply is in. A failed turn shows its error with **Retry** under the entries; a stopped one says "You stopped
+  Claude. Retry carries on from where it was."
 - **Composer:** the owner's avatar and a box three lines tall that grows with the text to eight, then scrolls ("Add a comment" for a new thread,
-  "Reply" after), with a send arrow. Enter sends, Shift+Enter adds a line, Escape closes (the menu first).
+  "Reply" after), with the model pill and a send arrow. The pill is the main chat's (the model's name and its effort
+  as five bars); its menu lists the main chat's models and effort slider, for this thread's next reply. The pick is
+  kept in this browser (`localStorage` `btwModel`) for every thread. Enter sends, Shift+Enter adds a line, Escape
+  closes (a menu first).
 
 Without an id it is a new comment on `anchor`, and Enter starts the thread with `context`; `start(words)`, when
 given, starts it instead (the artefact panel makes its mark first), and `text` is in the box to begin with.
 `onClose()` runs when the popover closes. `BTW.me()` is the owner's initials (a promise), `BTW.close()` closes the
 popover and `BTW.ago(t, now)` writes a time as an entry shows it. It polls the thread every
-1.5 s while a turn runs and every 10 s otherwise, only while it is open. The threads this browser has shown, with
+0.7 s while a turn runs and every 10 s otherwise, only while it is open. The threads this browser has shown, with
 how many replies each had, are kept in `localStorage` (`btwSeen`, the last 300): what `BTW.unread(thread)` and the
 pins read. `BTW.count(thread)` is its number of entries.
 **Copy link** copies the panel's address with `#btw=<id>`. Opened (on load, or pasted into an open panel), the link
@@ -276,6 +306,11 @@ drops the marker.
   `kill`) leaves it running. On Linux the panel kills it at the next start, before it marks the thread failed: a
   turn's processes carry `CP_BTW_THREAD=<thread id>` in their environment. Elsewhere it is not killed, and a reply
   could resume the session while the old turn still writes its transcript.
+- **The live block lives in the panel's memory.** A panel restart loses it with the turn (which is marked failed
+  anyway). Claude Code streams no thinking text, only a token estimate, so the live row counts thinking and the
+  finished reply shows it as "Thought for 4s".
+- **A reply's time runs from the owner's message.** A stopped turn carried on later by Retry is one reply, and its
+  time includes the wait before Retry.
 - **A digest can be delivered twice.** If the hook claims the digest while the panel is rewriting it, the claimed
   sections are written back and come again on the next prompt. Nothing is lost.
 - **On a phone an Edit's diff can sit under its popover.** The screen is too short for both the popover and the
