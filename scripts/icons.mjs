@@ -3,7 +3,7 @@
 //   curl -sO https://reicon.dev/llms-icons.txt   (kebab -> PascalCase names)
 //   node <panel>/scripts/icons.mjs <scratch> > <panel>/web/icons.js
 // A name ending in "-f" takes the Filled weight; everything else is Outline. (web/icons.js also has hand-written
-// parts this template lacks: the aurora gradients, auIcon, br-rect, hand-pointer. Add new names' entries by hand.)
+// parts this template lacks: the aurora gradients, auIcon, br-rect, hand-pointer, eye-check. Add new names' entries by hand.)
 import fs from 'fs';
 import path from 'path';
 
