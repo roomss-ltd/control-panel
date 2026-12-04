@@ -435,10 +435,26 @@ function nqRail() {
   return [...groups].map(([sn, its]) => `<div class="nq-grp" role="group" aria-label="${esc(sn)}" data-k="g:${esc(sn)}">` +
     `<div class="nq-sess" title="${esc(sn)}">${esc(sn)}</div>${its.map((it) => nqRow(it, false)).join('')}</div>`).join('');
 }
-function navDraw() { morph($('#nav-q-term'), nqRail()); } // the rail lists them all: .nav-list scrolls
+function navDraw() { morph($('#nav-q-term'), nqRail()); termBadge(); } // the rail lists them all: .nav-list scrolls
+// termBadge: the Terminals badge says what the nav's own icons say: errors (red), else the chats that need you (amber:
+// a question or a permission), else the finished ones (green), else the working ones (blue). Until the nav has its
+// list, the server's counts (b: the last badges).
+function termBadge(b = S.badges) {
+  if (!b) return;
+  S.badges = b;
+  if (!NQ.at) return badge('term', b.waiting ? b.waiting : b.working ? b.working : '', b.waiting ? 'warn' : 'busy');
+  const n = { error: 0, need: 0, done: 0, working: 0 };
+  for (const { st } of nqSorted()) {
+    const k = st === 'input' || st === 'blocked' ? 'need' : st === 'slow' || st === 'compacting' ? 'working' : st;
+    if (k in n) n[k]++;
+  }
+  const [count, cls] = n.error ? [n.error, 'bad'] : n.need ? [n.need, 'warn'] : n.done ? [n.done, 'ok'] : [n.working, 'busy'];
+  badge('term', count || '', cls);
+}
 // the chats, from the Terminals page's own list (live there; elsewhere fetched at most every 8 s)
 async function navQuick() {
   NQ.panes = (await allPanes(8000)).filter((x) => termKind(x.p) === 'agent');
+  NQ.at = Date.now();
   navDraw();
   // just opened Terminals: its live list is on its way. One retry pending at most (setView and the 10 s tick both land here)
   if (S.view === 'term' && !S.data.term) { clearTimeout(NQ.retry); NQ.retry = setTimeout(navQuick, 1000); }
@@ -471,7 +487,7 @@ function renderChrome() {
   navKPI(b);
   navStat(b);
   badge('ci', b.ciFail ? b.ciFail : b.ciBusy ? b.ciBusy : '', b.ciFail ? 'bad' : 'busy');
-  badge('term', b.waiting ? b.waiting : b.working ? b.working : '', b.waiting ? 'warn' : 'busy');
+  termBadge(b);
   badge('browser', b.agentBrowsers || '', 'busy'); // agents' browsers open now (Browser → Agents)
   noteBadge(b);
   const stats = b.waiting ? `<span class="wt">waiting <b>${b.waiting}</b></span>` : ''; // CPU and RAM live on Resources

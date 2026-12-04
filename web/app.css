@@ -204,6 +204,7 @@ a.btn { color: inherit; text-decoration: none; }
 .badge.bad { background: #5b363a; color: #ffd4d4; }
 .badge.warn { background: #4a3a12; color: #ffe2a3; }
 .badge.busy { background: #24305c; color: #c8d0ff; }
+.badge.ok { background: #173b2e; color: #a7f3d0; }
 
 /* content lays itself out by the width it actually gets (window minus the nav, open or collapsed): container queries on main */
 main { padding: 0 1rem calc(var(--nav-h) + 1.5rem + env(safe-area-inset-bottom)); container: main / inline-size; }
@@ -239,7 +240,7 @@ main { padding: 0 1rem calc(var(--nav-h) + 1.5rem + env(safe-area-inset-bottom))
   .nav-mk { width: 1.875rem; height: 1.875rem; border-radius: 0.5625rem; }
   .nav-mk .i { width: 1.0625rem; height: 1.0625rem; }
   .badge { position: static; margin-left: auto; height: 1.25rem; min-width: 1.25rem; padding: 0 0.375rem; line-height: 1.25rem; font-size: 0.6875rem; background: rgba(255, 255, 255, .07); color: var(--muted); }
-  .badge.bad { background: #2a1414; color: #f87171; } .badge.warn { background: #2b2410; color: #fbbf24; } .badge.busy { background: #161c3a; color: #8f9cff; }
+  .badge.bad { background: #2a1414; color: #f87171; } .badge.warn { background: #2b2410; color: #fbbf24; } .badge.busy { background: #161c3a; color: #8f9cff; } .badge.ok { background: #0f2a20; color: var(--ok); }
   /* the foot: the switcher's trigger pill, and its menu card opening upward over the rows */
   .nav-foot { display: block; position: relative; padding-top: 0.375rem; }
   .nav-me {
@@ -275,7 +276,7 @@ main { padding: 0 1rem calc(var(--nav-h) + 1.5rem + env(safe-area-inset-bottom))
   body.nav-mini .nav-mk { width: 2.125rem; height: 2.125rem; border-radius: 0.625rem; }
   body.nav-mini .nav-mk .i { width: 1.1875rem; height: 1.1875rem; }
   body.nav-mini .badge { position: absolute; top: 0.25rem; right: 0.375rem; left: auto; min-width: 0.5rem; width: 0.5rem; height: 0.5rem; padding: 0; border-radius: 50%; font-size: 0; background: var(--muted); box-shadow: 0 0 0 2px var(--surface); }
-  body.nav-mini .badge.bad { background: var(--bad); } body.nav-mini .badge.warn { background: var(--warn); } body.nav-mini .badge.busy { background: var(--busy); }
+  body.nav-mini .badge.bad { background: var(--bad); } body.nav-mini .badge.warn { background: var(--warn); } body.nav-mini .badge.busy { background: var(--busy); } body.nav-mini .badge.ok { background: var(--ok); }
   body.nav-mini .nav-menu { left: calc(100% + 0.625rem); right: auto; bottom: 0; width: 14rem; transform-origin: 0 100%; }
   main { margin-left: var(--nav-w); padding: 0 clamp(1.5rem, 2.4vw, 3rem) 3rem; transition: margin-left .22s cubic-bezier(.23, 1, .32, 1); }
   .top { padding-top: 1.25rem; padding-bottom: 1rem; }
