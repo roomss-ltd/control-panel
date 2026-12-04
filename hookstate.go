@@ -44,6 +44,7 @@ const hkScript = `#!/bin/sh
 # Claude Code hook events the Terminals page reads agents' states from. One short JSON line per event goes to
 # DIR/<session id>.jsonl. It never prints and always exits 0. Remove with: control-panel claude-hooks remove
 [ -n "$ZELLIJ_SESSION_NAME" ] || exit 0
+umask 077 # the logs hold the first line of commands: the owner's eyes only
 dir='DIR'
 out=$(jq -r 'def s($n): if type == "string" then (split("\n")[0] | gsub("\\s+"; " ") | .[:$n]) else null end;
   select((.session_id | type) == "string" and (.session_id | test("^[0-9a-f-]{8,64}$")) and .agent_id == null)
