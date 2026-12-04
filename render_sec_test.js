@@ -310,7 +310,7 @@ test('artifact panel: a thread\'s turn that ends well resolves its comment as Re
   assert.deepStrictEqual(a.of('api'), []); // running: nothing yet
   a.run(`AS.threads.t1.state = 'idle'; AS.threads.t2.state = 'failed'; asPins();`);
   await new Promise((r) => setImmediate(r));
-  assert.deepStrictEqual(a.of('api').map((x) => ({ ...x, body: { ...x.body } })), [{ url: '/api/btw/resolve', body: { id: 't1' } }]); // once, t1 only
+  assert.deepStrictEqual(a.of('api').map((x) => ({ ...x, body: { ...x.body } })), [{ url: '/api/btw/resolve', body: { id: 't1', auto: true } }]); // once, t1 only, said to be automatic
   assert.deepStrictEqual([a.run('AS.marks[0].done'), a.run('AS.marks[1].done')], [true, undefined]); // m1 done: off the page, in the list
   a.run('asPins()');
   assert.strictEqual(a.of('api').length, 1);

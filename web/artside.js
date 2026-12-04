@@ -582,7 +582,7 @@ function asThreadSeen(t) {
 // asAutoResolve: Claude finished the comment's thread: it is resolved as its popover's Resolve does (the main session's
 // next prompt hears of it), so its pin and drawings leave the page and it stays in the list as done. A reply reopens it.
 async function asAutoResolve(id) {
-  const r = await api('/api/btw/resolve', { id }).catch(() => null);
+  const r = await api('/api/btw/resolve', { id, auto: true }).catch(() => null); // the digest says Claude finished it
   if (r?.thread) asThreadSeen(r.thread);
 }
 // the threads on this page: with the page's watch, every 6 s, and every 1.5 s while one of them runs
