@@ -1106,7 +1106,7 @@ func movable(tb TTab) string {
 	switch {
 	case p.Agent != nil:
 		switch p.State {
-		case "working", "background", "stalled", "starting":
+		case "working", "background", "stalled", "starting", "compacting":
 			return "It's working: move it once it stops."
 		case "asking":
 			return "It's asking you something: answer it first."

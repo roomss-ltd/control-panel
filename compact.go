@@ -80,7 +80,7 @@ func (r *compactRec) next(v compactView, cfg CompactCfg, now int64) string {
 		cfg.Auto = r.Auto
 	}
 	over := v.pct >= cfg.Auto
-	if (v.state == "waiting" || v.state == "background") && !v.kids {
+	if (v.state == "waiting" || v.state == "background" || v.state == "ready" || v.state == "error") && !v.kids {
 		if r.idle == 0 {
 			r.idle = now
 		}
@@ -137,7 +137,7 @@ func (r *compactRec) next(v compactView, cfg CompactCfg, now int64) string {
 		r.Mark = v.lastAt
 	case settled:
 		return "compact"
-	case v.state == "working" || v.state == "stalled":
+	case v.state == "working" || v.state == "stalled": // compacting already: nothing to say
 		return "note"
 	}
 	return ""

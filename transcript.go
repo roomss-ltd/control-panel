@@ -615,7 +615,7 @@ func newPRs(items []ChatItem, last *string) []ChatItem {
 }
 
 // lastTurn reads where the conversation stands: the current tool ("Bash: go test"), "Thinking",
-// "Writing", or final=true when the last turn ended (end_turn or an interrupt).
+// "Writing", or final=true when the last turn ended (end_turn, or an interrupt: then doing is "Interrupted").
 func lastTurn(lines [][]byte) (doing string, final bool) {
 	for i := len(lines) - 1; i >= 0; i-- {
 		var e tEntry
@@ -631,7 +631,7 @@ func lastTurn(lines [][]byte) (doing string, final bool) {
 				}
 			}
 			if strings.HasPrefix(strings.TrimSpace(text), "[Request interrupted by user") {
-				return "", true
+				return "Interrupted", true // the owner stopped the turn (Esc); Claude Code fires no hook for it
 			}
 			return "Thinking", false
 		}
@@ -938,11 +938,22 @@ func (ti *tailInfo) latest(lines [][]byte) {
 		for j := len(bs) - 1; j >= 0; j-- {
 			if s := strings.TrimSpace(bs[j].Text); bs[j].Type == "text" && s != "" {
 				text := trunc(s, 16000) // as parseChat's item holds it
-				ti.claude, ti.claudeAt, ti.asks = trunc(text, 1500), unixOf(e.Timestamp), asksYou(text)
+				ti.claude, ti.claudeAt, ti.asks = truncMid(text, 1500), unixOf(e.Timestamp), asksYou(text)
 				return
 			}
 		}
 	}
+}
+
+// truncMid keeps the start and the end of s, n runes in all with " … " for the middle: a long reply's first sentence
+// says what it did, its last lines what it asks you (the page reads both from it, askOf in lib.js).
+func truncMid(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	h := n / 2
+	return string(r[:h]) + " … " + string(r[len(r)-(n-h-3):])
 }
 
 // newestTitle is parseChat's title (the newest non-empty ai-title), found from the end.

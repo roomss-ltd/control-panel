@@ -769,7 +769,7 @@ func TestLatestAndTitleFromTheEndMatchParseChat(t *testing.T) {
 			var want, got tailInfo
 			for i := len(items) - 1; i >= 0; i-- { // what latest kept before: the last text item
 				if it := items[i]; it.K == "text" && strings.TrimSpace(it.Text) != "" {
-					want.claude, want.claudeAt, want.asks = trunc(it.Text, 1500), it.T, asksYou(it.Text)
+					want.claude, want.claudeAt, want.asks = truncMid(it.Text, 1500), it.T, asksYou(it.Text)
 					break
 				}
 			}
@@ -778,6 +778,23 @@ func TestLatestAndTitleFromTheEndMatchParseChat(t *testing.T) {
 				t.Fatalf("lines %d..%d: %+v, %q; parseChat: %+v, %q", from, to, got, newestTitle(ls), want, title)
 			}
 		}
+	}
+}
+
+// A long reply keeps its first sentence (what it did) and its closing question (what it needs): the page's askOf
+// reads the orb from it, and the question used to be cut off with the end of the reply.
+func TestLatestKeepsTheClosingQuestion(t *testing.T) {
+	text := "I wrote the story. " + strings.Repeat("The lighthouse keeper climbed the stairs. ", 100) + "Did you want me to deploy to production?"
+	var ti tailInfo
+	ti.latest([][]byte{[]byte(`{"type":"assistant","timestamp":"2026-12-04T15:28:17Z","message":{"content":[{"type":"text","text":"` + text + `"}]}}`)})
+	if !strings.HasPrefix(ti.claude, "I wrote the story.") || !strings.HasSuffix(ti.claude, "deploy to production?") || len([]rune(ti.claude)) != 1500 || !ti.asks {
+		t.Fatalf("got %d runes, asks %v: %q … %q", len([]rune(ti.claude)), ti.asks, ti.claude[:30], ti.claude[len(ti.claude)-30:])
+	}
+	if s := truncMid(ti.claude, 400); len([]rune(s)) != 400 || !strings.HasSuffix(s, "production?") || !strings.Contains(s, " … ") {
+		t.Fatalf("the page's 400: %q", s)
+	}
+	if truncMid("short", 400) != "short" {
+		t.Fatal("a short reply is kept whole")
 	}
 }
 

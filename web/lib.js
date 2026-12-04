@@ -514,12 +514,15 @@ function askOf(last, promptQ) {
   if (q) return { k: 'input', text: clause(q, ASK_RE) };
   return { k: 'done', text: ss[0] || '' };
 }
-// termState: the orb a pane wears. Agents: working, input (a quick answer or a permission), blocked (can't go on
-// without you), done. Services: running, slow, stopped, error (errors in its newest output). Shells: idle.
+// termState: the orb a pane wears. Agents: working, compacting, input (a quick answer or a permission), blocked (can't
+// go on without you), done, error (its turn failed: an API error), idle (interrupted, or no turn yet). Services:
+// running, slow, stopped, error (errors in its newest output). Shells: idle.
 function termState(p) {
   const k = termKind(p);
   if (k === 'agent') {
     if (p.state === 'stalled' || p.state === 'stuck') return 'slow'; // nothing moved for a long while: the clock, not the spinner
+    if (p.state === 'compacting' || p.state === 'error') return p.state;
+    if (p.state === 'ready') return 'idle';
     if (['working', 'background', 'starting'].includes(p.state)) return 'working';
     if (p.state === 'asking') return 'input';
     if (p.state === 'stopped' || p.state === 'exited') return 'stopped';
@@ -546,6 +549,8 @@ const ORB_STATES = {
   input: { label: 'Needs input', svg: [['orb-halo', '<circle cx="8" cy="8" r="6"/>'], ['orb-beat', '<circle class="orb-f" cx="8" cy="8" r="5.6"/><path class="orb-k" d="M6.3 6.3a1.75 1.75 0 1 1 2.5 1.6c-.5.25-.8.6-.8 1.1v.3M8 11.15h.01"/>']] },
   blocked: { label: 'Blocked', svg: [['orb-halo', '<path d="M8 1.9 14.1 8 8 14.1 1.9 8Z"/>'], ['', '<path class="orb-f" d="M8 1.9 14.1 8 8 14.1 1.9 8Z"/><path class="orb-k" d="M8 5.3v3.3M8 10.9h.01"/>']] },
   done: { label: 'Done', svg: [['', '<circle class="orb-f orb-bg" cx="8" cy="8" r="6.6"/><path class="orb-ck" pathLength="1" d="M5 8.3 7.1 10.4 11 6.1"/>']] },
+  // compacting: two arrows on the working track that close in on each other, as its conversation is summarised
+  compacting: { label: 'Compacting', svg: [['', '<circle class="orb-t" cx="8" cy="8" r="6"/>'], ['orb-squeeze', '<path d="M4.2 5.6 6.6 8 4.2 10.4M11.8 5.6 9.4 8l2.4 2.4"/>']] },
   // servers: a live ripple while it runs; a clock whose hand turns slowly when it's slow; a still stop square; a red
   // cross that shakes once when it turns to an error, then pulses faintly
   running: { label: 'Running', svg: [['orb-rip', '<circle cx="8" cy="8" r="6"/>'], ['', '<circle class="orb-f" cx="8" cy="8" r="2.3"/>']] },

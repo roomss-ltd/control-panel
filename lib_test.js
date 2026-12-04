@@ -321,6 +321,11 @@ test('termState: one word per pane, from what runs in it', () => {
   assert.strictEqual(termState(agent('waiting', "It's built and tested end to end, except for the Cloudflare calls: new-box can't run until you create a Cloudflare API token for Access (step 1 below).")), 'blocked');
   assert.strictEqual(termState(agent('waiting', 'I renamed the files. Should I also update the imports?')), 'input');
   assert.strictEqual(termState(agent('waiting', 'Both folders are now private repos in the example-org GitHub org.')), 'done');
+  // the states Claude Code's hook events tell apart: never "done" for a turn that failed, was stopped or never ran
+  assert.strictEqual(termState(agent('compacting', 'Both folders are now private repos.')), 'compacting', 'summarising its conversation: not a spinner like any other');
+  assert.strictEqual(termState(agent('error', 'API Error: Rate limit reached')), 'error', 'its turn failed on an API error');
+  assert.strictEqual(termState(agent('ready', 'I renamed the files. Should I also update the imports?')), 'idle', 'interrupted (or no turn yet): its old question is not asked now');
+  assert.strictEqual(termState(agent('background')), 'working', 'between turns, waiting on its background agents or commands');
   const svc = (x) => ({ kind: 'shell', state: 'running', fg: 12, cpu: 1, ...x });
   assert.strictEqual(termState(svc()), 'running');
   assert.strictEqual(termState(svc({ errNow: true })), 'error', 'errors in its newest output');
@@ -331,7 +336,7 @@ test('termState: one word per pane, from what runs in it', () => {
 });
 const { ORB_STATES, orbHTML } = require('./web/lib.js');
 test('state icons: every state termState names has its own glyph, colour and words', () => {
-  const states = ['working', 'input', 'blocked', 'done', 'running', 'slow', 'stopped', 'error', 'idle'];
+  const states = ['working', 'compacting', 'input', 'blocked', 'done', 'running', 'slow', 'stopped', 'error', 'idle'];
   assert.deepStrictEqual(Object.keys(ORB_STATES).sort(), [...states].sort());
   const css = require('node:fs').readFileSync(require('node:path').join(__dirname, 'web/app.css'), 'utf8');
   const colour = (k) => (css.match(new RegExp(`\\.o-${k} \\{ --c: (var\\(--o-[a-z]+\\)); --orb-in: (orb-in-[a-z]);`)) || []).slice(1);
@@ -353,10 +358,10 @@ test('state icons: every state termState names has its own glyph, colour and wor
   // the states that need you are the solid shapes with a glyph cut out of them: a glance finds them
   assert.deepStrictEqual(states.filter((k) => orbHTML(k).includes('class="orb-k"')), ['input', 'blocked', 'error']);
   // what moves is a whole layer, animated in app.css, and still under reduced motion
-  for (const c of ['spin', 'tick', 'halo', 'rip', 'beat', 'shake', 'idle']) assert.match(css, new RegExp(`\\.orb > \\.orb-${c} \\{[^}]*animation:`), c);
+  for (const c of ['spin', 'tick', 'halo', 'rip', 'beat', 'shake', 'idle', 'squeeze']) assert.match(css, new RegExp(`\\.orb > \\.orb-${c} \\{[^}]*animation:`), c);
   assert.match(css, /prefers-reduced-motion: reduce\) \{\s*\.orb, \.orb > svg, \.orb \.orb-ck \{ animation: none; \}/);
   // every state but stopped moves; the motion fits the state
-  const moves = (k) => /class="orb-(spin|tick|halo|rip|beat|shake|idle)"|orb-ck/.test(orbHTML(k));
+  const moves = (k) => /class="orb-(spin|tick|halo|rip|beat|shake|idle|squeeze)"|orb-ck/.test(orbHTML(k));
   assert.deepStrictEqual(states.filter((k) => !moves(k)), ['stopped']);
   assert.strictEqual(orbHTML('working', 20), orbHTML('working', 20), 'the same markup every render: morph keeps it, its animation runs on');
   assert.match(orbHTML('<odd>'), /class="orb o20 o-idle" role="img" aria-label="&lt;odd&gt;"/, 'an unknown state: escaped words on the idle glyph');

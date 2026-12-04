@@ -22,6 +22,7 @@ type claudeProc struct {
 	Status     string // busy, idle, waiting (as Claude writes it, capped)
 	WaitingFor string // e.g. "permission prompt"
 	Since      int64  // unix seconds the status last changed
+	SinceMs    int64  // the same in ms: hook events are compared with it (hookstate.go)
 	Started    int64  // unix seconds the process started (its session file's startedAt)
 	State      string // the process's own state: "T" means stopped (Ctrl-Z, or paused by a limit)
 	PGRP       int    // process group: the one in its terminal's foreground is the one on screen
@@ -72,7 +73,7 @@ func readClaudeSessions(dir string, startOf func(pid int) (procStat, bool)) []cl
 		}
 		out = append(out, claudeProc{
 			PID: f.PID, SessionID: f.SessionID, Cwd: trunc(f.Cwd, 300), Name: trunc(f.Name, 80),
-			Status: trunc(strings.ToLower(f.Status), 20), WaitingFor: trunc(f.WaitingFor, 80), Since: f.StatusUpdatedAt / 1000, Started: f.StartedAt / 1000,
+			Status: trunc(strings.ToLower(f.Status), 20), WaitingFor: trunc(f.WaitingFor, 80), Since: f.StatusUpdatedAt / 1000, SinceMs: f.StatusUpdatedAt, Started: f.StartedAt / 1000,
 			State: st.State, PGRP: st.PGRP,
 		})
 	}

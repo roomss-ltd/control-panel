@@ -108,6 +108,8 @@ func (n *notifier) observe(now time.Time, tm Terminals, ci CI, res Resources, sa
 					n.add(now, "asking", "warn", name+" needs your answer", p.Detail, "pane:"+key)
 				case p.State == "stalled":
 					n.add(now, "stalled", "warn", name+" looks stuck", p.Detail, "pane:"+key)
+				case p.State == "error":
+					n.add(now, "error", "warn", name+" stopped on an error", p.Detail, "pane:"+key)
 				}
 			}
 		}

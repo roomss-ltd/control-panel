@@ -51,6 +51,13 @@ func main() {
 		}
 		return
 	}
+	if len(args) > 0 && args[0] == "claude-hooks" { // register or remove the panel's state hook (hookstate.go)
+		if err := hkClaudeHooks(args[1:], home, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "claude-hooks:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(args) > 0 && args[0] == "btw-hook" { // Claude Code's UserPromptSubmit hook: side threads' digest (btw.go)
 		btwHook(args[1:], os.Stdin, os.Stdout, home)
 		os.Exit(0) // always: a hook that fails must never hold up the owner's prompt

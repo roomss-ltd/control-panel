@@ -19,12 +19,14 @@ function tvSave() {
   for (const [k, x] of Object.entries(v)) store.set('tv.' + k, JSON.stringify(x));
 }
 const TKINDS = { agent: ['Agents', 'sparkle'], service: ['Services', 'server'], shell: ['Shells', 'terminal-square'] };
-const TURG = ['blocked', 'input', 'error', 'slow', 'working', 'done', 'running', 'stopped', 'idle'];
+const TURG = ['blocked', 'input', 'error', 'slow', 'working', 'compacting', 'done', 'running', 'stopped', 'idle'];
 const stLabel = (k) => ORB_STATES[k]?.label || k;
 const STIP = {
-  working: 'Working: thinking or running a tool', input: 'Input: needs a quick answer, a choice or a permission',
+  working: 'Working: thinking, running a tool, or waiting on its background work', compacting: 'Compacting: summarising its conversation to free its context',
+  input: 'Input: needs a quick answer, a choice or a permission',
   blocked: "Blocked: can't go on until you do something", done: 'Done: finished what it was asked',
-  running: 'Running', slow: 'Slow: its CPU has been busy', stopped: 'Stopped', error: 'Error: errors in its newest output', idle: 'Idle: a shell at its prompt',
+  running: 'Running', slow: 'Slow: its CPU has been busy', stopped: 'Stopped', error: "Error: an agent's turn failed, or errors in a server's newest output",
+  idle: 'Idle: a shell at its prompt, or an agent with nothing to report (interrupted, or no turn yet)',
 };
 const orb = (k, size = 20) => orbHTML(k, size, STIP[k]);
 const procName = (cmd) => String(cmd || '').split(' ')[0].split('/').pop().replace(/^\.\//, '');
@@ -48,8 +50,10 @@ function termPanes(t) {
 function termDetail(x) {
   const p = x.p, out = p.output ? 'output ' + ago(p.output) : '';
   if (x.kind === 'agent') {
-    if (x.st === 'working') return [p.detail || 'Working', p.since ? fmtDur(now() - p.since) : ''].filter(Boolean).join(' · ');
-    if (p.state === 'asking') return [p.detail, p.agent?.prompt?.q].filter(Boolean).join(': ');
+    if (x.st === 'working' || x.st === 'compacting') return [p.detail || 'Working', p.since ? fmtDur(now() - p.since) : ''].filter(Boolean).join(' · ');
+    const q = p.agent?.prompt?.q;
+    if (p.state === 'asking') return [p.detail, q && !String(p.detail).includes(q) ? q : ''].filter(Boolean).join(': ');
+    if (p.state === 'error' || p.state === 'ready') return [p.detail, p.since ? ago(p.since) : ''].filter(Boolean).join(' · ');
     return [p.since ? `${stLabel(x.st)} ${ago(p.since)}` : '', askOf(p.agent?.last).text || p.agent?.title || p.detail].filter(Boolean).join(' · ');
   }
   if (x.kind === 'service') return [p.proc || p.detail, p.since && p.state === 'running' ? 'up ' + fmtDur(now() - p.since) : '', out].filter(Boolean).join(' · ');
@@ -68,7 +72,7 @@ const worstOf = (xs) => xs.map((x) => x.st).sort((a, b) => TURG.indexOf(a) - TUR
 function termMovable(tb) {
   if (tb.panes.length !== 1) return 'Only a tab with one pane can move for now.';
   const p = tb.panes[0];
-  if (p.agent) return ['working', 'background', 'stalled', 'starting'].includes(p.state) ? "It's working: move it once it stops." : p.state === 'asking' ? "It's asking you something: answer it first." : '';
+  if (p.agent) return ['working', 'background', 'stalled', 'starting', 'compacting'].includes(p.state) ? "It's working: move it once it stops." : p.state === 'asking' ? "It's asking you something: answer it first." : '';
   if (p.kind === 'claude' || p.kind === 'codex') return "Its agent isn't tracked yet: try again in a moment.";
   return p.fg || p.state === 'running' ? `${procName(p.proc) || 'What runs in it'} would restart: stop it first.` : '';
 }

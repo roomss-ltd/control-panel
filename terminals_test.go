@@ -273,3 +273,23 @@ func TestAgentNamesNameSessionsByTheirTab(t *testing.T) {
 		t.Fatalf("names = %v", got)
 	}
 }
+
+// TestTermSig: the badge signature moves when an agent's state or latest reply does, and only then.
+func TestTermSig(t *testing.T) {
+	tm := func(state string, at int64) Terminals {
+		return Terminals{Sessions: []TSession{{Name: "dev", Tabs: []TTab{{Panes: []TPane{
+			{ID: 1, Kind: "claude", State: state, Detail: "Running Bash: x", Agent: &TAgent{LastAt: at}},
+			{ID: 2, Kind: "shell", State: "idle"},
+		}}}}}}
+	}
+	a := termSig(tm("working", 5))
+	b := tm("working", 5)
+	b.Sessions[0].Tabs[0].Panes[0].Detail = "Running Bash: y"
+	b.Sessions[0].Tabs[0].Panes[1].State = "running"
+	if termSig(b) != a {
+		t.Fatal("a detail or a shell's state moved the signature: the sidebar would refetch for nothing")
+	}
+	if termSig(tm("asking", 5)) == a || termSig(tm("working", 6)) == a {
+		t.Fatal("a state or a new reply must move it")
+	}
+}

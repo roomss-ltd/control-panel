@@ -2,6 +2,8 @@ package main
 
 import (
 	"cmp"
+	"fmt"
+	"hash/fnv"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -47,7 +49,7 @@ type TPane struct {
 	ID       int      `json:"id"`
 	Title    string   `json:"title"`
 	Kind     string   `json:"kind"`  // claude, codex, shell, cmd
-	State    string   `json:"state"` // asking, waiting, working, stalled, background, idle, running, stopped, stuck, exited, unknown
+	State    string   `json:"state"` // asking, waiting, working, stalled, background, compacting, error, ready, idle, running, stopped, stuck, exited, unknown
 	Detail   string   `json:"detail"`
 	Since    int64    `json:"since,omitempty"`
 	Output   int64    `json:"output,omitempty"`
@@ -88,7 +90,7 @@ type TAgent struct {
 	Compact    *AgentCompact `json:"compact,omitempty"` // where the compactor is with it
 	Cost       float64       `json:"cost,omitempty"`    // USD this session so far, as Claude Code counts it (its status line)
 	PRs        []int         `json:"prs,omitempty"`     // the PRs Claude Code linked to the session: the page asks /api/pane/pr when they change
-	Last       string        `json:"last,omitempty"`    // the start of Claude's latest reply: what it finished, or what it needs
+	Last       string        `json:"last,omitempty"`    // the start and end of Claude's latest reply: what it finished, or what it needs
 	LastAt     int64         `json:"lastAt,omitempty"`
 	Add        int           `json:"add,omitempty"` // lines it wrote and removed with its edit tools (it and its subagents), live
 	Del        int           `json:"del,omitempty"`
@@ -113,6 +115,7 @@ type agentInfo struct {
 	shells []Shell
 	kind   string // "codex" for a Codex (its conversation copied into a transcript); "" for Claude
 	window int64  // its context window, when its agent says
+	hook   hkView // what its Claude Code hook events say (hookstate.go)
 }
 
 func (ag *agentInfo) agentKind() string { return cmp.Or(ag.kind, "claude") }
@@ -187,12 +190,19 @@ func paneState(p zPane, in paneInfo, ag *agentInfo, fb *Pane, probe *Prompt, now
 	case ag != nil && ag.cp.State == "T":
 		return ag.agentKind(), "stopped", "Stopped", ag.cp.Since
 	case ag != nil:
+		if state, detail, since, ok := hkPaneState(ag, in, now); ok {
+			return ag.agentKind(), state, detail, since
+		}
 		since = ag.cp.Since
 		switch ag.cp.Status {
 		case "busy":
 			state, detail = "working", ag.tail.doing
 			if detail == "" {
 				detail = "Working"
+			}
+			if bg := bgAgents(ag.subs); ag.tail.final && len(bg) > 0 { // its turn is over; Claude Code stays busy for its background agents
+				state, detail = "background", hkWaitingOn(bg)
+				break
 			}
 			last := max(ag.tail.mtime.Unix(), in.Output, ag.cp.Since)
 			if quiet := now.Unix() - last; quiet >= stallAfter && in.CPU < 2 {
@@ -205,22 +215,20 @@ func paneState(p zPane, in paneInfo, ag *agentInfo, fb *Pane, probe *Prompt, now
 			}
 		case "idle":
 			state, detail = "waiting", ag.tail.title
+			if ag.tail.doing == "Interrupted" { // the owner stopped its turn: nothing finished to report
+				state, detail = "ready", "Interrupted"
+			}
 		case "shell": // the turn is over but a background command it started still runs; Claude resumes when it ends
 			state, detail = "background", "Background command running"
-			quiet := int64(0) // none the transcript names: nothing to measure, so never called stalled
 			if n := len(ag.shells); n > 0 {
 				detail = "In the background: " + cmp.Or(ag.shells[0].Desc, ag.shells[0].Cmd)
 				if n > 1 {
 					detail += " and " + strconv.Itoa(n-1) + " more"
 				}
-				quiet = ag.shells[0].quiet(now)
-				for _, sh := range ag.shells[1:] {
-					quiet = min(quiet, sh.quiet(now))
-				}
 			}
 			// nothing it waits on has said a word for stallAfter (a sign-in waiting for a code nobody types, a hung
 			// job): stalled, not working
-			if quiet >= stallAfter && in.CPU < 2 {
+			if quiet := shellsQuiet(ag.shells, now); quiet >= stallAfter && in.CPU < 2 {
 				state, detail = "stalled", "Silent for "+fmtDur(quiet)+" · "+detail
 			}
 		default:
@@ -247,6 +255,30 @@ func paneState(p zPane, in paneInfo, ag *agentInfo, fb *Pane, probe *Prompt, now
 	return kind, "running", in.FgCmd, in.FgSince
 }
 
+// shellsQuiet is how long the background commands an agent waits on have all been silent: the least any has (0
+// when there are none: nothing to measure, so never called stalled).
+func shellsQuiet(shells []Shell, now time.Time) int64 {
+	if len(shells) == 0 {
+		return 0
+	}
+	quiet := shells[0].quiet(now)
+	for _, sh := range shells[1:] {
+		quiet = min(quiet, sh.quiet(now))
+	}
+	return quiet
+}
+
+// bgAgents are the background subagents among subs, as the tasks a Stop hook would name.
+func bgAgents(subs []Subagent) []hkTask {
+	var out []hkTask
+	for _, s := range subs {
+		if s.BG {
+			out = append(out, hkTask{K: "subagent", D: s.Desc})
+		}
+	}
+	return out
+}
+
 // termTracker builds the Terminals snapshot from zellij, /proc, the agents' session files and transcripts, and
 // the status plugin. Its update runs on the sampling goroutine; the other methods are safe to call from
 // handlers.
@@ -257,6 +289,7 @@ type termTracker struct {
 	subs      subagentCache
 	cc        ccStatus // what Claude Code hands its status line: cost, context window
 	fb        *agentsTracker
+	hk        *hkLog // the agents' hook events (hookstate.go)
 	startOf   func(pid int) (procStat, bool)
 	paused    func(key string) bool // a balancer rule pauses this group
 	compactOf func(sid string) *AgentCompact
@@ -434,6 +467,7 @@ func (t *termTracker) update(now time.Time, live []string, res Resources, keyOf 
 				}
 			}
 		}
+		ag.hook = t.hk.view(cp.SessionID, now)
 		agents[k] = ag
 	}
 	fallback := map[string]*Pane{}
@@ -491,7 +525,11 @@ func (t *termTracker) update(now time.Time, live []string, res Resources, keyOf 
 		if ag != nil && full && (state == "asking" || state == "working" || state == "stalled" || state == "background") {
 			read[k] = true
 			dp := t.prompts[k]
-			if now.Sub(dp.at) >= 5*time.Second { // re-read: the dialog may still be drawing, or a queued one replaced it
+			// re-read: the dialog may still be drawing, or a queued one replaced it; and at once when a hook event or a
+			// status change came after the read and may have closed the dialog read (an answered permission), or a hook
+			// event opened one
+			moved := max(ag.hook.At, ag.cp.SinceMs) > dp.at.UnixMilli() && (dp.p != nil || ag.hook.State == "asking")
+			if now.Sub(dp.at) >= 5*time.Second || moved {
 				dp = probe{at: now}
 				if s, id, ok := splitPaneKey(k); ok {
 					if screen, err := t.z.dump(s, id); err == nil {
@@ -538,13 +576,15 @@ func (t *termTracker) update(now time.Time, live []string, res Resources, keyOf 
 			out.Waiting++
 		case "waiting":
 			out.Waiting++
-		case "working", "stalled", "background":
+		case "working", "stalled", "background", "compacting":
 			out.Working++
+		case "error", "ready":
+			out.Waiting++
 		}
 		if ag != nil { // without a Terminals page: no screen read
 			a := &TAgent{PID: ag.cp.PID, Status: ag.cp.Status, WaitingFor: ag.cp.WaitingFor, Title: ag.tail.title,
 				Doing: ag.tail.doing, Cwd: tilde(cmp.Or(ag.tail.cwd, ag.cp.Cwd)), Subagents: ag.subs, Workflows: ag.wfs, Shells: ag.shells, Chat: ag.path != "", sid: ag.cp.SessionID, path: ag.path,
-				Last: trunc(ag.tail.claude, 400), LastAt: ag.tail.claudeAt, startCwd: ag.cp.Cwd}
+				Last: hkLast(ag), LastAt: ag.tail.claudeAt, startCwd: ag.cp.Cwd}
 			for _, r := range t.tr.prs.refs(ag.path) {
 				a.PRs = append(a.PRs, r.pr)
 			}
@@ -657,6 +697,26 @@ func (t *termTracker) publish(out Terminals, lbl map[string]string, full bool) {
 		t.last, t.lastAt = out, time.Now()
 	}
 	t.lbl, t.names, t.list = lbl, names, out
+}
+
+// termSig is a short signature of every agent pane's state and latest reply: a page other than Terminals gets it
+// with the badges every tick and fetches the sidebar's chats again when it changes, instead of on its 10 s poll.
+func termSig(tm Terminals) uint32 {
+	h := fnv.New32a()
+	for _, s := range tm.Sessions {
+		for _, tb := range s.Tabs {
+			for _, p := range tb.Panes {
+				if p.Agent != nil || p.Kind == "claude" || p.Kind == "codex" {
+					var at int64
+					if p.Agent != nil {
+						at = p.Agent.LastAt
+					}
+					fmt.Fprintf(h, "%s:%d:%s:%d;", s.Name, p.ID, p.State, at)
+				}
+			}
+		}
+	}
+	return h.Sum32() // a number, as every badge is
 }
 
 // splitPaneKey is the inverse of paneKey.

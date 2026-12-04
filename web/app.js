@@ -211,6 +211,8 @@ function onMessage(m) {
   checkBuild(m.v);
   S.badges = m.badges;
   renderChrome();
+  // off Terminals, a chat changed state: the sidebar fetches the chats now, not on its 10 s poll
+  if (m.view !== 'term' && m.badges?.tsig && m.badges.tsig !== NQ.sig) { const first = NQ.sig === undefined; NQ.sig = m.badges.tsig; if (!first) { KS.at = 0; navQuick(); } }
   if (m.view !== S.view || m.view === 'ai' || m.view === 'files' || m.view === 'browser') return; // the assistant's chat has its own stream (assistant.js); Files and the Browser ask for what they show (files.js, browser.js)
   if (m.view === 'res') {
     const h = m.data.hist || [];
@@ -1182,7 +1184,8 @@ async function askDelete(it) {
 // Stalled?…), except that an agent waiting on you says what it waits with, as its icon does (Done, Needs input, Blocked)
 const TSTATE = {
   asking: 'Needs answer', working: 'Working', background: 'Background', stalled: 'Stalled?', idle: 'Idle', running: 'Running',
-  stopped: 'Stopped', stuck: 'Stuck', exited: 'Exited', unknown: 'Unknown', starting: 'Starting',
+  stopped: 'Stopped', stuck: 'Stuck', exited: 'Exited', unknown: 'Unknown', starting: 'Starting', compacting: 'Compacting',
+  error: 'Error', ready: 'Idle',
 };
 const stateWord = (p) => (p.state === 'waiting' ? ORB_STATES[termState(p)].label : TSTATE[p.state] || p.state || '');
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -1572,7 +1575,7 @@ function chatHTML(p, c = D) {
   const res = new Map();
   const tools = new Set();
   for (const it of items) { if (it.k === 'result') res.set(it.id, it); else if (it.k === 'tool') tools.add(it.id); }
-  const working = p && (p.state === 'working' || p.state === 'stalled');
+  const working = p && (p.state === 'working' || p.state === 'stalled' || p.state === 'compacting');
   let lastTool = null;
   for (let i = items.length - 1; i >= 0 && !lastTool; i--) if (items[i].k === 'tool') lastTool = items[i];
   const running = (it) => working && it === lastTool && !res.get(it.id);
@@ -1939,7 +1942,7 @@ function railHTML() {
       const n = p.agent?.subagents?.length || 0;
       const desc = label + (p.git?.branch ? ' · ' + p.git.branch : '');
       return `<button type="button" class="rl-i${key === D.key ? ' on' : ''}" data-go="${esc(key)}" title="${esc(title)}">${orbHTML(termState(p), 14, esc(label))}` +
-        `<span class="rl-b"><span class="rl-t">${esc(title)}</span><span class="rl-d">${p.state === 'working' || p.state === 'background' ? shim(desc) : esc(desc)}</span></span>${n ? `<span class="rl-n" title="${plural(n, 'subagent')}">${n}</span>` : ''}</button>`;
+        `<span class="rl-b"><span class="rl-t">${esc(title)}</span><span class="rl-d">${['working', 'background', 'compacting'].includes(p.state) ? shim(desc) : esc(desc)}</span></span>${n ? `<span class="rl-n" title="${plural(n, 'subagent')}">${n}</span>` : ''}</button>`;
     })).join('');
     return rows ? `<div class="rl-s">${ic('window2')}${esc(s.name)}</div>` + rows : '';
   }).join('');
@@ -2036,7 +2039,7 @@ function renderCompact(p) {
 async function compactNow(session, pane) {
   const r = await api('/api/pane/compact', { session, pane, act: 'now' }).catch(() => ({ status: 0, error: 'The panel is offline' }));
   if (r.status !== 200) return toast(r.error || 'Couldn\'t compact it', true);
-  const f = findPane(session, pane), busy = f && ['working', 'stalled'].includes(f.p.state);
+  const f = findPane(session, pane), busy = f && ['working', 'stalled', 'compacting'].includes(f.p.state);
   toast(busy ? 'It compacts at its next natural break, then carries on' : 'Compacting');
   if (f?.p.agent) { f.p.agent.compact = r.compact; render(); }
 }
@@ -3896,7 +3899,7 @@ $('#modal').addEventListener('close', () => { pending = null; });
 // arrive while the page is open also pop up as a toast you can click.
 const N = { latest: 0, list: [], seen: 0, shownSeen: 0, open: false };
 // an agent's note wears the state icon of what happened to it (finished, asks, looks stuck); the others an icon of their own
-const NOTE_ST = { done: 'done', asking: 'input', stalled: 'slow' };
+const NOTE_ST = { done: 'done', asking: 'input', stalled: 'slow', error: 'error' };
 const BELL_IC = { ci: 'x-circle-f', disk: 'hard-drive', mem: 'ram' };
 const noteIc = (x) => (NOTE_ST[x.kind] ? orbHTML(NOTE_ST[x.kind], 16) : ic(BELL_IC[x.kind] || 'bell', 'lv-' + x.level));
 async function loadNotes() {

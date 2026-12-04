@@ -197,6 +197,8 @@ func newServer(cfg config) *server {
 	}
 	s.compact = newCompactor(filepath.Join(filepath.Dir(cfg.auditFile), "compact.json"), cfg.compactScope)
 	s.term.compactOf = s.compact.of
+	_, hkDir := hkPaths(filepath.Dir(cfg.auditFile))
+	s.term.hk = &hkLog{dir: hkDir}
 	s.term.paused = func(key string) bool {
 		for _, l := range s.limits.list() {
 			if l.Key == key && l.Paused {
@@ -854,7 +856,7 @@ func (s *server) tick(now time.Time, st *sampleState) {
 		diskPct = float64(disk.Used) / float64(disk.Size) * 100
 	}
 	badges := map[string]any{
-		"cpu": res.CPU, "mem": memPct, "disk": diskPct, "diskFree": disk.Size - disk.Used, "waiting": tm.Waiting, "asking": tm.Asking, "working": tm.Working,
+		"cpu": res.CPU, "mem": memPct, "disk": diskPct, "diskFree": disk.Size - disk.Used, "waiting": tm.Waiting, "asking": tm.Asking, "working": tm.Working, "tsig": termSig(tm),
 		"ciBusy": busy, "ciFail": st.ci.FailedDay, "note": note, "unread": unread, "agentBrowsers": s.br.liveAgents(),
 	}
 	hist := s.hist.points()
