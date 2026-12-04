@@ -18,7 +18,7 @@ Files are grouped by a name prefix; find the cluster, then the file.
 
 | Prefix / file | Responsibility |
 |---|---|
-| `main.go` | flags, the `set-pin` and `btw-hook` subcommands, starting the loops and both listeners |
+| `main.go` | flags, the `set-pin`, `btw-hook` and `claude-hooks` subcommands, starting the loops and both listeners |
 | `server.go` | `config`, `newServer`, the built-in web routes (`handler()`), middleware, SSE, asset loading, `writeJSON`, `writeFileAtomic` |
 | `hooks.go` | the extension points: `routeHooks` (routes a feature file adds from its `init()`) and the `web/parts/` loader |
 | `auth.go` | Cloudflare Access JWT verification, PIN hash/verify, lockout, sessions, audit log |
@@ -26,6 +26,7 @@ Files are grouped by a name prefix; find the cluster, then the file.
 | `sys.go`, `actions.go`, `limits.go`, `disk.go`, `tokens.go` | `/proc` sampling and grouping, kill with its guards, the balancer, disk usage, token use |
 | `ci.go`, `ci_progress.go`, `ci_remote.go`, `ci_aws.go` | the CI page: `ci.json` settings, GitHub's runners, queue and finished runs (budgeted, ETags), and the AWS runner hosts through the `aws` CLI |
 | `zellij.go`, `terminals.go`, `panes.go`, `fit.go`, `unqueue.go`, `dirs.go`, `vnc.go` | zellij CLI wrapper and prompt parsing; the Terminals model; pane HTTP handlers; tab sizing; cancelling queued messages; start-folder list; terminal-as-VNC |
+| `hookstate.go` | each agent's state from Claude Code's hook events: the hook script, its registration in `~/.claude/settings.json`, the event logs and `hkReduce` |
 | `claude.go`, `codex.go`, `transcript.go`, `agents.go`, `artifacts.go`, `skills.go`, `compact.go`, `pr.go`, `ship.go`, `git.go` | agents as the panel sees them, and what they produce |
 | `browser.go`, `browserpatch.go`, `browserports.go`, `browserdevtools.go`, `browservnc.go`, `cdp.go`, `ws.go` | the owner's Chromium, its stream, localhost list and Run, DevTools, CDP client, websockets |
 | `browseragents.go`, `browsertrails.go`, `browsercalls.go` | agents' browsers: registry, the `vm_browser` wrapper, recordings, captured API calls |

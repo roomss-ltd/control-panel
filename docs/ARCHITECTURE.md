@@ -206,6 +206,22 @@ zellij is driven only through its CLI (`zellij.go`), always as argv, never throu
 
 The status of a Claude pane is read from Claude Code's own files, not from screen scraping:
 
+- Claude Code's hook events (`hookstate.go`), first. A real panel writes `<state>/cp-state-hook.sh` (POSIX sh and
+  `jq`, a few ms per event) and registers it in `~/.claude/settings.json` for `SessionStart`, `UserPromptSubmit`,
+  `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `Notification`, `Elicitation`,
+  `ElicitationResult`, `Stop`, `StopFailure`, `PreCompact`, `PostCompact` and `SessionEnd`, next to the owner's
+  own hooks (backed up first as `settings.json.bak-cp-<time>`; nothing is written when nothing changed;
+  `control-panel claude-hooks remove` takes it out; a test panel never touches `~/.claude`). The settings entry
+  runs the script only while it exists, so a removed panel leaves no failing hook. The script appends one line per
+  event of a Claude in zellij to `<state>/claude-hooks/<session id>.jsonl`: time, event, tool, notification type,
+  a one-line detail of at most 120 characters, and a `Stop`'s background tasks; never a prompt, a tool's input or
+  its output. Past 64 KB a log keeps its newest 16 KB; logs untouched for two days are deleted. `hkReduce` folds
+  the newest 16 KB into a state (subagents' events, which carry an agent id, are skipped): `UserPromptSubmit` and
+  tool events working (the tool and its detail), `PermissionRequest` and `AskUserQuestion` asking, `Stop` waiting
+  or background (its `background_tasks`), `StopFailure` error, `PreCompact` compacting, `SessionStart` ready,
+  `SessionEnd` exited. It wins over the session file below unless that file has since moved to another status
+  (`hkView.wins`): an Esc ends a turn, and an approved permission starts its tool, with no event at all. A Claude
+  started before the hook was registered is read as before until it restarts.
 - `~/.claude/sessions/<pid>.json` (`claude.go`): `status` busy/idle/waiting, `waitingFor`, session id. It is
   trusted only if the pid is alive and its start time matches, so a stale file cannot mislead. The pid to pane
   mapping comes from the sampler (the process whose parent is the zellij server owns the pane; its descendants
@@ -219,8 +235,9 @@ The status of a Claude pane is read from Claude Code's own files, not from scree
 - Codex (`codex.go`): the rollout file `~/.codex/sessions/.../rollout-*-<id>.jsonl` is copied, entry by entry
   as it grows, into a file in Claude Code's transcript format, so the chat, the peek and the agent API read it
   like any other. Codex status comes from the status plugin's word and from the rollout.
-- Pane states (`terminals.go`): `asking`, `waiting`, `working`, `stalled` (busy for 15 minutes with no
-  transcript write, no tty output and under 2% CPU), `idle`, `running`, `stopped`, `stuck`, `exited`.
+- Pane states (`terminals.go`): `asking`, `waiting`, `working`, `background`, `compacting`, `error`, `ready`,
+  `stalled` (busy for 15 minutes with no transcript write, no tty output and under 2% CPU), `idle`, `running`,
+  `stopped`, `stuck`, `exited`.
 - A TUI that blocks on a question (permission prompts, option lists) is parsed from the screen
   (`parsePrompt`, zellij.go) so the page and the agent API can answer by choosing an option.
 

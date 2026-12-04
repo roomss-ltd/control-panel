@@ -133,8 +133,10 @@ misconfigured tunnel fails closed with a 403, and the PIN is a second factor beh
 
 ## Configuration
 
-`control-panel [flags]`, `control-panel set-pin [flags]` and `control-panel btw-hook [-dir <folder>]` (the side
-threads' Claude Code hook, [docs/btw.md](docs/btw.md)). Defaults are for a user whose home is `~`.
+`control-panel [flags]`, `control-panel set-pin [flags]`, `control-panel btw-hook [-dir <folder>]` (the side
+threads' Claude Code hook, [docs/btw.md](docs/btw.md)) and `control-panel claude-hooks install|remove [-settings
+<file>] [-state <folder>]` (the agents' state hook, which a real panel registers by itself at start-up;
+[ARCHITECTURE.md](docs/ARCHITECTURE.md#agents-status-and-transcripts)). Defaults are for a user whose home is `~`.
 
 | Flag | Default | Meaning |
 |---|---|---|

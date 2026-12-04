@@ -51,7 +51,9 @@ What the Terminals page and J.A.R.V.I.S lost with the feature page and threads: 
 **How it works.**
 
 - States: an agent is `asking` (blocked on a question or permission), `waiting` (finished, waiting for you),
-  `working`, or `stalled` (busy for 15 minutes with no transcript write, no tty output and under 2% CPU); a
+  `working`, `background` (its turn is over, Claude Code waits on its background commands or agents),
+  `compacting`, `error` (its turn failed on an API error), `ready` (interrupted with Esc, or no turn yet), or
+  `stalled` (busy for 15 minutes with no transcript write, no tty output and under 2% CPU); a
   shell is `idle` or `running` (with the foreground command), `stopped`, `stuck` (uninterruptible I/O) or
   `exited`. "Waiting for you" is asking plus finished agents; the sidebar badge shows it.
 - Sources are listed in [ARCHITECTURE.md](ARCHITECTURE.md#agents-status-and-transcripts); zellij is read at most
@@ -91,7 +93,9 @@ What the Terminals page and J.A.R.V.I.S lost with the feature page and threads: 
 **What it does.** An agent in a pane gets the same view whichever tool it is: chat, state, context ring (how full
 its window is), cost, model, subagents and background shells it started, the PRs it linked, the lines it changed.
 
-**Where.** `claude.go` (Claude Code's session files and status-line numbers), `transcript.go` (transcripts to chat
+**Where.** `hookstate.go` (each agent's state from Claude Code's hook events: the hook script, its registration in
+`~/.claude/settings.json`, the event logs and the state they give), `claude.go` (Claude Code's session files and
+status-line numbers), `transcript.go` (transcripts to chat
 items, subagents, "what is it doing", "is the turn over"), `codex.go` (Codex rollouts), `tokens.go` (token use
 by hour from all transcripts, kept incrementally in `tokens.json`), `artifacts.go`, `agents.go` (the optional
 status plugin's files), `skills.go`.
