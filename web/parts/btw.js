@@ -3,8 +3,8 @@
 // (lines of code, a mark on a page, a quote) runs in a fork of the pane's Claude session; its replies come back here,
 // in a popover beside what it is about, so a side conversation never touches the main chat. The popover reads as a
 // Figma comment thread: the anchor and Resolve / ⋯ / close on top, then the entries (avatar, name, time, words; no
-// bubbles), "Claude is replying" while a turn runs, and a one-line Reply box at the foot. On a phone it is a bottom
-// sheet. Publishes window.BTW = { open, close, place, start, list, count, unread, me, ago }:
+// bubbles), "Claude is replying" while a turn runs, and a Reply box at the foot. On a phone it is a bottom
+// sheet. Publishes window.BTW = { open, close, place, relabel, keep, start, list, count, unread, me, ago }:
 //   BTW.open({id | thread, anchor, context, ctx, at, below, beside, onChange, start, text, pending, onClose})
 //                                             the popover at a DOMRect: a thread's conversation, or (no id) a new
 //                                             comment on anchor, which Enter starts with context (for the model only);
@@ -28,11 +28,16 @@
 //   BTW.unread(thread) → bool                 Claude replied since this browser last showed the thread
 //   BTW.me() → initials                       the owner's avatar (a promise; /api/me, asked once)
 //   BTW.close(), BTW.place()                  close the popover; place it again (its at() moved: a scroll, an edit)
+//   BTW.relabel(anchor)                       a new comment's anchor changed while it is written: its header follows
+//   BTW.keep(el)                              a popover (this one, or artside.js's) the owner dragged: kept in view
+//                                             where they put it; false when it was never moved (or on a phone)
 //   BTW.ago(t, now)                           a time as an entry shows it (btwAgo)
 // ctx is the chat's ({key, session, pane, send(text)}); without one, the open drawer's, frozen when the popover
 // opens. The popover closes when that drawer closes, shows another pane, or the PIN screen comes up.
 // A link to a thread (⋯ → Copy link) is the panel's address with #btw=<id>: it opens the thread's chat and popover.
-// The pure helpers (btwEntries, btwEntryHTML, btwAgo, btwInitials, btwCount) are exported for node --test.
+// Any popover drawn as this one (.btw-pop, artside.js's too) moves by dragging its header row, not its buttons, and
+// then stays where the owner put it until it closes (keep); on a phone it is a sheet and stays one.
+// The pure helpers (btwEntries, btwEntryHTML, btwAgo, btwInitials, btwCount, btwClamp) are exported for node --test.
 {
   const icn = (n) => (typeof ic === 'function' ? ic(n) : '');
   const tl = (p) => (typeof tilde === 'function' ? tilde(p) : p);
@@ -114,7 +119,11 @@
     return `<div class="btw-e claude"><span class="btw-av btw-cl">${CLAUDE}</span><div class="btw-eb">${head('Claude')}${body}</div></div>`;
   }
 
-  if (typeof module === 'object' && module.exports) module.exports = { btwEntries, btwEntryHTML, btwAgo, btwInitials, btwCount, btwOutcome };
+  // btwClamp: a popover's top-left corner (x, y) for its size (w, h), kept m px inside a vw x vh view; its header is
+  // never above the view's top, so it can always be grabbed again
+  const btwClamp = (x, y, w, h, vw, vh, m = 8) => [Math.round(Math.min(Math.max(m, x), vw - w - m)), Math.round(Math.max(m, Math.min(y, vh - h - m)))];
+
+  if (typeof module === 'object' && module.exports) module.exports = { btwEntries, btwEntryHTML, btwAgo, btwInitials, btwCount, btwOutcome, btwClamp };
 
   if (typeof window === 'object') {
     let P = null; // the open popover: { el, id, thread, items, anchor, context, ctx, at, below, beside, onChange, start, onClose, pending, err, note, sig, dkey, busy, loaded, timer, tick }
@@ -275,6 +284,7 @@
     function place() {
       if (!P) return;
       if (phone()) { P.el.style.left = P.el.style.top = ''; return; }
+      if (keep(P.el)) return;
       const m = 8, w = P.el.offsetWidth, h = P.el.offsetHeight;
       const r = (typeof P.at === 'function' ? P.at(P.thread) : P.at) || { left: (innerWidth - w) / 2, right: (innerWidth + w) / 2, top: innerHeight / 3, bottom: innerHeight / 3 };
       const lo = (P.below?.getBoundingClientRect().bottom || 0) + m, right = r.right + m + w <= innerWidth - m;
@@ -284,9 +294,39 @@
         beside: () => (right || r.left - m - w >= m) && [right ? r.right + m : r.left - m - w, Math.max(lo, r.top)],
       };
       const [x, y] = (P.beside ? ['below', 'beside', 'above'] : ['below', 'above', 'beside']).map((k) => at[k]()).find(Boolean) || [r.left, innerHeight - h - m];
-      P.el.style.left = `${Math.round(Math.min(Math.max(m, x), innerWidth - w - m))}px`;
-      P.el.style.top = `${Math.round(Math.max(m, Math.min(y, innerHeight - h - m)))}px`; // an anchor below the view too
+      moveTo(P.el, x, y); // an anchor below the view too
     }
+    const moveTo = (el, x, y) => {
+      const [l, t] = btwClamp(x, y, el.offsetWidth, el.offsetHeight, innerWidth, innerHeight);
+      el.style.left = `${l}px`;
+      el.style.top = `${t}px`;
+    };
+    // keep: a popover the owner dragged stays where they put it, in view however it grows or the window shrinks
+    function keep(el) {
+      if (!el?.dataset || el.dataset.moved !== '1' || phone()) return false;
+      moveTo(el, parseFloat(el.style.left) || 0, parseFloat(el.style.top) || 0);
+      return true;
+    }
+    // a drag on a popover's header row (not its buttons) moves it, mouse, pen or finger. The pointer is captured by the
+    // popover, which stays while its insides are drawn again (a reply coming in); a frame under the pointer (the
+    // artefact) would still eat the moves, so frames ignore the pointer while it lasts (body.btw-drag, btw.css). Its
+    // box keeps (or takes back) the focus, so the owner types on where they were.
+    document.addEventListener('pointerdown', (e) => {
+      const el = e.target.closest?.('.btw-pop');
+      if (!el || !e.target.closest('.btw-head') || e.target.closest('button, .btw-menu') || e.button || phone()) return;
+      e.preventDefault(); // no text selection, and the focus stays where it is
+      const r = el.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
+      el.setPointerCapture?.(e.pointerId);
+      document.body.classList.add('btw-drag');
+      const move = (ev) => { el.dataset.moved = '1'; moveTo(el, ev.clientX - dx, ev.clientY - dy); };
+      const up = () => {
+        for (const [t, f] of [['pointermove', move], ['pointerup', up], ['pointercancel', up]]) el.removeEventListener(t, f);
+        document.body.classList.remove('btw-drag');
+        el.querySelector('.btw-in')?.focus({ preventScroll: true });
+      };
+      for (const [t, f] of [['pointermove', move], ['pointerup', up], ['pointercancel', up]]) el.addEventListener(t, f);
+    });
+    addEventListener('resize', () => document.querySelectorAll('.btw-pop').forEach(keep));
 
     // poll reads the thread: every 1.5 s while a turn runs (its reply comes in as the transcript grows), every 10 s
     // otherwise, only while the popover is open
@@ -441,6 +481,13 @@
       box.focus({ preventScroll: true });
     }
 
+    // relabel: a new comment's anchor changed while its words are written (artside.js adds a drawing to it)
+    function relabel(anchor) {
+      if (!P || P.id) return;
+      P.anchor = anchor;
+      paint();
+    }
+
     // submit sends the box's words: not while Claude replies (they stay in the box until the reply is in)
     function submit(box) {
       const text = box.value.trim();
@@ -466,6 +513,6 @@
       const ready = setInterval(() => { if (document.getElementById('app')?.hidden === false) { clearInterval(ready); follow(); } }, 500);
     }
 
-    window.BTW = { open, close, place, start, list, count: btwCount, unread, me: whoami, ago: btwAgo };
+    window.BTW = { open, close, place, relabel, keep, start, list, count: btwCount, unread, me: whoami, ago: btwAgo };
   }
 }

@@ -181,24 +181,26 @@ function reviewPage() {
   Object.assign(win, { document: doc, parent: { postMessage: (o) => posted.push(o) }, scrollX: 0, scrollY: 1200, innerHeight: 800, CSS: { escape: (s) => s },
     addEventListener: (t, f) => ((win.on[t] ||= []).push(f)), on: {}, getSelection: () => sel, setTimeout: (f) => f(), requestAnimationFrame: (f) => f() });
   // the selection: none, until select() makes one on the cell's text (two lines, the last ending at 520, 330 in the view)
-  let sel = { isCollapsed: true, rangeCount: 0, toString: () => '', removeAllRanges() {} };
+  const none = () => ({ isCollapsed: true, rangeCount: 0, toString: () => '', removeAllRanges() {}, addRange: (r) => { sel = some(r); } });
+  const some = (range) => ({ isCollapsed: false, rangeCount: 1, anchorNode: { parentElement: cell }, toString: () => 'Review the logging control',
+    getRangeAt: () => range, removeAllRanges: () => { sel = none(); }, addRange: (r) => { sel = some(r); } });
+  let sel = none();
   const line = { left: 100, top: 310, right: 520, bottom: 330, width: 420, height: 20 };
   // tall: a passage over a third of the view (it starts 600 px above its last line)
-  const select = (tall) => { sel = { isCollapsed: false, rangeCount: 1, anchorNode: { parentElement: cell }, toString: () => 'Review the logging control',
-    getRangeAt: () => ({ getBoundingClientRect: () => ({ ...line, left: 40, right: 700, width: 660, top: line.top - (tall ? 600 : 20), height: tall ? 620 : 40 }), getClientRects: () => [line] }), removeAllRanges: () => { sel = { isCollapsed: true, rangeCount: 0, toString: () => '' }; } }; };
+  const select = (tall) => {
+    const range = { getBoundingClientRect: () => ({ ...line, left: 40, right: 700, width: 660, top: line.top - (tall ? 600 : 20), height: tall ? 620 : 40 }), getClientRects: () => [line] };
+    range.cloneRange = () => range;
+    sel = some(range);
+  };
   win.window = win;
   vm.runInContext(require('node:fs').readFileSync(require('node:path').join(__dirname, 'web/review.js'), 'utf8'), vm.createContext(win));
   const panel = (data) => win.on.message.forEach((f) => f({ source: win.parent, data: { type: 'cp-comments', ...data } }));
-  const ev = (x, y) => ({ pageX: x, pageY: y, pointerId: 1, composedPath: () => [], preventDefault() {}, stopPropagation() {} });
+  const ev = (x, y) => ({ pageX: x, pageY: y, pointerId: 1, composedPath: () => [], preventDefault() { this.prevented = true; }, stopPropagation() {} });
   return { posted, svg, pins, panel, ev, doc, win, select, bar: () => created.find((el) => el.className === 'selbar') };
 }
 
 test('review.js: a new comment is proposed at the point the click or drawing ended, its draft drawn only once the panel answers', () => {
   const p = reviewPage();
-  let focused = 0;
-  p.win.focus = () => focused++;
-  p.win.on.pointerdown.forEach((f) => f(p.ev(400, 1500))); // the owner's press: the frame takes the focus
-  assert.strictEqual(focused, 1);
   p.panel({ op: 'tool', tool: 'pin', me: 'OW' });
   p.doc.on.click.forEach((f) => f(p.ev(400, 1500))); // a pin on a table cell, 300 px down the view
   const [a] = p.posted.filter((m) => m.op === 'anchor');
@@ -212,7 +214,12 @@ test('review.js: a new comment is proposed at the point the click or drawing end
 
   // a box: proposed where the pointer let go; the shape stays drawn until the panel answers, which draws it again
   p.panel({ op: 'tool', tool: 'box' });
-  p.svg.on.pointerdown[0](p.ev(100, 1250));
+  const press = p.ev(100, 1250);
+  p.svg.on.pointerdown[0](press);
+  assert.ok(!press.prevented); // the browser's own press: it gives the frame the focus (artside.js asPageMay)
+  const sel = { preventDefault() { this.prevented = true; } };
+  p.doc.on.selectstart.forEach((f) => f(sel));
+  assert.ok(sel.prevented); // and selects no text while drawing
   p.svg.on.pointermove[0](p.ev(700, 1700));
   p.svg.on.pointerup[0](p.ev(700, 1700));
   const b = p.posted.filter((m) => m.op === 'anchor')[1];
@@ -238,6 +245,10 @@ test('review.js: a selection shows the bar first (Copy, Comment, Ask); only Comm
     assert.strictEqual(p.bar().hidden, true);
     assert.strictEqual(String(p.win.getSelection()), ''); // and the selection with it: a new drag selects again
     release();
+    p.bar().on.pointerdown.forEach((f) => f({})); // the press on Comment, left to the browser (the frame's focus), which
+    p.win.getSelection().removeAllRanges(); // may drop the selection with it
+    p.doc.on.selectionchange.forEach((f) => f());
+    assert.strictEqual(p.bar().hidden, false); // the bar stays for its click, and the passage is held from the press
     press(p, 'c'); // Comment: now the anchor, at the passage's end
     const [c] = anchors();
     assert.deepStrictEqual([c.anchor.kind, c.anchor.quote, c.anchor.ask, { ...c.rect }], ['hl', 'Review the logging control', undefined, { x: 520, y: 290, width: 0, height: 40 }], tool); // at its end, clear of its two lines
@@ -252,4 +263,62 @@ test('review.js: a selection shows the bar first (Copy, Comment, Ask); only Comm
     assert.strictEqual(anchors().length, 3); // Copy stays in the page
     assert.ok(!p.pins.innerHTML.includes('draft'));
   }
+});
+
+test('review.js: a mark of several drawings draws every one, saved or a draft; a mark from before shapes still loads', () => {
+  const p = reviewPage();
+  const pts = (x, y) => [[x, y], [x + 0.2, y + 100]];
+  p.panel({ op: 'loaded', ok: true, comments: [
+    { id: 'm1', kind: 'box', x: 0.2, y: 1300, pts: pts(0.1, 1250), target: 'a box', text: 'these three',
+      shapes: [{ kind: 'arrow', x: 0.5, y: 1500, pts: pts(0.4, 1450) }, { kind: 'pen', x: 0.7, y: 1700, pts: [[0.6, 1650], [0.65, 1700], [0.7, 1690]] }, 'junk', null] },
+    { id: 'm0', kind: 'box', x: 0.5, y: 2000, pts: pts(0.4, 1950), target: 'an old box', text: 'one shape' }] });
+  assert.strictEqual((p.svg.innerHTML.match(/<rect /g) || []).length, 2, p.svg.innerHTML); // m1's box and the old mark's
+  assert.strictEqual((p.svg.innerHTML.match(/<path /g) || []).length, 2, p.svg.innerHTML); // m1's arrow and pen
+  assert.strictEqual((p.pins.innerHTML.match(/class="pin/g) || []).length, 2); // one pin a mark, on its first shape
+  assert.match(p.pins.innerHTML, /data-i="0" style="left:100px;top:1250px"/);
+  p.panel({ op: 'draft', draft: { kind: 'box', x: 0.2, y: 2500, pts: pts(0.1, 2450), target: 'x', shapes: [{ kind: 'arrow', x: 0.5, y: 2600, pts: pts(0.4, 2550) }] } });
+  assert.strictEqual((p.svg.innerHTML.match(/<rect /g) || []).length, 3);
+  assert.strictEqual((p.svg.innerHTML.match(/<path /g) || []).length, 3);
+  p.panel({ op: 'draft' }); // Esc: the draft's shapes go, the saved ones stay
+  assert.strictEqual((p.svg.innerHTML.match(/<rect /g) || []).length + (p.svg.innerHTML.match(/<path /g) || []).length, 4);
+});
+
+test('btwClamp: a popover stays inside the view, its header never above it', () => {
+  assert.deepStrictEqual(B.btwClamp(100.4, 200.6, 440, 300, 1600, 1000), [100, 201]);
+  assert.deepStrictEqual(B.btwClamp(-500, -500, 440, 300, 1600, 1000), [8, 8]);
+  assert.deepStrictEqual(B.btwClamp(5000, 5000, 440, 300, 1600, 1000), [1152, 692]);
+  assert.deepStrictEqual(B.btwClamp(0, 900, 440, 1200, 1600, 1000), [8, 8]); // taller than the view: its top shows
+});
+
+// btw.js's page half in a few stubbed DOM nodes: a drag on a popover's header moves it, clamped; it stays there
+test('btw.js: a popover dragged by its header moves with the pointer, stays in view, and keeps where it was put', () => {
+  const vm = require('node:vm');
+  const on = {}, cls = new Set(), focused = [];
+  const win = { innerWidth: 1600, innerHeight: 1000, location: { hash: '' }, matchMedia: () => ({ matches: false }), addEventListener: (t, f) => ((on['w' + t] ||= []).push(f)),
+    document: { addEventListener: (t, f) => ((on[t] ||= []).push(f)), body: { classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c) } }, querySelectorAll: () => [pop] } };
+  const pop = { dataset: {}, style: { left: '300px', top: '200px' }, offsetWidth: 440, offsetHeight: 300, l: {}, captured: 0,
+    getBoundingClientRect: () => ({ left: parseFloat(pop.style.left), top: parseFloat(pop.style.top) }), setPointerCapture: () => pop.captured++,
+    addEventListener: (t, f) => { pop.l[t] = f; }, removeEventListener: (t, f) => { if (pop.l[t] === f) delete pop.l[t]; }, querySelector: () => ({ focus: () => focused.push(1) }) };
+  win.window = win;
+  vm.runInContext(require('node:fs').readFileSync(require('node:path').join(__dirname, 'web/parts/btw.js'), 'utf8'), vm.createContext(win));
+  const down = (target, x = 310, y = 210) => { let prevented = false; on.pointerdown.forEach((f) => f({ target, clientX: x, clientY: y, button: 0, pointerId: 1, preventDefault: () => { prevented = true; } })); return prevented; };
+  const at = (sel) => ({ closest: (s) => (s === '.btw-pop' ? pop : s === '.btw-head' ? {} : s.includes('button') && sel === 'button' ? {} : null) });
+  assert.strictEqual(down(at('button')), false); // its buttons are buttons
+  assert.strictEqual(pop.l.pointermove, undefined);
+  assert.strictEqual(down({ closest: (s) => (s === '.btw-pop' ? pop : null) }), false); // its words and box are not the header
+  assert.strictEqual(down(at('head')), true); // the header: grabbed 10 px in from its corner
+  assert.ok(cls.has('btw-drag') && pop.captured === 1);
+  pop.l.pointermove({ clientX: 810, clientY: 610 });
+  assert.deepStrictEqual([pop.style.left, pop.style.top, pop.dataset.moved], ['800px', '600px', '1']);
+  pop.l.pointermove({ clientX: 5000, clientY: -300 }); // past the view's corner: held inside it
+  assert.deepStrictEqual([pop.style.left, pop.style.top], ['1152px', '8px']);
+  pop.l.pointerup();
+  assert.ok(!cls.has('btw-drag') && !pop.l.pointermove && focused.length === 1); // its box has the focus back
+  win.innerWidth = 1000; win.innerHeight = 600; // the window shrinks: it stays in view, where it was put
+  on.wresize.forEach((f) => f());
+  assert.deepStrictEqual([pop.style.left, pop.style.top], ['552px', '8px']);
+  assert.strictEqual(win.BTW.keep(pop), true);
+  assert.strictEqual(win.BTW.keep({ dataset: {}, style: {} }), false); // never moved: placed by its anchor as before
+  win.matchMedia = () => ({ matches: true }); // a phone: a sheet, never dragged
+  assert.strictEqual(down(at('head')), false);
 });

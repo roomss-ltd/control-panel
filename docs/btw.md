@@ -105,9 +105,12 @@ Threads start from the two review surfaces beside a **Claude pane's** chat: only
   offset. A highlight's rect covers its pin and the passage, so the popover opens under (or above) the words it is
   about, never over them; a passage over a third of the view tall gives the pin alone. What the page proposes opens
   a popover (which takes the focus) only while the page's frame holds the focus, put there by the owner's own press
-  in the page (`review.js` focuses the frame on each one); with the focus in the chat box, a popover or anywhere
-  else in the panel, or a popover's box holding the owner's words, it is ignored: a page never moves the owner's
-  cursor nor takes a draft away. The panel's own marks list is the exception for the mark it asked to show.
+  in the page (the browser focuses a frame with every press in it; `review.js` cancels none); with the focus in the chat box, a popover or anywhere
+  else in the panel, or a popover's box holding the owner's words (or a new comment of several drawings), it is
+  ignored: a page never moves the owner's cursor nor takes a draft away. The panel's own marks list is the exception
+  for the mark it asked to show. A drawing made while a drawing's new comment is open joins that comment instead
+  (`asAddShape`, the mark's `shapes`), under the same focus rule; the header follows through `BTW.relabel(anchor)`
+  ("3 drawings around …"), and the thread's context names every shape's element.
   - The mark keeps the thread's id in `thread`, saved with the other marks (the three-way merge of `mergeMarks`).
   - The pin is Figma's: a white speech bubble (one sharp corner, at the point) holding a disc with the number of
     entries in the thread (the owner's messages and Claude's replies, `said` + `turns`). The disc is filled while a
@@ -203,8 +206,12 @@ the viewport: under it, else above it but never over `below` (an element to leav
 bar), else beside it (right, else left), else at the foot of the view. `beside: true` tries beside before above (the
 code editor: above the lines is more code). `at` may be a function, `at(thread)`, read each time the popover is
 placed, so it follows what it is about; `BTW.place()` places the open popover again (the code editor calls it when
-it scrolls or its layout changes). On a phone (640 px wide or less) it is a bottom sheet. It reads as a Figma
-comment thread:
+it scrolls or its layout changes). It is 27.5rem wide, never wider than the view. A drag on its header row (not its
+buttons; mouse, pen or touch) moves it, kept inside the view; from then on it stays where the owner put it until it
+closes, through a reply coming in, the box growing or the window shrinking (`BTW.keep(el)`, which the artefact
+panel's own popover uses too). While it is dragged, frames ignore the pointer (`body.btw-drag`), so an artefact
+under it doesn't eat the moves. On a phone (640 px wide or less) it is a bottom sheet, never dragged. It reads as a
+Figma comment thread:
 
 - **First words at once:** `pending` is the owner's words that just started the thread (the code editor's Ask and
   Edit, a page mark whose first turn still runs), shown as their entry before the fork's transcript has them, then
@@ -222,7 +229,7 @@ comment thread:
 - **While a turn runs:** "Claude is replying…" with the running dots under the last entry; the reply comes in as the
   thread's transcript grows (polled every 1.5 s). The Reply box stays typable, but nothing sends until the reply is
   in. A failed turn shows its error with **Retry** under the entries.
-- **Composer:** the owner's avatar and a one-line box that grows with the text ("Add a comment" for a new thread,
+- **Composer:** the owner's avatar and a box three lines tall that grows with the text to eight, then scrolls ("Add a comment" for a new thread,
   "Reply" after), with a send arrow. Enter sends, Shift+Enter adds a line, Escape closes (the menu first).
 
 Without an id it is a new comment on `anchor`, and Enter starts the thread with `context`; `start(words)`, when

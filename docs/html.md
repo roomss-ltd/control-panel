@@ -82,8 +82,11 @@ leaving J.A.R.V.I.S closes it.
 
 ```
 {id, kind: pin|hl|pen|arrow|box|text, at, x, y, el?, pts?, target, quote?, text, label?, done?, ask?, thread?,
- replies?: [{by: 'owner'|'agent', text, at}]}
+ shapes?: [{kind: pen|arrow|box, x, y, el?, pts, target}], replies?: [{by: 'owner'|'agent', text, at}]}
 ```
+
+`shapes` holds the further drawings of a comment drawn as several (its own fields are its first shape, where its
+pin sits; twelve shapes at most). A mark without it, as every mark made before, is one shape.
 
 `x`, `y` is the point the mark is about (`x` a fraction of the page's width, `y` in px; a box's or a drawing's
 middle, an arrow's tip, a highlight's end, where its pin sits as on a Figma text comment). `el` is `{p, fx, fy}`: a
@@ -93,6 +96,9 @@ marks; a box is about the element it covers best (`el.fw`, `el.fh`: its size aga
 around it at any width; a highlight follows its quote. A mark whose element is gone, or made before `el` existed, stays at `x`, `y`.
 
 `thread` holds the id of the mark's btw side thread, in a Claude pane ([btw.md](btw.md) § Where threads start).
+
+The header's tools: Comment (a pin), **Browse** (a pointing hand: no annotation at all, the page as it is, its links
+and its own cursors, where selecting text brings up the bar below), Draw, Arrow, Box and Text.
 
 - **Writing a comment.** The page is an agent's HTML, and its scripts share `review.js`'s frame, so the page only
   proposes where (`{op:'anchor'}`: a click with the pin or text tool, a drawing, or Comment or Ask on a selection's
@@ -106,10 +112,18 @@ around it at any width; a highlight follows its quote. A mark whose element is g
   panel, make the mark. In a Claude pane it is a side thread ([btw.md](btw.md)); in J.A.R.V.I.S or a pane without
   Claude it is `asPop`, and Enter makes the mark and sends it to the chat at once. The most a page can do is open
   an empty popover, and only while its frame holds the focus: the owner's own press in the page put it there
-  (`review.js` focuses the frame on every real press, drawings and the selection bar included). With the focus
+  (the browser focuses a frame with every press in it, and `review.js` cancels none: not a drawing's, not the
+  selection bar's, whose passage it holds from the press instead). With the focus
   anywhere else (the chat box, a popover, a panel button) the proposal is ignored, so a proposal never moves the
   owner's cursor; a popover whose box holds the owner's words is never replaced. The one exception is the mark the
   panel's own list asked the page to show.
+- **Several drawings, one comment.** While a drawing's new comment (pen, arrow, box) is open, each further drawing
+  joins it, words typed or not (`asAddShape`): one mark, one pin, one thread. The popover stays where it is with its
+  words, its header counts the shapes ("3 drawings around “TCS rating”"), and its box takes the focus back after each
+  one. The same focus rule holds: a drawing joins only while the frame holds the focus. Enter makes the mark with
+  every shape (the thread's context and the text sent to a chat name each one's element); Esc or × drops the draft
+  and all its shapes. A pin or a selection while it is open starts a new comment only when the draft holds no words
+  and one shape; otherwise it is ignored.
 - **Replies.** A mark's popover lists its replies (as text, never HTML) and has a reply box. An owner reply is
   appended to the mark, saved, and sent to the chat as `[Reply on the artefact "…"]`, quoting the mark. Pins carry a
   badge with the number of replies; a resolved mark with replies keeps its pin.

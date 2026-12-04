@@ -1,19 +1,20 @@
 // Review layer: the panel injects this into an agent's HTML page it shows beside a chat (/api/fs/raw?review=1, fs.go).
 // It runs inside the page's sandbox (no storage, no network) and draws the marks you make with the tools in the
-// panel's header (artside.js): a pin (comment anywhere), a highlight (select text, then Comment or Ask in the bar
-// beside it, which also copies), and pen,
-// arrow, box and text drawn over the page. Each mark carries what it points at in words an agent can find in the
-// source. The panel keeps them in "<page>.comments.json" ({type:'cp-comments', op:'load'}, answered 'loaded').
+// panel's header (artside.js): a pin (comment anywhere), pen, arrow, box and text drawn over the page, and with any
+// tool but a drawing one (Browse is none: the page as it is) a selection's bar, Copy, Comment or Ask, which makes a
+// highlight. Each mark carries what it points at in words an agent can find in the source. The panel keeps them in "<page>.comments.json" ({type:'cp-comments', op:'load'}, answered 'loaded').
 // The page never says what a comment says: its own scripts share this window and could post anything this layer
 // posts. A click, a selection or a drawing only proposes where a new comment goes ({op:'anchor', anchor: {kind, x,
 // y, el?, pts?, target, quote?, ask?}, html, rect: where the gesture ended}). The panel opens its popover there
 // and tells the page to draw the draft pin with the owner's avatar ({op:'draft', draft: place}; 'tool' brings their
 // initials, me), until it says the comment was made or dropped ({op:'draft'}, or 'draft' with the place of the one
-// still being written, when it turned this one down); the owner writes
+// still being written, when it turned this one down; a drawing made while a drawing's comment is open joins that one,
+// and the draft then carries every shape); the owner writes
 // the words in the panel's own popover, which makes the mark. A click on a pin asks the panel to open that mark's
 // popover there ({op:'open', id, rect}). So the most the page can do is open a popover with nothing in it.
-// A mark: {id, kind, at, x, y, el?, pts?, target, quote?, text, label?, done?, ask?, thread?, replies?: [{by: 'owner' |
-// 'agent', text, at}]}. x, y is the point it is about (x a fraction of the page's width, y in px); el {p, fx, fy}
+// A mark: {id, kind, at, x, y, el?, pts?, target, quote?, text, label?, done?, ask?, thread?, shapes?, replies?: [{by:
+// 'owner' | 'agent', text, at}]}. shapes: the drawings added to a drawing's comment, {kind, x, y, el?, pts, target}
+// each, drawn as the mark's own (its pin stays on its first). x, y is the point it is about (x a fraction of the page's width, y in px); el {p, fx, fy}
 // names the element under that point (a CSS path) and where in its box the point is, so the mark follows that
 // element when the page reflows (another width, a phone); a box also keeps its size against it (el.fw, el.fh), and a
 // highlight follows its quote. Without either, x, y stand. The agent answers on the page by appending to a mark's replies; they come in live
@@ -199,10 +200,12 @@ svg.on{pointer-events:auto;cursor:crosshair}
     const [dx, dy] = off(m), [x, y] = m.kind === 'pin' || m.kind === 'hl' ? [X(m.x), m.y] : m.pts?.length ? [X(m.pts[0][0]), m.pts[0][1]] : [0, 0];
     return [x + dx, y + dy];
   };
-  const ink = () => { svg.innerHTML = [...marks.filter((m) => !m.done), draft, cur].filter(Boolean).map(shape).join(''); };
+  // parts: what a mark draws, itself and the drawings added to it, each with an id of its own (its offset)
+  const parts = (m) => [m, ...(Array.isArray(m.shapes) ? m.shapes : []).slice(0, 11).filter((s) => s && typeof s === 'object').map((s, i) => ({ ...s, id: `${m.id}:${i + 1}` }))];
+  const ink = () => { svg.innerHTML = [...marks.filter((m) => !m.done), draft].filter(Boolean).flatMap(parts).concat(cur || []).map(shape).join(''); };
   function draw() {
     offs = new Map();
-    for (const m of draft ? [...marks, draft] : marks) { const p = where(m); if (p) offs.set(m.id, [p[0] - X(m.x), p[1] - m.y, p[2], p[3]]); }
+    for (const m of (draft ? [...marks, draft] : marks).flatMap(parts)) { const p = where(m); if (p) offs.set(m.id, [p[0] - X(m.x), p[1] - m.y, p[2], p[3]]); }
     svg.setAttribute('width', docW()); svg.setAttribute('height', docH());
     ink();
     $('.pins').innerHTML = marks.map((m, i) => {
@@ -288,20 +291,26 @@ svg.on{pointer-events:auto;cursor:crosshair}
   bar.hidden = true;
   bar.innerHTML = '<button type="button" data-s="copy">Copy</button><button type="button" data-s="c">Comment</button><button type="button" data-s="ask">Ask</button>';
   root.append(bar);
-  bar.addEventListener('pointerdown', (k) => k.preventDefault()); // keep the selection
+  // a press on the bar is a press in the page like any other: the browser gives this frame the focus with it (which
+  // is how the panel knows the owner's hand is here: artside.js asPageMay), and may drop the selection doing so, so
+  // the passage is held from the press and put back for the button
+  let held = null;
+  bar.addEventListener('pointerdown', () => { const s = getSelection(); held = s.rangeCount ? s.getRangeAt(0).cloneRange() : null; });
   bar.addEventListener('click', (k) => {
     const b = k.target.closest('[data-s]');
     if (!b) return;
     bar.hidden = true;
+    if (held) { const s = getSelection(); s.removeAllRanges(); s.addRange(held); held = null; }
     if (b.dataset.s === 'c' || b.dataset.s === 'ask') return comment(k, b.dataset.s === 'ask');
     const t = String(getSelection());
     try { document.execCommand('copy'); } catch { navigator.clipboard?.writeText(t).catch(() => {}); }
     getSelection().removeAllRanges();
   });
-  document.addEventListener('selectionchange', () => { if (!bar.hidden && getSelection().isCollapsed) bar.hidden = true; });
+  document.addEventListener('selectionchange', () => { if (!bar.hidden && !held && getSelection().isCollapsed) bar.hidden = true; });
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && !bar.hidden) { bar.hidden = true; getSelection().removeAllRanges(); } });
   document.addEventListener('mouseup', (e) => {
     if (e.composedPath().includes(host)) return;
+    held = null;
     setTimeout(() => { // after the click that ends it has settled the selection
       const sel = getSelection();
       if (sel.isCollapsed || !sel.rangeCount || !String(sel).trim()) return (bar.hidden = true);
@@ -312,12 +321,12 @@ svg.on{pointer-events:auto;cursor:crosshair}
       bar.style.top = y + scrollY + 'px';
     });
   });
-  // a real press in the page gives this frame the keyboard focus (allowed only during a user gesture), which is how
-  // the panel knows a proposed comment came from the owner's hand and may focus its popover (artside.js asCompose)
-  addEventListener('pointerdown', () => { try { window.focus(); } catch {} }, true);
+  // A drawing's press is left to the browser, which gives this frame the focus with it, as with every press in the
+  // page: that is how the panel knows a proposed comment came from the owner's hand (artside.js asPageMay). No text
+  // is selected while drawing instead.
+  document.addEventListener('selectstart', (e) => { if (cur) e.preventDefault(); });
   svg.addEventListener('pointerdown', (e) => {
     if (!['pen', 'arrow', 'box'].includes(tool)) return;
-    e.preventDefault();
     svg.setPointerCapture(e.pointerId);
     cur = newMark(tool, e);
     cur.pts = [[e.pageX / docW(), e.pageY]];
@@ -365,7 +374,7 @@ svg.on{pointer-events:auto;cursor:crosshair}
       tool = m.tool || '';
       if (typeof m.me === 'string' && m.me) me = m.me.slice(0, 3);
       svg.classList.toggle('on', ['pen', 'arrow', 'box'].includes(tool));
-      document.documentElement.style.cursor = tool === 'pin' || tool === 'text' ? 'crosshair' : tool === 'hl' ? 'text' : '';
+      document.documentElement.style.cursor = tool === 'pin' || tool === 'text' ? 'crosshair' : ''; // Browse (hl): the page's own cursors
     }
     if (m.op === 'draft') { draft = m.draft && typeof m.draft === 'object' ? { ...m.draft, id: 'draft' } : null; draw(); } // made (its mark comes in 'loaded'), dropped, or another kept
     if (m.op === 'show') { const i = marks.findIndex((x) => x.id === m.id); if (i >= 0) { show(i); root.querySelector(`.pin[data-i="${i}"]`)?.classList.add('flash'); } }

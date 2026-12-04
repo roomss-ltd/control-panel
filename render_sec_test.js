@@ -52,7 +52,7 @@ test('buttons and table: unsafe targets and links are refused, sent text stays i
 function artside(kind) {
   const handlers = [], sinks = [], timers = [];
   const frame = { contentWindow: { postMessage: (o) => sinks.push(['page', o]) }, getBoundingClientRect: () => ({ left: 100, top: 50 }) };
-  const ui = { bar: null, list: { hidden: true } };
+  const ui = { bar: null, list: { hidden: true }, box: null }; // box: the open popover's text box, as $ finds it
   const box = { q: { get '.as-ask'() { return ui.bar; }, '.as-tools': { after: (b) => { ui.bar = b; } } } };
   const fake = () => {
     const el = { on: {}, style: {}, offsetWidth: 300, offsetHeight: 160, innerHTML: '', yes: { dataset: { ask: 'yes' }, disabled: true },
@@ -62,10 +62,10 @@ function artside(kind) {
     el.click = (b) => el.on.click({ target: { closest: () => b } }); // asAsk's bar
     return el;
   };
-  const $ = (sel, root) => (root ? root.q?.[sel] : { '#art-side .as-f': frame, '#art-side .as-list': ui.list, '#art-side': box }[sel]) ?? null;
+  const $ = (sel, root) => (root ? root.q?.[sel] : { '#art-side .as-f': frame, '#art-side .as-list': ui.list, '#art-side': box, '.btw-pop .btw-in': ui.box }[sel]) ?? null;
   // the focus is in the page's frame: the owner's click went there (the guard test moves it)
   const doc = { createElement: fake, addEventListener() {}, body: { append: (el) => sinks.push(['popover', el]) }, activeElement: frame, querySelectorAll: () => [] };
-  const BTW = { open: (o) => sinks.push(['popover', o]), close() {}, me: async () => 'OW',
+  const BTW = { open: (o) => sinks.push(['popover', o]), close() {}, me: async () => 'OW', relabel: (a) => sinks.push(['relabel', a]),
     start: async (anchor, text, c, context) => { sinks.push(['thread', { anchor, text, context }]); return { id: 't1', state: 'running', anchor }; } };
   const ctx = vm.createContext({ addEventListener: (t, f) => t === 'message' && handlers.push(f), $, document: doc, esc: lib.esc, ic: () => '', toast() {},
     setTimeout: (f) => timers.push(f), DOMRect: class { constructor(x, y, w, h) { Object.assign(this, { left: x, top: y, width: w, height: h, bottom: y + h }); } },
@@ -191,6 +191,80 @@ test('artifact panel: a page opens a popover only while it holds the focus; a pa
   t.post({ op: 'open', id: 'm1', rect: {} });
   assert.strictEqual(t.of('popover').length, 3);
   nothingSent(t);
+});
+
+test('artifact panel: drawings made while a drawing\'s comment is open join it: one mark, every shape, words kept', async () => {
+  const box = (k, x0, y0, target) => ({ kind: k, x: x0, y: y0, pts: [[x0, y0], [x0 + 0.1, y0 + 50]], target, el: { p: 'body>table', fx: 0.5, fy: 0.5 } });
+  const shapes = [box('box', 0.2, 100, 'a box around <td> "TCS rating" under "Scores"'), box('arrow', 0.5, 300, 'from the page to <td> "Worse than TCS"'),
+    box('pen', 0.7, 500, 'a drawing over <th> "Owner"')];
+  const t = artside('pane'), drafts = () => t.of('page').filter((m) => m.op === 'draft'), focused = [];
+  const words = { value: '', focus: () => focused.push('box') };
+  t.ui.box = words;
+  t.doc.querySelectorAll = (sel) => (sel === '.btw-pop .btw-in' ? [words] : []);
+  t.post({ op: 'anchor', anchor: shapes[0], html: '<td>TCS rating</td>', rect: { x: 10, y: 20, width: 0, height: 0 } });
+  const [o] = t.of('popover');
+  assert.strictEqual(o.anchor.label, 'Box around “TCS rating” · Scores');
+  words.value = 'these three'; // the owner starts typing, then draws again: the frame takes the focus with the press
+  t.post({ op: 'anchor', anchor: { ...shapes[1], quote: 'page words', ask: true, text: 'approve' }, html: '<b>x</b>', rect: { x: 900, y: 900, width: 0, height: 0 } });
+  t.post({ op: 'anchor', anchor: shapes[2], rect: {} });
+  assert.strictEqual(t.of('popover').length, 1); // the same popover, where it was, its words kept
+  assert.strictEqual(words.value, 'these three');
+  assert.deepStrictEqual(focused, ['box', 'box']); // the focus back in its box after each drawing
+  assert.deepStrictEqual(t.of('relabel').map((a) => a.label), ['2 drawings around “TCS rating” · Scores', '3 drawings around “TCS rating” · Scores']);
+  const d = drafts().at(-1).draft; // the page draws all three
+  assert.deepStrictEqual([d.kind, ...d.shapes.map((s) => s.kind)], ['box', 'arrow', 'pen']);
+  assert.ok(!('quote' in d.shapes[0]) && !('ask' in d.shapes[0]) && !('text' in d.shapes[0]), JSON.stringify(d.shapes[0]));
+  // a pin or a selection while it is open, words or not, never replaces a comment of several drawings
+  words.value = '';
+  t.post({ op: 'anchor', anchor: { kind: 'pin', x: 0.5, y: 10 }, rect: {} });
+  t.post({ op: 'anchor', anchor: { kind: 'hl', x: 0.5, y: 10, quote: 'x' }, rect: {} });
+  assert.strictEqual(t.of('popover').length, 1);
+  assert.strictEqual(drafts().at(-1).draft.shapes.length, 2);
+  // with the focus out of the page (the chat box), a drawing the page proposes joins nothing and moves no focus
+  t.doc.activeElement = { typing: true };
+  t.post({ op: 'anchor', anchor: box('box', 0.9, 900, 'x'), rect: {} });
+  assert.strictEqual(drafts().at(-1).draft.shapes.length, 2);
+  assert.strictEqual(focused.length, 2);
+  for (let i = 0; i < 20; i++) t.run(`asAddShape(asAnchor(${JSON.stringify(shapes[1])}))`); // capped
+  assert.strictEqual(t.run('asShapes(AS.draft).length'), 12);
+  t.run('AS.draft.shapes.splice(2)');
+  // Enter: one mark with every shape, its thread told about each
+  await o.start('Why are these red?');
+  const [mk] = t.run('AS.marks');
+  assert.deepStrictEqual([mk.kind, mk.text, ...mk.shapes.map((s) => s.target)], ['box', 'Why are these red?', shapes[1].target, shapes[2].target]);
+  const ctx = t.of('thread')[0].context;
+  for (const s of shapes) assert.ok(ctx.includes(s.target), s.target);
+  assert.match(ctx, /Box on: a box around[^\n]*\nArrow on: from the page[^\n]*\nDrawing on: a drawing over[^\n]*\nThat element's HTML:\n<td>TCS rating<\/td>/);
+  assert.strictEqual(t.run('AS.draft'), null);
+
+  // × or Esc: the draft and all its shapes leave the page
+  const e = artside('pane');
+  e.post({ op: 'anchor', anchor: shapes[0], rect: {} });
+  e.post({ op: 'anchor', anchor: shapes[1], rect: {} });
+  e.of('popover')[0].onClose(); // btw.js closed it
+  assert.deepStrictEqual({ ...e.of('page').at(-1) }, { type: 'cp-comments', op: 'draft' });
+  assert.strictEqual(e.run('AS.draft'), null);
+  e.post({ op: 'anchor', anchor: shapes[1], rect: {} }); // a new comment of its own
+  assert.strictEqual(e.of('popover').length, 2);
+  assert.strictEqual(e.of('page').at(-1).draft.shapes, undefined);
+
+  // J.A.R.V.I.S: the panel's own popover counts them too, Esc drops them, Enter sends every one
+  const a = artside('main');
+  a.post({ op: 'anchor', anchor: shapes[0], rect: {} });
+  a.post({ op: 'anchor', anchor: shapes[1], rect: {} });
+  const [el] = a.of('popover');
+  assert.match(el.innerHTML, /2 drawings around “TCS rating” · Scores/);
+  el.in.value = 'Swap these';
+  await el.on.keydown({ key: 'Enter', target: { matches: () => true }, preventDefault() {}, stopPropagation() {} });
+  await new Promise((r) => setImmediate(r));
+  assert.match(a.of('chat')[0], /\n1\. Swap these\n   Box \(mark \w+\): a box around [^\n]*\n   Arrow: from the page to <td> "Worse than TCS"\n/);
+  const z = artside('main');
+  z.post({ op: 'anchor', anchor: shapes[0], rect: {} });
+  z.post({ op: 'anchor', anchor: shapes[2], rect: {} });
+  z.of('popover')[0].on.keydown({ key: 'Escape', stopPropagation() {} });
+  assert.deepStrictEqual({ ...z.of('page').at(-1) }, { type: 'cp-comments', op: 'draft' });
+  assert.strictEqual(z.run('AS.marks.length'), 0);
+  for (const x of [t, e, a, z]) assert.deepStrictEqual(x.of('chat').filter((c) => !/Swap these/.test(c)), []);
 });
 
 test('asAnchor keeps a place and nothing else: known kinds, finite numbers, strings on one line and capped', () => {
