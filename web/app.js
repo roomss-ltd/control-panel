@@ -186,12 +186,20 @@ async function recheck() {
   } catch { networkFailed(); }
 }
 
-// ---- updates: a page on an older build says so and offers a reload; it never reloads by itself (that would
-// cost you your place, a half-typed message, a scroll). The reload reopens the chat or terminal that was open.
+// ---- updates: a page on an older build reloads by itself as soon as nothing would be lost, so a shipped change shows
+// without the owner noticing a banner. The chat's draft is saved first (it lives in storage); any other box with words
+// in it, or a comment being written on an artefact, holds the reload (the banner shows meanwhile) until it is empty.
+// The reload reopens the chat or terminal that was open.
 function checkBuild(v) {
   if (!v) return;
   if (!S.build) { S.build = v; return; }
-  if (v !== S.build) $('#update').hidden = false;
+  if (v === S.build || S.reloading) return;
+  S.reloading = true;
+  $('#update').hidden = false;
+  const busy = () => (typeof AS !== 'undefined' && !!AS.draft) || !!document.querySelector('.btw-pop') ||
+    [...document.querySelectorAll('textarea, input:not([type]), input[type=text], input[type=search]')].some((e) => e.id !== 'dr-text' && e.value.trim());
+  const tick = () => { if (busy()) return setTimeout(tick, 3000); saveDraft(D.key, false); reloadNow(); };
+  setTimeout(tick, 1000);
 }
 function reloadNow() {
   try { sessionStorage.setItem('cp-reopen', JSON.stringify({ key: D.key, mode: D.mode })); } catch { /* no storage: the list comes back instead */ }

@@ -289,6 +289,13 @@ function asAnchor(a) {
   return out;
 }
 // asAt: a rect in the page's viewport (review.js's), as a DOMRect in the panel's: where a popover goes
+// asDock: where a drawing's new comment opens: the page's bottom right corner, not beside the drawing, so the page
+// stays clear for the next drawing of the same comment (they join it while it is open)
+const AS_DRAWN = ['pen', 'arrow', 'box'];
+function asDock() {
+  const o = asFrame()?.getBoundingClientRect();
+  return o ? new DOMRect(Math.max(o.left + 16, o.right - 460), o.bottom - 16, 0, 0) : null;
+}
 function asAt(r) {
   const o = asFrame()?.getBoundingClientRect(), n = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(-1e5, Math.min(1e5, v)) : 0);
   return o && r && typeof r === 'object' ? new DOMRect(o.left + n(r.x), o.top + n(r.y), Math.max(0, n(r.width)), Math.max(0, n(r.height))) : null;
@@ -325,7 +332,7 @@ function asCompose(raw, html, rect) {
   const a = asAnchor(raw);
   if (a && AS_INK.includes(a.kind) && AS_INK.includes(AS.draft?.kind) && asInFrame()) return asAddShape(a);
   if (!a || !asPageMay()) return asPost({ op: 'draft', draft: AS.draft }); // the page shows the draft being written, if any
-  const { ask, ...place } = a, m = { id: asNewId(), at: new Date().toISOString(), ...place }, at = asAt(rect);
+  const { ask, ...place } = a, m = { id: asNewId(), at: new Date().toISOString(), ...place }, at = AS_DRAWN.includes(a.kind) ? asDock() : asAt(rect);
   const h = typeof html === 'string' ? html.slice(0, 4000) : '', end = () => asDraftEnd(m.id), path = AS.path;
   AS.draft = m;
   if (!asBtw()) asPop({ draft: m, ask, at, onClose: end });
