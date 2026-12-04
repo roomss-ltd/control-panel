@@ -90,54 +90,67 @@ test('asLabel: a mark in words (quoted words, then the heading), never the eleme
   assert.ok(Date.now() - t0 < 200, `asLabel took ${Date.now() - t0} ms`);
 });
 
-test('btwEntries: one entry per owner message and per reply; plumbing tool calls left out; edits kept', () => {
+test('btwEntries: one entry per owner message and per reply; a reply keeps all its work, the model it ran on and its times', () => {
   const items = [
     { k: 'user', t: 100, text: 'Is $12 fair?' },
+    { k: 'model', t: 101, text: 'claude-sonnet-5-5', name: 'high' }, { k: 'think', t: 101, text: '', dur: 1 },
     { k: 'tool', t: 101, name: 'Read', id: 'r1', path: '/p.html' }, { k: 'result', t: 101, id: 'r1' },
-    { k: 'text', t: 102, text: 'Let me check.' }, { k: 'text', t: 110, text: 'Yes: `$12` sits mid-range.' },
+    { k: 'text', t: 102, text: 'Let me check.' }, { k: 'text', t: 110, text: 'Yes: `$12` sits mid-range.\n\n**Outcome:** explained the price.' },
     { k: 'user', t: 200, text: 'Make it $15' },
-    { k: 'tool', t: 201, name: 'Edit', id: 'e1', path: '/p.html', diff: '-$12\n+$15', add: 1, del: 1 },
-    { k: 'tool', t: 202, name: 'Edit', id: 'e2', path: '/q.html', diff: '-a\n+b', add: 1, del: 1 }, { k: 'result', t: 202, id: 'e2', err: true },
-    { k: 'text', t: 205, text: 'Changed it to $15.' },
+    { k: 'model', t: 201, text: 'claude-haiku-5-5' },
+    { k: 'tool', t: 201, name: 'Edit', id: 'e1', path: '/p.html', diff: '-$12\n+$15', add: 1, del: 1 }, { k: 'result', t: 202, id: 'e1' },
+    { k: 'text', t: 242, text: 'Changed it to $15.' },
   ];
   const e = B.btwEntries(items, '', 300);
-  assert.deepStrictEqual(e.map((x) => [x.who, x.t]), [['owner', 100], ['claude', 110], ['owner', 200], ['claude', 205]]);
-  assert.deepStrictEqual(e[1].parts, [{ k: 'text', text: 'Let me check.' }, { k: 'text', text: 'Yes: `$12` sits mid-range.' }]);
-  assert.deepStrictEqual(e[3].parts.map((p) => [p.k, p.path, p.refused]), [['edit', '/p.html', false], ['edit', '/q.html', true], ['text', undefined, undefined]]);
+  assert.deepStrictEqual(e.map((x) => [x.who, x.t, x.t0, x.model]), [['owner', 100, undefined, undefined], ['claude', 110, 100, 'claude-sonnet-5-5'],
+    ['owner', 200, undefined, undefined], ['claude', 242, 200, 'claude-haiku-5-5']]);
+  assert.deepStrictEqual(e[1].items.map((it) => it.k), ['think', 'tool', 'result', 'text', 'text']); // thinking and tool calls, as the main chat has them
+  assert.strictEqual(e[1].items.at(-1).text, 'Yes: `$12` sits mid-range.'); // its closing Outcome line hidden
+  assert.match(items[6].text, /Outcome/); // the thread's own items untouched
   // a message sent and not in the transcript yet shows once, as sending
   assert.deepStrictEqual(B.btwEntries(items, ' Thanks ', 300).at(-1), { who: 'owner', t: 300, text: 'Thanks', sending: true });
   assert.strictEqual(B.btwEntries(items, 'Make it $15', 300).length, 4);
-  assert.deepStrictEqual(B.btwEntries([{ k: 'tool', t: 1, name: 'Bash', id: 'b' }], '', 2), []); // a turn that has only run commands so far
-});
-
-test('btwEntries: a reply\'s edits to one file are one row, lines summed; its closing Outcome line is hidden', () => {
-  const ed = (id, path, add, del) => ({ k: 'tool', t: 2, name: 'Edit', id, path, diff: 'x', add, del });
-  const items = [{ k: 'user', t: 1, text: 'Make it £89' }, ed('a', '/p.html', 1, 1), ed('b', '/p.html', 3, 2), ed('c', '/q.html', 1, 0),
-    ed('d', '/p.html', 1, 1), { k: 'result', t: 2, id: 'd', err: true }, ed('e', '/p.html', 2, 4),
-    { k: 'text', t: 3, text: 'Changed £85 to £89 in the table.\n\n**Outcome:** changed the price to £89.' }];
-  const [, cl] = B.btwEntries(items, '', 4);
-  assert.deepStrictEqual(cl.parts.map((p) => [p.k, p.path, p.add, p.del, p.n, p.refused]), [
-    ['edit', '/p.html', 6, 7, 3, false], ['edit', '/q.html', 1, 0, undefined, false], ['edit', '/p.html', 1, 1, undefined, true],
-    ['text', undefined, undefined, undefined, undefined, undefined]]);
-  assert.strictEqual(cl.parts[3].text, 'Changed £85 to £89 in the table.');
-  assert.ok(B.btwEntryHTML(cl, { now: 4 }).includes('<b class="add">+6</b><b class="del">−7</b><i>· 3 edits</i>'));
+  // a turn that has only run a command so far is already a reply
+  assert.deepStrictEqual(B.btwEntries([{ k: 'tool', t: 1, name: 'Bash', id: 'b' }], '', 2), [{ who: 'claude', t0: 1, t: 1, model: '', items: [{ k: 'tool', t: 1, name: 'Bash', id: 'b' }] }]);
   assert.strictEqual(B.btwOutcome('Outcome: no change.'), 'no change.'); // a reply that is only the line keeps its words
   assert.strictEqual(B.btwOutcome('The outcome: keep it.'), 'The outcome: keep it.');
   assert.strictEqual(B.btwOutcome('Done.\nOutcome: renamed it\n'), 'Done.');
 });
 
-test('btwEntryHTML: avatar, name, time and the words, no bubbles; the owner\'s as typed, Claude\'s as markdown', () => {
+test('btwEntryHTML: avatar, name, time and the words; Claude with its model and how long it took, its reply drawn by work', () => {
   const md = (t) => `<p>${esc(t)}</p>`;
   const own = B.btwEntryHTML({ who: 'owner', t: 1000, text: 'Is <b>$12</b> fair?\nReally?' }, { me: 'AZ', now: 1130, mdf: md });
   assert.ok(own.includes('<span class="btw-av">AZ</span>') && own.includes('<b>You</b><time>2m</time>'));
   assert.ok(own.includes('<div class="btw-et">Is &lt;b&gt;$12&lt;/b&gt; fair?\nReally?</div>') && !own.includes('bubble') && !own.includes('<b>$12'));
-  const cl = B.btwEntryHTML({ who: 'claude', t: 1000, parts: [{ k: 'text', text: 'Yes <i>' }, { k: 'edit', path: '/r/page.html', add: 1, del: 2 }] }, { now: 1000 + 7200, mdf: md });
-  assert.ok(cl.includes('btw-av btw-cl') && cl.includes('<svg') && cl.includes('<b>Claude</b><time>2h</time>'));
-  assert.ok(cl.includes('<div class="btw-et md"><p>Yes &lt;i&gt;</p></div>') && cl.includes('<span>Edited</span><code>page.html</code><b class="add">+1</b><b class="del">−2</b>'));
-  const late = B.btwEntryHTML({ who: 'claude', t: 1, parts: [{ k: 'edit', path: '/a', add: 1, del: 0 }, { k: 'text', text: 'Done.' }] }, { now: 1, mdf: md });
-  assert.ok(late.indexOf('Done.') < late.indexOf('Edited')); // the edits sit under the words
-  assert.ok(B.btwEntryHTML({ who: 'claude', t: 1, parts: [{ k: 'edit', path: '/r/x.go', refused: true }] }, { now: 1 }).includes('Edit refused'));
+  const reply = { who: 'claude', t0: 958, t: 1000, model: 'claude-sonnet-5-5', items: [{ k: 'think', t: 990 }, { k: 'text', t: 1000, text: 'Yes <i>' }] };
+  const name = (id) => ({ 'claude-sonnet-5-5': 'Sonnet 5.5' })[id] || id;
+  const cl = B.btwEntryHTML(reply, { now: 1000 + 7200, mdf: md, name });
+  assert.ok(cl.includes('btw-av btw-cl') && cl.includes('<svg') && cl.includes('<b>Claude</b><span class="btw-m">Sonnet 5.5 · 42s</span><time>2h</time>'));
+  assert.ok(cl.includes('<div class="btw-et md"><p>Yes &lt;i&gt;</p></div>')); // no renderer (node): its texts
+  const drawn = B.btwEntryHTML(reply, { now: 1000, work: (e) => `<div class="chat">${e.items.length} items</div>` });
+  assert.ok(drawn.includes('<div class="chat">2 items</div>') && !drawn.includes('btw-et'));
+  const live = B.btwEntryHTML({ ...reply, live: true, model: '<b>x' }, { now: 1000 }); // under way: no time taken yet; the model's name escaped
+  assert.ok(live.includes('btw-e claude btw-on') && live.includes('<span class="btw-m">&lt;b&gt;x</span>') && !live.includes('42s'));
   assert.ok(B.btwEntryHTML({ who: 'owner', t: 1, text: 'hi', sending: true }, { now: 1 }).includes('btw-e owner sending'));
+});
+
+test('btwDoing and btwStreamed: the live row says what the turn is doing, and shows its text until the transcript has it', () => {
+  const its = [{ k: 'tool', id: 'b1', name: 'Bash' }];
+  assert.strictEqual(B.btwDoing(null, [], 'Pondering'), 'Starting');
+  assert.strictEqual(B.btwDoing({ doing: 'think', size: 1234 }, [], 'P'), 'Thinking · 1,234 tokens');
+  assert.strictEqual(B.btwDoing({ doing: 'think' }, [], 'P'), 'Thinking');
+  assert.strictEqual(B.btwDoing({ doing: 'tool', tool: 'Bash', size: 10491 }, [], 'P'), 'Writing a command · 10,491 characters');
+  assert.strictEqual(B.btwDoing({ doing: 'tool', tool: 'Write', size: 3 }, [], 'P'), 'Writing a file · 3 characters');
+  assert.strictEqual(B.btwDoing({ doing: 'tool', tool: 'MultiEdit' }, [], 'P'), 'Writing an edit');
+  assert.strictEqual(B.btwDoing({ doing: 'tool', tool: 'mcp__vm__browse' }, [], 'P'), 'Calling browse');
+  assert.strictEqual(B.btwDoing({ doing: 'text' }, [], 'P'), 'Writing the reply');
+  assert.strictEqual(B.btwDoing({}, its, 'Pondering'), 'Running Bash'); // between blocks: the tool whose result hasn't come
+  assert.strictEqual(B.btwDoing({}, [...its, { k: 'result', id: 'b1' }], 'Pondering'), 'Pondering'); // waiting on the model
+  const live = { text: 'Merged the tables.\nOutcome: merged them' };
+  assert.strictEqual(B.btwStreamed(live, []), 'Merged the tables.'); // its Outcome line hidden as it streams
+  assert.strictEqual(B.btwStreamed(live, [{ k: 'text', text: 'Merged the tables.' }]), ''); // the transcript has it: drawn once
+  assert.strictEqual(B.btwStreamed({ text: '  ' }, []), '');
+  assert.strictEqual(B.btwStreamed(null, []), '');
 });
 
 test('btwAgo, btwInitials, btwCount', () => {

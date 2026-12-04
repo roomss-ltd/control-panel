@@ -3,8 +3,10 @@
 // (lines of code, a mark on a page, a quote) runs in a fork of the pane's Claude session; its replies come back here,
 // in a popover beside what it is about, so a side conversation never touches the main chat. The popover reads as a
 // Figma comment thread: the anchor and Resolve / ⋯ / close on top, then the entries (avatar, name, time, words; no
-// bubbles), "Claude is replying" while a turn runs, and a Reply box at the foot. On a phone it is a bottom
-// sheet. Publishes window.BTW = { open, close, place, relabel, keep, start, list, count, unread, me, ago }:
+// bubbles; Claude's reply drawn as the main chat draws a turn, thinking and tool calls folded under it), the turn
+// under way live as it streams (what it is doing, a timer, the text so far), and a Reply box at the foot with the
+// model picker and Stop. On a phone it is a bottom sheet. Publishes window.BTW = { open, close, place, relabel, keep,
+// start, list, count, unread, me, ago }:
 //   BTW.open({id | thread, anchor, context, ctx, at, below, beside, onChange, start, text, pending, onClose})
 //                                             the popover at a DOMRect: a thread's conversation, or (no id) a new
 //                                             comment on anchor, which Enter starts with context (for the model only);
@@ -37,7 +39,8 @@
 // A link to a thread (⋯ → Copy link) is the panel's address with #btw=<id>: it opens the thread's chat and popover.
 // Any popover drawn as this one (.btw-pop, artside.js's too) moves by dragging its header row, not its buttons, and
 // then stays where the owner put it until it closes (keep); on a phone it is a sheet and stays one.
-// The pure helpers (btwEntries, btwEntryHTML, btwAgo, btwInitials, btwCount, btwClamp) are exported for node --test.
+// The pure helpers (btwEntries, btwEntryHTML, btwDoing, btwStreamed, btwAgo, btwInitials, btwCount, btwClamp) are
+// exported for node --test.
 {
   const icn = (n) => (typeof ic === 'function' ? ic(n) : '');
   const tl = (p) => (typeof tilde === 'function' ? tilde(p) : p);
@@ -76,57 +79,81 @@
     return rest || m[2];
   };
 
-  // btwEntries turns a thread's chat items into its entries: each owner message is one; everything Claude wrote between
-  // two of them is one reply (its texts, and the edits it made, one row per file with their lines summed; a refused
-  // edit is its own row). Tool calls that change nothing (reads, searches, commands) are the thread's plumbing and are
-  // left out. pending: the owner's message sent but not in the transcript yet.
+  // btwEntries turns a thread's chat items into its entries: each owner message is one; everything Claude did between
+  // two of them is one reply ({items, model, t0, t}: its transcript items, what it ran on, when the message it answers
+  // came and when it was last written to), its closing Outcome line hidden. pending: the owner's message sent but not
+  // in the transcript yet.
   function btwEntries(items, pending, now) {
-    const out = [], refused = new Set((items || []).filter((it) => it.k === 'result' && it.err).map((it) => it.id));
-    let cl = null;
+    const out = [];
+    let cl = null, model = '';
     for (const it of items || []) {
       if (it.k === 'user') { cl = null; out.push({ who: 'owner', t: it.t || 0, text: it.text || '' }); continue; }
-      const part = it.k === 'text' && it.text ? { k: 'text', text: it.text }
-        : it.k === 'tool' && it.diff ? { k: 'edit', path: it.path || '', add: it.add || 0, del: it.del || 0, refused: refused.has(it.id) } : null;
-      if (!part) continue;
-      if (!cl) out.push((cl = { who: 'claude', t: it.t || 0, parts: [] }));
-      const same = part.k === 'edit' && !part.refused && cl.parts.find((p) => p.k === 'edit' && !p.refused && p.path === part.path);
-      if (same) { same.add += part.add; same.del += part.del; same.n = (same.n || 1) + 1; } else cl.parts.push(part);
-      cl.t = it.t || cl.t; // a reply's time is when it was last written to
+      if (it.k === 'model') { model = it.text || model; if (cl) cl.model = model; continue; } // its first request names it
+      if (it.k === 'queue') continue;
+      if (!cl) out.push((cl = { who: 'claude', t0: out.at(-1)?.t || it.t || 0, t: it.t || 0, model, items: [] }));
+      cl.items.push(it);
+      cl.t = it.t || cl.t;
     }
     for (const e of out) {
-      const last = e.parts?.findLast((p) => p.k === 'text');
-      if (last) last.text = btwOutcome(last.text);
+      const i = e.items ? e.items.findLastIndex((x) => x.k === 'text') : -1;
+      if (i >= 0) e.items[i] = { ...e.items[i], text: btwOutcome(e.items[i].text) };
     }
     const p = String(pending || '').trim();
     if (p && !out.some((e) => e.who === 'owner' && e.text.trim() === p)) out.push({ who: 'owner', t: now, text: p, sending: true });
     return out;
   }
 
-  // btwEntryHTML draws one entry: avatar, name, time, then the words (the owner's as typed, Claude's as markdown, mdf;
-  // the files a reply edited under its words, like attachments)
-  function btwEntryHTML(e, { me = 'Y', now = 0, mdf = (t) => esc(t) } = {}) {
-    const head = (name) => `<div class="btw-eh"><b>${name}</b><time>${btwAgo(e.t, now)}</time></div>`;
+  // btwDur: how long a reply took ("42s", "3m 5s"), as the main chat writes a time
+  const btwDur = (s) => (typeof fmtDur === 'function' ? fmtDur(s) : `${Math.round(s)}s`);
+
+  // btwEntryHTML draws one entry: avatar, name, time, then the words: the owner's as typed; Claude's reply as work(e)
+  // draws it (the page: the main chat's renderer), else its texts as markdown (mdf). Claude's name carries the model
+  // it ran on (name(id): its name) and, once done, how long it took.
+  function btwEntryHTML(e, { me = 'Y', now = 0, mdf = (t) => esc(t), work = null, name = (m) => m } = {}) {
+    const head = (who, meta = '') => `<div class="btw-eh"><b>${who}</b>${meta ? `<span class="btw-m">${esc(meta)}</span>` : ''}<time>${btwAgo(e.t, now)}</time></div>`;
     if (e.who === 'owner') {
       return `<div class="btw-e owner${e.sending ? ' sending' : ''}"><span class="btw-av">${esc(me)}</span><div class="btw-eb">${head('You')}` +
         `<div class="btw-et">${esc(e.text)}</div></div></div>`;
     }
-    const body = [...e.parts.filter((p) => p.k === 'text'), ...e.parts.filter((p) => p.k !== 'text')].map((p) => {
-      if (p.k === 'text') return `<div class="btw-et md">${mdf(p.text)}</div>`;
-      const name = esc(String(p.path).split('/').pop() || p.path);
-      return p.refused ? `<div class="btw-ed bad" title="${esc(p.path)}">${icn('pen')}<span>Edit refused</span><code>${name}</code></div>`
-        : `<div class="btw-ed" title="${esc(p.path)}">${icn('pen')}<span>Edited</span><code>${name}</code><b class="add">+${p.add}</b><b class="del">−${p.del}</b>${p.n > 1 ? `<i>· ${p.n} edits</i>` : ''}</div>`;
-    }).join('');
-    return `<div class="btw-e claude"><span class="btw-av btw-cl">${CLAUDE}</span><div class="btw-eb">${head('Claude')}${body}</div></div>`;
+    const meta = [e.model && name(e.model), !e.live && e.t > e.t0 && btwDur(e.t - e.t0)].filter(Boolean).join(' · ');
+    const body = work ? work(e) : e.items.filter((it) => it.k === 'text').map((it) => `<div class="btw-et md">${mdf(it.text)}</div>`).join('');
+    return `<div class="btw-e claude${e.live ? ' btw-on' : ''}"><span class="btw-av btw-cl">${CLAUDE}</span><div class="btw-eb">${head('Claude', meta)}${body}</div></div>`;
+  }
+
+  // btwDoing says what the turn under way is doing, from its live row (btw.go's btwLive) and its reply's items so far:
+  // the block being written (thinking, a command, an edit, the reply), else the tool that runs, else verb (waiting on
+  // the model)
+  function btwDoing(live, items, verb) {
+    if (!live) return 'Starting';
+    const n = (x) => Number(x).toLocaleString('en-US');
+    if (live.doing === 'think') return live.size ? `Thinking · ${n(live.size)} tokens` : 'Thinking';
+    if (live.doing === 'text') return 'Writing the reply';
+    if (live.doing === 'tool') {
+      const t = String(live.tool || '');
+      const what = /^(Bash|BashOutput|Monitor)$/.test(t) ? 'Writing a command' : /^(Edit|MultiEdit|NotebookEdit)$/.test(t) ? 'Writing an edit'
+        : t === 'Write' ? 'Writing a file' : `Calling ${t.replace(/^mcp__[^_]+__/, '') || 'a tool'}`;
+      return what + (live.size ? ` · ${n(live.size)} characters` : '');
+    }
+    const done = new Set((items || []).filter((it) => it.k === 'result').map((it) => it.id));
+    const tool = (items || []).findLast((it) => it.k === 'tool');
+    return tool && !done.has(tool.id) ? `Running ${tool.name}` : verb;
+  }
+
+  // btwStreamed: the text the turn is writing (its live row's), without its closing Outcome line, until the transcript
+  // has it among items ('' then)
+  function btwStreamed(live, items) {
+    const s = btwOutcome(String(live?.text || '').trim()), head = s.slice(0, 200);
+    return s && !(items || []).some((it) => it.k === 'text' && String(it.text).slice(0, 200) === head) ? s : '';
   }
 
   // btwClamp: a popover's top-left corner (x, y) for its size (w, h), kept m px inside a vw x vh view; its header is
   // never above the view's top, so it can always be grabbed again
   const btwClamp = (x, y, w, h, vw, vh, m = 8) => [Math.round(Math.min(Math.max(m, x), vw - w - m)), Math.round(Math.max(m, Math.min(y, vh - h - m)))];
 
-  if (typeof module === 'object' && module.exports) module.exports = { btwEntries, btwEntryHTML, btwAgo, btwInitials, btwCount, btwOutcome, btwClamp };
+  if (typeof module === 'object' && module.exports) module.exports = { btwEntries, btwEntryHTML, btwDoing, btwStreamed, btwAgo, btwInitials, btwCount, btwOutcome, btwClamp };
 
   if (typeof window === 'object') {
-    let P = null; // the open popover: { el, id, thread, items, anchor, context, ctx, at, below, beside, onChange, start, onClose, pending, err, note, sig, dkey, busy, loaded, timer, tick }
+    let P = null; // the open popover: { el, id, thread, items, v, live, liveSig, entries, anchor, context, ctx, at, below, beside, onChange, start, onClose, pending, err, note, dkey, busy, loaded, timer, tick }
     let me = '', meP = null; // the owner's initials, from /api/me (asked once; again after a failure)
     const whoami = () => (meP ||= api('/api/me').then((r) => (me = btwInitials(r.email))).catch(() => { meP = null; return me || 'Y'; }));
 
@@ -152,6 +179,24 @@
       const read = seen(t);
       if (t && (read || !was || was.state !== t.state || was.turns !== t.turns)) try { p.onChange?.(t); } catch { /* the opener's problem */ }
     }
+
+    // the model and effort the owner picked for threads, from the main chat's lists (app.js MODELS and EFFORTS; btw.go
+    // refuses any other), kept in this browser. Until they pick: Sonnet 5.5, at Claude Code's default effort. A side
+    // thread is a scoped question or change; on the pane's own Fable a comment took 180 s (docs/btw.md).
+    const PICK = 'btwModel', DEF = 'claude-sonnet-5-5';
+    let picked = null; // this page's pick, when localStorage can't keep it
+    function pick() {
+      let p = picked;
+      if (!p) try { p = JSON.parse(localStorage.getItem(PICK) || 'null'); } catch { /* a bad value: the default */ }
+      const ok = (list, v) => typeof list === 'object' && list.some((x) => (Array.isArray(x) ? x[0] : x) === v);
+      return { model: ok(typeof MODELS === 'object' ? MODELS : null, p?.model) ? p.model : DEF,
+        effort: ok(typeof EFFORTS === 'object' ? EFFORTS : null, p?.effort) ? p.effort : '' };
+    }
+    function setPick(p) {
+      picked = p;
+      try { localStorage.setItem(PICK, JSON.stringify(p)); } catch { /* private mode: this page keeps it */ }
+    }
+    const mname = (id) => (typeof modelName === 'function' ? modelName(id) : id);
 
     // a client id per POST (btw.go's btwIDRe): a retried request is then done once
     const cid = () => Math.random().toString(36).slice(2, 12) + Date.now().toString(36);
@@ -195,7 +240,7 @@
 
     async function start(anchor, text, ctx, context) {
       ctx = { ...drawerCtx(), ...ctx };
-      return (await post('/api/btw', { key: ctx.key, session: ctx.session, pane: ctx.pane, anchor, text, ...(context ? { context } : {}) })).thread;
+      return (await post('/api/btw', { key: ctx.key, session: ctx.session, pane: ctx.pane, anchor, text, ...pick(), ...(context ? { context } : {}) })).thread;
     }
 
     async function list(path) {
@@ -214,33 +259,101 @@
       const t = P.thread, s = P.el.querySelector('.btw-status');
       let html = '';
       if (P.err) html = `<span class="bad">${esc(P.err)}</span>`;
-      else if (t?.state === 'failed') html = `<span class="bad">Claude couldn’t reply: ${esc(t.error || 'unknown error')}</span><button class="btn btw-retry" type="button">Retry</button>`;
+      else if (t?.state === 'failed') html = `<span class="bad">${t.error === 'stopped by the owner' ? 'You stopped Claude. Retry carries on from where it was.' : `Claude couldn’t reply: ${esc(t.error || 'unknown error')}`}</span><button class="btn btw-retry" type="button">Retry</button>`;
       else if (P.note) html = `<span>${esc(P.note)}</span>`;
       else if (t?.state === 'resolved') html = `<span>${icn('check-circle')}Resolved. A reply reopens it.</span>`;
-      s.innerHTML = html;
+      if (s.dataset.h !== html) { s.innerHTML = html; s.dataset.h = html; } // a poll never swaps Retry from under the pointer
       s.hidden = !html;
     }
 
+    // work draws a reply as the main chat draws a turn (app.js chatHTML: thinking, tool calls with what they touched,
+    // folded under one line once it is done, the text and the files it changed); the reply under way also gets the text
+    // it is writing and the live row: what it is doing and for how long (chatHTML's own live row is hidden, btw.css)
+    function work(e) {
+      const its = e.items;
+      const h = its.length && typeof chatHTML === 'function'
+        ? chatHTML({ state: e.live ? 'working' : 'idle' }, { key: 'btw:' + P.id, items: its, before: 0, seen: 0 }).split(CHUNK).join('')
+        : its.filter((it) => it.k === 'text').map((it) => `<div class="btw-et md">${mdHTML(it.text)}</div>`).join('');
+      if (!e.live) return h;
+      const s = btwStreamed(P.live, its), since = (P.live?.since || P.thread?.updated || Date.now()) / 1000;
+      const seed = typeof seedOf === 'function' ? seedOf(P.id + since) : 0, verb = typeof VERBS === 'object' ? VERBS[seed % VERBS.length] : 'Working';
+      return h + (s ? `<div class="msg-a btw-stream"><div class="md">${mdHTML(s)}</div></div>` : '') +
+        `<div class="live btw-live" role="status">${typeof ORBS === 'object' ? ORBS[(seed >>> 8) % ORBS.length] : ''}` +
+        `<span class="t-shimmer" data-text="${esc(btwDoing(P.live, its, verb))}…">${esc(btwDoing(P.live, its, verb))}…</span>` +
+        `<span class="live-t" data-since="${since}">${clock(since)}</span></div>`;
+    }
+    const clock = (since) => (typeof elapsed === 'function' ? elapsed(since) : '');
+
+    // the entries, each in its own element: one whose HTML is what it was is kept as it is (a reply streaming in
+    // redraws itself only; open folds, a selection and the replies above it stay)
     function paintConv() {
       const conv = P.el.querySelector('.btw-conv');
       const atEnd = conv.scrollHeight - conv.scrollTop - conv.clientHeight < 40;
       const now = Date.now() / 1000;
-      let html = btwEntries(P.items, P.pending, now).map((e) => btwEntryHTML(e, { me: me || 'Y', now, mdf: mdHTML })).join('');
-      if (running()) html += `<div class="btw-typing" role="status"><span class="btw-av btw-cl">${CLAUDE}</span><span>Claude is replying…</span><span class="ld-dots" aria-hidden="true"><i></i><i></i><i></i></span></div>`;
-      else if (P.id && !P.loaded) html = '<div class="btw-wait">Loading the thread…</div>';
-      conv.innerHTML = html;
-      conv.hidden = !html;
-      window.CPC?.enhance?.(conv, { chat: 'claude', ...P.ctx });
+      const es = btwEntries(P.items, P.pending, now);
+      if (running()) { // the reply under way, from before its first word
+        if (es.at(-1)?.who === 'claude') es.at(-1).live = true;
+        else es.push({ who: 'claude', t: now, t0: now, model: P.live?.model || P.thread?.model || pick().model, items: [], live: true });
+      }
+      P.entries = es;
+      let parts = es.map((e, i) => `<div class="btw-x" data-e="${i}">${btwEntryHTML(e, { me: me || 'Y', now, mdf: mdHTML, work, name: mname })}</div>`);
+      if (!parts.length && P.id && !P.loaded) parts = ['<div class="btw-wait">Loading the thread…</div>'];
+      const old = [...conv.children];
+      parts.forEach((h, i) => {
+        if (old[i]?.btwHTML === h) return;
+        const t = document.createElement('template');
+        t.innerHTML = h;
+        const n = t.content.firstElementChild;
+        n.btwHTML = h;
+        if (old[i]) old[i].replaceWith(n); else conv.append(n);
+        window.CPC?.enhance?.(n, { chat: 'claude', ...P.ctx });
+      });
+      for (const n of old.slice(parts.length)) n.remove();
+      conv.hidden = !parts.length;
       if (atEnd) conv.scrollTop = conv.scrollHeight;
       paintSend();
     }
 
-    // the send arrow: live when there is something to send and Claude is not replying (the box stays typable)
+    // the send arrow: live when there is something to send and Claude is not replying (the box stays typable); while
+    // a turn runs it is Stop, as the main chat's is
     function paintSend() {
       const box = P.el.querySelector('.btw-in'), b = P.el.querySelector('.btw-send');
       if (!box || !b) return;
-      b.disabled = running() || !box.value.trim();
+      const stop = !!P.id && !P.busy && P.thread?.state === 'running';
+      if (b.dataset.stop !== String(stop)) {
+        b.dataset.stop = String(stop);
+        b.innerHTML = icn(stop ? 'stop-f' : 'arrow-up');
+        b.classList.toggle('stop', stop);
+        b.title = stop ? 'Stop Claude' : 'Send (Enter)';
+        b.setAttribute('aria-label', stop ? 'Stop' : 'Send');
+      }
+      b.disabled = !stop && (running() || !box.value.trim());
       P.el.querySelector('.btw-comp').classList.toggle('wait', running());
+    }
+
+    // the model pill: the picked model's name and its effort as the main chat's five bars
+    function pillHTML() {
+      const s = pick(), lvl = (typeof EFFORTS === 'object' ? EFFORTS : []).indexOf(s.effort || 'high');
+      return `<span class="btw-mpt">${esc(mname(s.model))}</span><span class="pbars" aria-hidden="true">${[0, 1, 2, 3, 4].map((i) => `<i${i <= lvl ? ' class="on"' : ''}></i>`).join('')}</span>`;
+    }
+    // the model menu: the main chat's (its four models, then the effort slider), for this thread's next turns
+    function models(open) {
+      const box = P?.el.querySelector('.btw-models'), btn = P?.el.querySelector('.btw-mp');
+      if (!box) return;
+      box.hidden = !open;
+      btn.setAttribute('aria-expanded', String(open));
+      if (!open) return;
+      const s = pick();
+      box.innerHTML = `<div class="mp-list">${(typeof MODELS === 'object' ? MODELS : []).map(([id, name, d]) =>
+        `<button type="button" class="mp-o${s.model === id ? ' on' : ''}" data-btwmodel="${esc(id)}" title="${esc(d)}"><span>${esc(name)}</span>${s.model === id ? icn('check') : ''}</button>`).join('')}</div>` +
+        '<div class="mp-eff"><div class="mp-eh"><span class="mp-l">Effort</span><span class="mp-v"></span></div><div class="eff"></div></div>' +
+        '<div class="mp-n">For this thread’s next reply</div>';
+      if (typeof effSlider !== 'function') return;
+      effSlider(box.querySelector('.eff'), {
+        efforts: EFFORTS,
+        show: (lv) => { box.querySelector('.mp-v').textContent = EFF_NAMES[lv] || lv; },
+        commit: (lv) => { setPick({ ...pick(), effort: lv }); btn.innerHTML = pillHTML(); },
+      }).set(s.effort || 'high', mname(s.model));
     }
 
     function paint() {
@@ -258,7 +371,9 @@
         `<div class="btw-conv"></div><div class="btw-status" hidden></div>` +
         `<div class="btw-comp"><span class="btw-av">${esc(me || 'Y')}</span><div class="btw-field">` +
         `<textarea class="btw-in" rows="1" aria-label="${live ? 'Reply' : 'Comment'}" placeholder="${live ? 'Reply' : 'Add a comment'}"></textarea>` +
-        `<button class="btw-send" type="button" title="Send (Enter)" aria-label="Send">${icn('arrow-up')}</button></div></div>`;
+        `<button class="mpill btw-mp" type="button" title="Model and effort for this thread" aria-haspopup="true" aria-expanded="false">${pillHTML()}</button>` +
+        `<button class="btw-send" type="button" title="Send (Enter)" aria-label="Send">${icn('arrow-up')}</button></div>` +
+        '<div class="cmds models btw-models" hidden></div></div>';
       const nb = P.el.querySelector('.btw-in'); // a repaint keeps what was being typed
       nb.value = draft;
       grow(nb);
@@ -328,32 +443,35 @@
     });
     addEventListener('resize', () => document.querySelectorAll('.btw-pop').forEach(keep));
 
-    // poll reads the thread: every 1.5 s while a turn runs (its reply comes in as the transcript grows), every 10 s
-    // otherwise, only while the popover is open
+    // poll reads the thread: every 0.7 s while a turn runs (its live row, and its reply as the transcript grows), every
+    // 10 s otherwise, only while the popover is open. It sends the transcript's version it has (v): the items come
+    // again only when the fork changed.
     async function poll() {
       const p = P;
       if (!p?.id) return;
       clearTimeout(p.timer);
       if (!document.hidden) {
         try {
-          const r = await api('/api/btw?id=' + encodeURIComponent(p.id));
+          const r = await api(`/api/btw?id=${encodeURIComponent(p.id)}${p.v ? '&v=' + encodeURIComponent(p.v) : ''}`);
           if (P !== p) return;
           if (r.status === 200) {
-            const sig = JSON.stringify(r.items), was = p.thread?.state, first = !p.loaded;
+            const was = p.thread?.state, first = !p.loaded, live = JSON.stringify(r.live || null);
             got(p, r.thread);
             p.anchor ||= r.thread.anchor; // opened by id: the header learns what the thread is about
             p.err = '';
             p.loaded = true;
             if (r.thread.state !== 'running') p.pending = '';
-            const grew = sig !== p.sig;
-            if (grew) { p.items = r.items || []; p.sig = sig; }
+            const grew = !!r.items || live !== p.liveSig;
+            if (r.items) { p.items = r.items; p.v = r.v; }
+            p.live = r.live || null;
+            p.liveSig = live;
             if (first || was !== r.thread.state) paint(); // its header and buttons follow the state
             else if (grew) { paintConv(); place(); }
           } else if (r.status === 404) { p.err = 'This thread was deleted.'; p.loaded = true; paintConv(); } else p.err = r.error || `HTTP ${r.status}`;
         } catch { /* offline: the next tick tries again */ }
         paintStatus();
       }
-      p.timer = setTimeout(poll, p.thread?.state === 'running' ? 1500 : 10000);
+      p.timer = setTimeout(poll, p.thread?.state === 'running' ? 700 : 10000);
     }
 
     async function send(text) {
@@ -364,7 +482,7 @@
       paintConv();
       paintStatus();
       try {
-        if (p.id) got(p, (await post('/api/btw/reply', { id: p.id, text })).thread);
+        if (p.id) got(p, (await post('/api/btw/reply', { id: p.id, text, ...pick() })).thread);
         else { got(p, await (p.start ? p.start(text) : start(p.anchor, text, p.ctx, p.context))); p.id = p.thread.id; p.loaded = true; }
       } catch (e) {
         p.err = e.message;
@@ -376,6 +494,12 @@
       if (P !== p) return;
       paint();
       poll();
+    }
+
+    // halt stops the turn under way (Stop): it ends failed, with Retry
+    async function halt() {
+      const p = P;
+      if (p?.id && (await act('/api/btw/stop', { id: p.id })) && P === p) poll();
     }
 
     async function act(path, body) {
@@ -445,25 +569,51 @@
       const dkey = typeof D === 'object' ? D.key : null;
       const base = !ctx?.key || ctx.key === dkey ? drawerCtx() : {}; // another pane's ctx never borrows the drawer's send
       P = { el, id: id || thread?.id || '', thread: thread || null, items: [], anchor: anchor || thread?.anchor || null, context: context || '',
-        ctx: { ...base, ...ctx }, at, below, beside, onChange, start, onClose, pending: String(pending || ''), err: '', note: '', sig: '', dkey, loaded: false };
+        ctx: { ...base, ...ctx }, at, below, beside, onChange, start, onClose, pending: String(pending || ''), err: '', note: '', v: '', live: null, liveSig: 'null', entries: [], dkey, loaded: false };
       let n = 0;
-      P.tick = setInterval(() => { if (gone()) close(); else if (++n % 30 === 0) paintConv(); }, 1000); // the times move on
+      P.tick = setInterval(() => { // the live row's timer runs; the times move on
+        if (gone()) return close();
+        for (const t of el.querySelectorAll('.live-t[data-since]')) t.textContent = clock(+t.dataset.since);
+        if (++n % 150 === 0) paintConv();
+      }, 200);
       el.addEventListener('click', async (e) => {
         const b = e.target.closest('button');
         if (!P) return;
         if (!b || !b.closest('.btw-menu, .btw-more')) menu(false);
+        if (!e.target.closest('.btw-models, .btw-mp')) models(false);
+        const of = e.target.closest('[data-openfile]'); // the reply's work, as in the main chat: a file opens in its viewer
+        if (of && typeof openFile === 'function') { e.preventDefault(); return openFile(of.dataset.openfile); }
         if (!b) return;
+        const its = P.entries?.[+b.closest('.btw-x')?.dataset.e]?.items || [];
+        if (b.dataset.copyi !== undefined) return copy(its[+b.dataset.copyi]?.text || '', b);
+        if (b.dataset.copyid) return copy(its.find((it) => it.k === 'result' && it.id === b.dataset.copyid)?.text || '', b);
+        if (b.classList.contains('cb-copy')) return copy(b.closest('.cb')?.querySelector('code')?.textContent || '', b);
+        if (b.dataset.quotei !== undefined) { // into the Reply box, as a quote
+          const box = P.el.querySelector('.btw-in');
+          box.value = String(its[+b.dataset.quotei]?.text || '').split('\n').map((l) => '> ' + l).join('\n') + '\n\n' + box.value;
+          grow(box); paintSend(); box.focus();
+          return;
+        }
+        if (b.dataset.btwmodel) {
+          setPick({ ...pick(), model: b.dataset.btwmodel });
+          P.el.querySelector('.btw-mp').innerHTML = pillHTML();
+          return models(true);
+        }
+        if (b.classList.contains('btw-mp')) return models(P.el.querySelector('.btw-models').hidden);
         if (b.classList.contains('btw-x')) close();
         else if (b.classList.contains('btw-more')) menu(P.el.querySelector('.btw-menu').hidden);
         else if (b.dataset.m) onMenu(b.dataset.m, b);
         else if (b.classList.contains('btw-resolve')) { const t = await act('/api/btw/resolve', { id: P.id }); if (t && P) { got(P, t); close(); } }
-        else if (b.classList.contains('btw-retry')) { const t = await act('/api/btw/reply', { id: P.id, retry: true }); if (t && P) { got(P, t); paintConv(); paintStatus(); poll(); } }
-        else if (b.classList.contains('btw-send')) submit(P.el.querySelector('.btw-in'));
+        else if (b.classList.contains('btw-retry')) { const t = await act('/api/btw/reply', { id: P.id, retry: true, ...pick() }); if (t && P) { got(P, t); paint(); poll(); } }
+        else if (b.classList.contains('btw-send')) { if (b.classList.contains('stop')) halt(); else submit(P.el.querySelector('.btw-in')); }
       });
+      // a fold opened in a reply stays open as the reply is drawn again (the main chat keeps them in D.openTools too)
+      el.addEventListener('toggle', (e) => { const id = e.target.dataset?.id; if (id && typeof D === 'object') e.target.open ? D.openTools.add(id) : D.openTools.delete(id); }, true);
       el.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
           e.stopPropagation();
-          if (!P.el.querySelector('.btw-menu').hidden) { menu(false); P.el.querySelector('.btw-more').focus(); } else close();
+          if (!P.el.querySelector('.btw-menu').hidden) { menu(false); P.el.querySelector('.btw-more').focus(); }
+          else if (!P.el.querySelector('.btw-models').hidden) { models(false); P.el.querySelector('.btw-mp').focus(); } else close();
           return;
         }
         if (e.target.matches('.btw-in') && e.key === 'Enter' && !e.shiftKey && !e.isComposing) {

@@ -1,6 +1,7 @@
 /* btw.css: the side-thread popover (btw.js), a Figma-style comment thread anchored beside what it is about: a header
-   (the anchor, Resolve, ⋯, close; drag it to move the popover), the entries (avatar, name, time, words; no bubbles),
-   the typing row, and a Reply box three lines tall that grows to eight. On a phone it is a bottom sheet. */
+   (the anchor, Resolve, ⋯, close; drag it to move the popover), the entries (avatar, name, time, words; no bubbles;
+   Claude's work drawn by the main chat's renderer, sized down here), the live row of the turn under way, and a Reply
+   box three lines tall that grows to eight, with the model pill and Send / Stop. On a phone it is a bottom sheet. */
 .btw-pop {
   position: fixed; z-index: 70; width: min(27.5rem, calc(100vw - 1rem)); max-height: min(36rem, calc(100dvh - 1rem));
   display: flex; flex-direction: column; border-radius: 0.75rem; border: 1px solid var(--border); background: var(--surface); box-shadow: var(--raised);
@@ -37,19 +38,25 @@ body.btw-drag iframe { pointer-events: none; }
 .btw-eh { display: flex; align-items: baseline; gap: 0.5rem; line-height: 1.5rem; }
 .btw-eh b { font-size: 0.8125rem; font-weight: 600; }
 .btw-eh time { color: var(--faint); font-size: 0.75rem; }
+.btw-eh .btw-m { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: 0.75rem; }
 .btw-et { font-size: 0.8125rem; line-height: 1.5; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .btw-et.md { white-space: normal; }
 .btw-et + .btw-et { margin-top: 0.375rem; }
 .btw-et.md code { font-size: 0.75rem; }
 .btw-et.md pre { max-width: 100%; overflow-x: auto; }
-.btw-ed { display: flex; align-items: center; gap: 0.375rem; min-width: 0; margin-top: 0.375rem; color: var(--faint); font-size: 0.75rem; }
-.btw-ed .i { flex: none; width: 0.875rem; height: 0.875rem; }
-.btw-ed code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 0.7188rem "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
-.btw-ed b { font-weight: 550; font-size: 0.7188rem; }
-.btw-ed i { font-style: normal; white-space: nowrap; }
-.btw-ed .add { color: var(--ok); }
-.btw-ed .del, .btw-ed.bad { color: var(--bad); }
-.btw-typing { display: flex; align-items: center; gap: 0.625rem; padding: 0.375rem 0.875rem 0.75rem; color: var(--muted); font-size: 0.8125rem; }
+/* a reply: the main chat's turn (app.js chatHTML), at the popover's size; its own live row gives way to the
+   stream's, and a subagent's chat (which opens over the main chat) is not the thread's */
+.btw-eb > .chat { max-width: none; margin: 0; padding: 0.125rem 0 0; gap: 0.25rem; }
+.btw-eb > .chat > .live, .btw-pop .ev-see { display: none; }
+.btw-eb .msg-a { font-size: 0.8125rem; line-height: 1.5; }
+.btw-eb .msg-a .md code, .btw-eb .think-body { font-size: 0.75rem; }
+.btw-eb .msg-a .md pre, .btw-eb .ev-term, .btw-eb .diff { max-width: 100%; overflow-x: auto; }
+.btw-eb .ev, .btw-eb .fold > summary { font-size: 0.75rem; }
+.btw-eb .ev > summary, .btw-eb .ev.plain { min-height: 1.625rem; }
+.btw-stream { margin-top: 0.25rem; }
+.btw-live { padding: 0.375rem 0 0.125rem; font-size: 0.75rem; }
+.btw-live .t-shimmer { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.btw-live .live-t { margin-left: auto; }
 .btw-wait { padding: 0.75rem 0.875rem; color: var(--faint); font-size: 0.8125rem; }
 
 .btw-status { display: flex; align-items: center; gap: 0.5rem; padding: 0.375rem 0.875rem; border-top: 1px solid var(--border); color: var(--faint); font-size: 0.75rem; }
@@ -59,7 +66,7 @@ body.btw-drag iframe { pointer-events: none; }
 .btw-status .bad { color: var(--bad); }
 .btw-status .btn { padding: 0.1875rem 0.625rem; font-size: 0.75rem; }
 
-.btw-comp { display: flex; align-items: flex-end; gap: 0.625rem; padding: 0.625rem 0.875rem 0.75rem; border-top: 1px solid var(--border); }
+.btw-comp { position: relative; display: flex; align-items: flex-end; gap: 0.625rem; padding: 0.625rem 0.875rem 0.75rem; border-top: 1px solid var(--border); }
 .btw-comp > .btw-av { margin-bottom: 0.1875rem; }
 .btw-field { flex: 1; min-width: 0; display: flex; align-items: flex-end; gap: 0.25rem; padding: 0.1875rem 0.1875rem 0.1875rem 0.75rem; border: 1px solid var(--border); border-radius: 1rem; background: var(--surface-2); }
 .btw-field:focus-within { border-color: var(--au-blue); }
@@ -69,6 +76,11 @@ body.btw-drag iframe { pointer-events: none; }
 .btw-send { flex: none; display: grid; place-items: center; width: 1.625rem; height: 1.625rem; border: 0; border-radius: 50%; background: var(--au-blue); color: #fff; cursor: pointer; }
 .btw-send:disabled { background: var(--surface-3); color: var(--faint); cursor: default; }
 .btw-send .i { width: 0.875rem; height: 0.875rem; }
+.btw-send.stop { background: var(--text); color: var(--surface); }
+.btw-send.stop .i { width: 0.625rem; height: 0.625rem; }
+/* the model pill (the main chat's .mpill, smaller) and its menu (the main chat's, above the composer) */
+.btw-mp { flex: none; height: 1.625rem; gap: 0.3125rem; padding: 0 0.4375rem; margin: 0; font-size: 0.7188rem; }
+.btw-models { left: auto; right: 0.875rem; overflow-x: hidden; }
 
 /* a phone: a bottom sheet over the page, with a grip */
 @media (max-width: 640px) {
