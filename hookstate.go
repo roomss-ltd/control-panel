@@ -428,7 +428,7 @@ func hkWaitingOn(bg []hkTask) string {
 		}
 		parts = append(parts, p)
 	}
-	s := "Waiting on " + strings.Replace(strings.Join(parts, " and "), " ", " background ", 1)
+	s := "Turn over · " + strings.Replace(strings.Join(parts, " and "), " ", " background ", 1) + " still running"
 	if len(bg) == 1 && bg[0].D != "" {
 		s += ": " + bg[0].D
 	}
@@ -633,8 +633,8 @@ func hkPaneState(ag *agentInfo, in paneInfo, now time.Time) (state, detail strin
 	case "waiting":
 		detail = ag.tail.title
 	case "background":
-		if quiet := shellsQuiet(ag.shells, now); quiet >= stallAfter && in.CPU < 2 {
-			state, detail = "stalled", "Silent for "+fmtDur(quiet)+" · "+detail
+		if quiet := shellsQuiet(ag.shells, now); quiet >= stallAfter {
+			detail += " · silent for " + fmtDur(quiet)
 		}
 	}
 	return state, detail, since, true

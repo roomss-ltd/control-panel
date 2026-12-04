@@ -316,7 +316,7 @@ test('termState: one word per pane, from what runs in it', () => {
   const agent = (state, last = '') => ({ kind: 'claude', state, agent: { last } });
   assert.strictEqual(termState(agent('working')), 'working');
   assert.strictEqual(termState(agent('stalled')), 'slow', 'silent for a long while: the clock, not the spinner (it may be stuck)');
-  assert.strictEqual(termState(agent('background')), 'working', 'between turns, a background command still speaking');
+  assert.strictEqual(termState(agent('background')), 'done', 'the turn is over; a background command it left running does not make it work');
   assert.strictEqual(termState(agent('asking')), 'input', 'a dialog on screen: a quick answer');
   assert.strictEqual(termState(agent('waiting', "It's built and tested end to end, except for the Cloudflare calls: new-box can't run until you create a Cloudflare API token for Access (step 1 below).")), 'blocked');
   assert.strictEqual(termState(agent('waiting', 'I renamed the files. Should I also update the imports?')), 'input');
@@ -325,7 +325,7 @@ test('termState: one word per pane, from what runs in it', () => {
   assert.strictEqual(termState(agent('compacting', 'Both folders are now private repos.')), 'compacting', 'summarising its conversation: not a spinner like any other');
   assert.strictEqual(termState(agent('error', 'API Error: Rate limit reached')), 'error', 'its turn failed on an API error');
   assert.strictEqual(termState(agent('ready', 'I renamed the files. Should I also update the imports?')), 'idle', 'interrupted (or no turn yet): its old question is not asked now');
-  assert.strictEqual(termState(agent('background')), 'working', 'between turns, waiting on its background agents or commands');
+  assert.strictEqual(termState(agent('background')), 'done', 'the turn is over; its background agents or commands live on');
   const svc = (x) => ({ kind: 'shell', state: 'running', fg: 12, cpu: 1, ...x });
   assert.strictEqual(termState(svc()), 'running');
   assert.strictEqual(termState(svc({ errNow: true })), 'error', 'errors in its newest output');

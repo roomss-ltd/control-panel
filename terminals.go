@@ -219,17 +219,17 @@ func paneState(p zPane, in paneInfo, ag *agentInfo, fb *Pane, probe *Prompt, now
 				state, detail = "ready", "Interrupted"
 			}
 		case "shell": // the turn is over but a background command it started still runs; Claude resumes when it ends
-			state, detail = "background", "Background command running"
+			state, detail = "background", "Turn over · a background command still running"
 			if n := len(ag.shells); n > 0 {
-				detail = "In the background: " + cmp.Or(ag.shells[0].Desc, ag.shells[0].Cmd)
+				detail = "Turn over · still running: " + cmp.Or(ag.shells[0].Desc, ag.shells[0].Cmd)
 				if n > 1 {
 					detail += " and " + strconv.Itoa(n-1) + " more"
 				}
 			}
-			// nothing it waits on has said a word for stallAfter (a sign-in waiting for a code nobody types, a hung
-			// job): stalled, not working
-			if quiet := shellsQuiet(ag.shells, now); quiet >= stallAfter && in.CPU < 2 {
-				state, detail = "stalled", "Silent for "+fmtDur(quiet)+" · "+detail
+			// what it left running has said nothing for stallAfter (a sign-in waiting for a code nobody types, a hung
+			// job): the line says so; the turn is over either way
+			if quiet := shellsQuiet(ag.shells, now); quiet >= stallAfter {
+				detail += " · silent for " + fmtDur(quiet)
 			}
 		default:
 			state, detail = "unknown", ag.cp.Status
@@ -576,8 +576,10 @@ func (t *termTracker) update(now time.Time, live []string, res Resources, keyOf 
 			out.Waiting++
 		case "waiting":
 			out.Waiting++
-		case "working", "stalled", "background", "compacting":
+		case "working", "stalled", "compacting":
 			out.Working++
+		case "background": // the turn is over: it waits on the owner, whatever it left running
+			out.Waiting++
 		case "error", "ready":
 			out.Waiting++
 		}

@@ -821,7 +821,7 @@ func TestBackgroundCommandsIgnoreRequestCopiesAndMeasureSilence(t *testing.T) {
 		t.Fatalf("silent for %d s, want 3600 (its output file's mtime)", q)
 	}
 	ag := &agentInfo{cp: claudeProc{Status: "shell", Since: at.Unix() - 3600}, shells: sh}
-	if _, state, det, _ := paneState(zPane{}, paneInfo{Root: 11, Agent: "claude"}, ag, nil, nil, at, 0); state != "stalled" || det != "Silent for 1h · In the background: Azure sign-in" {
+	if _, state, det, _ := paneState(zPane{}, paneInfo{Root: 11, Agent: "claude"}, ag, nil, nil, at, 0); state != "background" || det != "Turn over · still running: Azure sign-in · silent for 1h" {
 		t.Fatalf("a silent background command: %s %q", state, det)
 	}
 	os.Chtimes(out, at.Add(-time.Minute), at.Add(-time.Minute)) // it speaks again

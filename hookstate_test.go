@@ -70,10 +70,10 @@ func TestHkReduceRecordedClasses(t *testing.T) {
 		{hkEvent{T: 677043, E: "UserPromptSubmit"}, "working", "Thinking"},
 		{hkEvent{T: 678391, E: "PreToolUse", Tool: "Bash", U: "b1", D: "./ticker.sh"}, "working", "Running Bash: ./ticker.sh"},
 		{hkEvent{T: 678472, E: "PostToolUse", Tool: "Bash", U: "b1"}, "working", "Thinking"},
-		{hkEvent{T: 679678, E: "Stop", BG: []hkTask{{"shell", "Start ticker.sh in the background"}, {"shell", "Start signin.sh in the background"}}}, "background", "Waiting on 2 background commands"},
-		{hkEvent{T: 739723, E: "Notification", N: "idle_prompt"}, "background", "Waiting on 2 background commands"}, // sent though shells run
+		{hkEvent{T: 679678, E: "Stop", BG: []hkTask{{"shell", "Start ticker.sh in the background"}, {"shell", "Start signin.sh in the background"}}}, "background", "Turn over · 2 background commands still running"},
+		{hkEvent{T: 739723, E: "Notification", N: "idle_prompt"}, "background", "Turn over · 2 background commands still running"}, // sent though shells run
 		{hkEvent{T: 778642, E: "UserPromptSubmit"}, "working", "Thinking"},                                          // one ended: Claude starts a turn itself
-		{hkEvent{T: 780260, E: "Stop", BG: []hkTask{{"shell", "Start signin.sh in the background"}}}, "background", "Waiting on 1 background command: Start signin.sh in the background"},
+		{hkEvent{T: 780260, E: "Stop", BG: []hkTask{{"shell", "Start signin.sh in the background"}}}, "background", "Turn over · 1 background command still running: Start signin.sh in the background"},
 		{hkEvent{T: 828742, E: "UserPromptSubmit"}, "working", "Thinking"},
 		{hkEvent{T: 829812, E: "Stop"}, "waiting", ""},
 	})
@@ -81,9 +81,9 @@ func TestHkReduceRecordedClasses(t *testing.T) {
 		{hkEvent{T: 722803, E: "UserPromptSubmit"}, "working", "Thinking"},
 		{hkEvent{T: 724972, E: "PreToolUse", Tool: "Agent", U: "g1", D: "Run build.sh and report output"}, "working", "Running Agent: Run build.sh and report output"},
 		{hkEvent{T: 725030, E: "PostToolUse", Tool: "Agent", U: "g1"}, "working", "Thinking"},
-		{hkEvent{T: 726188, E: "Stop", BG: []hkTask{{"subagent", "Run build.sh and report output"}}}, "background", "Waiting on 1 background agent: Run build.sh and report output"},
-		{hkEvent{T: 726487, E: "PreToolUse", A: "a1b2c3d4e5f6a7b8c", Tool: "Bash", U: "s1", D: "./build.sh"}, "background", "Waiting on 1 background agent: Run build.sh and report output"},
-		{hkEvent{T: 816851, E: "PostToolUse", A: "a1b2c3d4e5f6a7b8c", Tool: "Bash", U: "s1"}, "background", "Waiting on 1 background agent: Run build.sh and report output"},
+		{hkEvent{T: 726188, E: "Stop", BG: []hkTask{{"subagent", "Run build.sh and report output"}}}, "background", "Turn over · 1 background agent still running: Run build.sh and report output"},
+		{hkEvent{T: 726487, E: "PreToolUse", A: "a1b2c3d4e5f6a7b8c", Tool: "Bash", U: "s1", D: "./build.sh"}, "background", "Turn over · 1 background agent still running: Run build.sh and report output"},
+		{hkEvent{T: 816851, E: "PostToolUse", A: "a1b2c3d4e5f6a7b8c", Tool: "Bash", U: "s1"}, "background", "Turn over · 1 background agent still running: Run build.sh and report output"},
 		{hkEvent{T: 818354, E: "UserPromptSubmit"}, "working", "Thinking"},
 		{hkEvent{T: 820033, E: "Stop"}, "waiting", ""},
 	})
@@ -115,9 +115,9 @@ func TestHkReduceRecordedClasses(t *testing.T) {
 		{hkEvent{T: 888789, E: "PostCompact", D: "manual"}, "waiting", ""},
 	})
 	hkRun(t, "an idle compaction between turns", []hkSeq{
-		{hkEvent{T: 1, E: "Stop", BG: []hkTask{{"shell", "tail the log"}}}, "background", "Waiting on 1 background command: tail the log"},
+		{hkEvent{T: 1, E: "Stop", BG: []hkTask{{"shell", "tail the log"}}}, "background", "Turn over · 1 background command still running: tail the log"},
 		{hkEvent{T: 2, E: "PreCompact", D: "auto"}, "compacting", "Compacting…"},
-		{hkEvent{T: 3, E: "PostCompact", D: "auto"}, "background", "Waiting on 1 background command: tail the log"},
+		{hkEvent{T: 3, E: "PostCompact", D: "auto"}, "background", "Turn over · 1 background command still running: tail the log"},
 	})
 	hkRun(t, "an automatic compaction mid-turn", []hkSeq{
 		{hkEvent{T: 1, E: "UserPromptSubmit"}, "working", "Thinking"},
@@ -222,8 +222,8 @@ func TestPaneStateFromHooks(t *testing.T) {
 			in, "error", "Error: rate limited"},
 		{"a long silent tool, idle CPU: stalled", &agentInfo{cp: claudeProc{Status: "busy", SinceMs: ms - 3600_000}, tail: tailInfo{mtime: now.Add(-time.Hour)}, hook: hkView{At: ms - 1800_000, State: "working", Detail: "Running Bash: x"}},
 			paneInfo{Agent: "claude", Output: now.Unix() - 1800, CPU: 0.1}, "stalled", "No activity for 30m"},
-		{"between turns on a background agent, the file still busy", &agentInfo{cp: claudeProc{Status: "busy", SinceMs: ms - 9000}, hook: hkView{At: ms - 5000, State: "background", Detail: "Waiting on 1 background agent"}},
-			in, "background", "Waiting on 1 background agent"},
+		{"between turns on a background agent, the file still busy", &agentInfo{cp: claudeProc{Status: "busy", SinceMs: ms - 9000}, hook: hkView{At: ms - 5000, State: "background", Detail: "Turn over · 1 background agent still running"}},
+			in, "background", "Turn over · 1 background agent still running"},
 		{"Esc during a tool: the file went idle with no Stop", &agentInfo{cp: claudeProc{Status: "idle", SinceMs: ms - 100}, path: "/x.jsonl", tail: tailInfo{doing: "Interrupted", final: true, title: "Fix CI"}, hook: hkView{At: ms - 5000, State: "working", Detail: "Running Bash: make"}},
 			in, "ready", "Interrupted"},
 		{"Esc while it thinks: no Stop, and nothing in the transcript yet", &agentInfo{cp: claudeProc{Status: "idle", SinceMs: ms - 100}, path: "/x.jsonl", tail: tailInfo{final: true, title: "Fix CI"}, hook: hkView{At: ms - 3000, State: "working", Detail: "Thinking"}},
@@ -233,7 +233,7 @@ func TestPaneStateFromHooks(t *testing.T) {
 		{"its background commands ended without a turn", &agentInfo{cp: claudeProc{Status: "idle", SinceMs: ms - 100}, tail: tailInfo{title: "Fix CI"}, hook: hkView{At: ms - 90000, State: "background", Detail: "Waiting on 1 background command"}},
 			in, "waiting", "Fix CI"},
 		{"no hooks: busy but its turn is over, background agents run", &agentInfo{cp: claudeProc{Status: "busy"}, path: "/x.jsonl", tail: tailInfo{final: true}, subs: []Subagent{{ID: "a", BG: true}, {ID: "b", BG: true}}},
-			in, "background", "Waiting on 2 background agents"},
+			in, "background", "Turn over · 2 background agents still running"},
 	}
 	for _, c := range cases {
 		if _, state, det, _ := paneState(zPane{}, c.in, c.ag, nil, nil, now, 0); state != c.state || det != c.detail {
@@ -257,7 +257,7 @@ func TestHkLogView(t *testing.T) {
 	f.WriteString(`{"t":3000,"e":"Stop","bg":[{"k":"monitor","d":"tail the log"},{"k":"subagent","d":"x"}]}` + "\n")
 	f.Close()
 	os.Chtimes(p, now, now.Add(time.Second))
-	if v := h.view(sid, now); v.State != "background" || v.Detail != "Waiting on 1 background command and 1 agent" {
+	if v := h.view(sid, now); v.State != "background" || v.Detail != "Turn over · 1 background command and 1 agent still running" {
 		t.Fatalf("after a Stop: got %+v", v)
 	}
 	if v := h.view("../etc/passwd", now); v.At != 0 {

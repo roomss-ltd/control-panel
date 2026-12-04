@@ -523,7 +523,9 @@ function termState(p) {
     if (p.state === 'stalled' || p.state === 'stuck') return 'slow'; // nothing moved for a long while: the clock, not the spinner
     if (p.state === 'compacting' || p.state === 'error') return p.state;
     if (p.state === 'ready') return 'idle';
-    if (['working', 'background', 'starting'].includes(p.state)) return 'working';
+    // background: the turn is over and only a background command or agent it started is still alive; the chat waits on
+    // you (it may pick up again when that ends), so it wears its turn's result, not the spinner
+    if (['working', 'starting'].includes(p.state)) return 'working';
     if (p.state === 'asking') return 'input';
     if (p.state === 'stopped' || p.state === 'exited') return 'stopped';
     return askOf(p.agent?.last).k;

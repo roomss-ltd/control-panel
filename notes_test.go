@@ -42,8 +42,8 @@ func TestNotesAnnounceAgentsThatFinishOrNeedYou(t *testing.T) {
 	look(terms(agentPane(1, "waiting", ""), agentPane(2, "stalled", "No activity for 15m"), agentPane(3, "waiting", "")))
 	want := strings.Join([]string{
 		"done|Two panes · pane 2 is done|Both are done. The phone list now appends.|pane:dev-1:2",
+		"done|Summit Issues is done|Both are done. The phone list now appends.|pane:dev-1:1", // its turn ended; a background task lived on
 		"asking|Two panes · pane 2 needs your answer|Which branch?|pane:dev-1:2",
-		"done|Summit Issues is done|Both are done. The phone list now appends.|pane:dev-1:1",
 		"stalled|Two panes · pane 2 looks stuck|No activity for 15m|pane:dev-1:2",
 	}, "\n")
 	if got := kinds(n.Notes); got != want {

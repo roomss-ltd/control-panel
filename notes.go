@@ -102,7 +102,8 @@ func (n *notifier) observe(now time.Time, tm Terminals, ci CI, res Resources, sa
 					name += " · " + cmp.Or(p.Title, "pane "+strconv.Itoa(p.ID))
 				}
 				switch {
-				case p.State == "waiting" && (was == "working" || was == "stalled" || was == "background"):
+				// the turn ended (whatever it left running in the background): once, not again when that ends
+				case (p.State == "waiting" || p.State == "background") && (was == "working" || was == "stalled" || was == "compacting"):
 					n.add(now, "done", "ok", name+" is done", said(p), "pane:"+key)
 				case p.State == "asking":
 					n.add(now, "asking", "warn", name+" needs your answer", p.Detail, "pane:"+key)
