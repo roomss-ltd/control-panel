@@ -78,7 +78,7 @@ const theme = EditorView.theme({
   '.cm-activeLine': { backgroundColor: 'rgba(255,255,255,.04)' },
   '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': { backgroundColor: 'rgba(92,157,255,.28) !important' },
   '.cm-content ::selection, .cm-content::selection': { color: 'currentcolor' }, // the page's ::selection makes text white: selected code keeps its colours
-  '.cm-selectionMatch': { backgroundColor: 'rgba(92,157,255,.14)' },
+  '.cm-selectionMatch': { backgroundColor: 'rgba(250,204,21,.16)', outline: '1px solid rgba(250,204,21,.32)', borderRadius: '2px' }, // the other uses of the word you're on (yellow, as on the minimap)
   '.cm-searchMatch': { backgroundColor: 'rgba(227,179,65,.22)' },
   '.cm-searchMatch.cm-searchMatch-selected': { backgroundColor: 'rgba(227,179,65,.5)' },
   '.cm-matchingBracket': { backgroundColor: 'rgba(63,233,174,.18)', outline: 'none' },
@@ -178,6 +178,37 @@ const minimap = ViewPlugin.fromClass(class {
     const cur = doc.lineAt(v.state.selection.main.head).number; // where you are
     g.fillStyle = 'rgba(63,233,174,.6)';
     g.fillRect(0, (cur - this.first) * MINI_LH, MINI_W, MINI_LH);
+    // every use of the word you're on (or have selected), in yellow: at its place in the slice the map shows, and as a
+    // tick on the map's right edge for the whole file (VS Code's overview ruler), so a use far off the slice shows too
+    const occ = this.uses();
+    if (!occ.length) return;
+    g.fillStyle = '#facc15';
+    for (const [pos, len] of occ) {
+      const ln = doc.lineAt(pos), col = pos - ln.from;
+      if (ln.number < this.first || ln.number > last || col >= 80) continue;
+      g.fillRect(pad + col * MINI_CW, (ln.number - this.first) * MINI_LH - 0.5, Math.max(2, Math.min(len, 80 - col) * MINI_CW), MINI_LH + 0.5);
+    }
+    const tall = lines > fit; // the slice is the whole file: the ticks sit on the lines themselves
+    g.globalAlpha = 0.95;
+    for (const [pos] of occ) {
+      const n = doc.lineAt(pos).number, y = tall ? ((n - 1) / lines) * H : (n - this.first) * MINI_LH;
+      g.fillRect(MINI_W - 4, Math.min(H - 2, y), 3, 2);
+    }
+    g.globalAlpha = 1;
+  }
+  // uses: [pos, length] of every whole-word use of the selection (one line, a name) or of the word under the cursor;
+  // cached per document and word, capped at 5,000 (a common word in a huge file stays cheap)
+  uses() {
+    const st = this.view.state, sel = st.selection.main, doc = st.doc;
+    let word = '';
+    if (!sel.empty) { const t = st.sliceDoc(sel.from, sel.to); if (/^[\w$]{2,}$/.test(t)) word = t; }
+    else { const r = st.wordAt(sel.head); if (r && r.to - r.from >= 2) word = st.sliceDoc(r.from, r.to); }
+    if (!/^[\w$]{2,200}$/.test(word)) return [];
+    if (this.occDoc === doc && this.occWord === word) return this.occ;
+    const re = new RegExp('(?<![\\w$])' + word.replace(/\$/g, '\\$') + '(?![\\w$])', 'g'), text = doc.toString(), out = [];
+    for (let m; (m = re.exec(text)) && out.length < 5000;) out.push([m.index, word.length]);
+    Object.assign(this, { occDoc: doc, occWord: word, occ: out });
+    return out;
   }
   destroy() { cancelAnimationFrame(this.raf); this.view.scrollDOM.removeEventListener('scroll', this.queue); this.view.scrollDOM.style.marginRight = ''; this.c.remove(); }
 });
@@ -207,7 +238,7 @@ function editor(parent, o) {
       extensions: [
         lineNumbers(), foldGutter(), highlightActiveLineGutter(), highlightSpecialChars(), history(), drawSelection(), dropCursor(),
         EditorState.allowMultipleSelections.of(true), indentOnInput(), bracketMatching(), closeBrackets(), rectangularSelection(), crosshairCursor(),
-        highlightActiveLine(), highlightSelectionMatches(), search({ top: true }),
+        highlightActiveLine(), highlightSelectionMatches({ highlightWordAroundCursor: true, wholeWords: true, minSelectionLength: 2 }), search({ top: true }),
         syntaxHighlighting(style), theme, langFor(o.name || ''), unit ? indentUnit.of(unit) : [], mg.of([]),
         ro.of(EditorState.readOnly.of(!!o.readOnly)), wrap.of(o.wrap ? EditorView.lineWrapping : []),
         keymap.of([
