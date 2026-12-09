@@ -13,7 +13,7 @@ lists them and turns them off): `g` then `a`, `t`, `b`, `f`, `r` or `c` goes to 
 page by name, `j`/`k` step through terminals, `n` opens notifications.
 
 - [Terminals and agent panes](#terminals-and-agent-panes)
-- [Claude and Codex agents](#claude-and-codex-agents)
+- [Claude, Codex and omp agents](#claude-codex-and-omp-agents)
 - [Components in the chats](#components-in-the-chats)
 - [The side panel beside a chat](#the-side-panel-beside-a-chat)
 - [Side threads on comments (btw)](#side-threads-on-comments-btw)
@@ -37,10 +37,10 @@ together (a turning blue arc while an agent works, a breathing amber "?" when it
 "!" diamond when it can't go on without you, a green check once done; a server's green ripple, amber ticking clock,
 red cross, grey stop square; a shell's grey ring), the solid ones being those that need you. The same icons mark
 the chats in the sidebar, the chat's header and switcher, the jump list, the split view and the notifications. Click a pane to peek at
-it, click again to open its drawer: a live **screen**, a **chat** (for Claude and Codex panes) and a message
+it, click again to open its drawer: a live **screen**, a **chat** (for Claude, Codex and omp panes) and a message
 box. From the page you can create a session, tab or pane (choosing the start folder from a picker: `~`, `~/repos/*`,
 `~/projects/*`, `~/side-quests/*`), rename, move and close them, upload an image into a chat, and put several chats
-side by side in a **split view**. An agent that keeps a **to-do list** (a Claude's TodoWrite, a Codex's plan) shows
+side by side in a **split view**. An agent that keeps a **to-do list** (a Claude's TodoWrite, a Codex's plan, an omp's todo tool) shows
 it on its row: what it is on now and what is left, in its own words.
 
 **Where.** `terminals.go` (the model and the states), `zellij.go` (CLI calls, prompt parsing), `panes.go` (the
@@ -67,7 +67,7 @@ What the Terminals page and J.A.R.V.I.S lost with the feature page and threads: 
 - **Cancelling a queued message** (`unqueue.go`): Claude Code has no way to drop a message queued behind a
   running turn. The panel presses Up (which pulls the queue back into the input box), reads from the transcript
   exactly what came out, clears the box and types back every other message.
-- **Creating** a pane for Claude ("Claude Multi" in the dialog) or Codex types the value of `CP_CLAUDE_CMD` (default `claude`) or `codex` into its shell
+- **Creating** a pane for Claude ("Claude Multi" in the dialog), Codex or omp types the value of `CP_CLAUDE_CMD` (default `claude`), `codex` or `omp` into its shell
   ([HOSTING.md](HOSTING.md#3-the-agent-launchers)). Names must match `^[A-Za-z0-9][A-Za-z0-9._-]*$` for sessions
   and be at most 64 printable characters; directories must exist.
 - Panes that run dev servers show the TCP ports they listen on and the count of error and warning lines in their
@@ -88,7 +88,7 @@ What the Terminals page and J.A.R.V.I.S lost with the feature page and threads: 
 
 **Needs.** zellij. Optional: the status plugin, `gh` for PR cards, Xtigervnc and xterm for VNC.
 
-## Claude and Codex agents
+## Claude, Codex and omp agents
 
 **What it does.** An agent in a pane gets the same view whichever tool it is: chat, state, context ring (how full
 its window is), cost, model, subagents and background shells it started, the PRs it linked, the lines it changed.
@@ -96,21 +96,27 @@ its window is), cost, model, subagents and background shells it started, the PRs
 **Where.** `hookstate.go` (each agent's state from Claude Code's hook events: the hook script, its registration in
 `~/.claude/settings.json`, the event logs and the state they give), `claude.go` (Claude Code's session files and
 status-line numbers), `transcript.go` (transcripts to chat
-items, subagents, "what is it doing", "is the turn over"), `codex.go` (Codex rollouts), `tokens.go` (token use
+items, subagents, "what is it doing", "is the turn over"), `codex.go` (Codex rollouts), `omp.go` (omp session files), `tokens.go` (token use
 by hour from all transcripts, kept incrementally in `tokens.json`), `artifacts.go`, `agents.go` (the optional
 status plugin's files), `skills.go`.
 
 **How it works.** See [ARCHITECTURE.md](ARCHITECTURE.md#agents-status-and-transcripts). Codex has no transcript the
 panel can read directly, so `codex.go` copies its rollout into a Claude-format file as it grows and everything
-downstream treats it as a Claude chat. The model shown is what the latest real reply ran on, never a default.
+downstream treats it as a Claude chat. An omp (the oh-my-pi coding agent) is copied the same way by `omp.go`, from
+the session file it keeps open (`~/.omp/agent/sessions/<folder>/<time>_<id>.jsonl`): its edits come out as Edits
+with their diff and its todo tool as a TodoWrite. omp has no hooks, so its state comes from how its conversation
+ends: a finished reply waits on you, a pending `ask` asks you something, anything else is working. The model shown
+is what the latest real reply ran on, never a default.
 
 The chat's header has a **model menu** (`MODELS` and `renderModels` in `web/app.js`): the model pill opens a list
 of models and an effort slider. For a Claude it lists Opus 5.5, Fable 5.2, Sonnet 5.5 and Haiku 5.5, with effort
 from low to max; a pick is sent to the pane as Claude Code's own `/model <id>` or `/effort <level>`, like a typed
 message, so a switch asked for mid-turn applies when the turn ends. For a Codex it lists Codex's models and levels,
-and the panel drives Codex's own picker (`POST /api/pane/codexmodel`).
+and the panel drives Codex's own picker (`POST /api/pane/codexmodel`). For an omp it lists the Claude models and
+sends omp's own `/model anthropic/<id>` or `/effort <level>`; the context ring and the panel's compactor are left to
+omp, which compacts itself.
 
-**Needs.** The `claude` and/or `codex` CLIs installed and used in zellij panes; the panel only observes.
+**Needs.** The `claude`, `codex` and/or `omp` CLIs installed and used in zellij panes; the panel only observes.
 Optional: a status-line script that writes `~/.cache/claude-statusline/<session>.json` for exact cost and window.
 
 ## Components in the chats

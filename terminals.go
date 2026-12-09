@@ -48,7 +48,7 @@ type TTab struct {
 type TPane struct {
 	ID       int      `json:"id"`
 	Title    string   `json:"title"`
-	Kind     string   `json:"kind"`  // claude, codex, shell, cmd
+	Kind     string   `json:"kind"`  // claude, codex, omp, shell, cmd
 	State    string   `json:"state"` // asking, waiting, working, stalled, background, compacting, error, ready, idle, running, stopped, stuck, exited, unknown
 	Detail   string   `json:"detail"`
 	Since    int64    `json:"since,omitempty"`
@@ -113,7 +113,7 @@ type agentInfo struct {
 	subs   []Subagent
 	wfs    []Workflow
 	shells []Shell
-	kind   string // "codex" for a Codex (its conversation copied into a transcript); "" for Claude
+	kind   string // "codex" for a Codex, "omp" for an omp (their conversations copied into a transcript); "" for Claude
 	window int64  // its context window, when its agent says
 	hook   hkView // what its Claude Code hook events say (hookstate.go)
 }
@@ -130,6 +130,9 @@ func fbActivity(fb *Pane) string {
 	}
 	return fb.Activity
 }
+
+// agentKinds are the agents the panel follows in a pane, by process name; each is also the pane's kind.
+var agentKinds = map[string]bool{"claude": true, "codex": true, "omp": true}
 
 // shellComms are the process names that count as a plain shell.
 var shellComms = map[string]bool{"zsh": true, "bash": true, "sh": true, "fish": true, "dash": true}
@@ -217,6 +220,8 @@ func paneState(p zPane, in paneInfo, ag *agentInfo, fb *Pane, probe *Prompt, now
 			state, detail = "waiting", ag.tail.title
 			if ag.tail.doing == "Interrupted" { // the owner stopped its turn: nothing finished to report
 				state, detail = "ready", "Interrupted"
+			} else if ag.kind == "omp" && ag.path == "" { // an omp before your first message: nothing said yet
+				state, detail = "ready", "New conversation"
 			}
 		case "shell": // the turn is over but a background command it started still runs; Claude resumes when it ends
 			state, detail = "background", "Turn over · a background command still running"
@@ -294,6 +299,7 @@ type termTracker struct {
 	paused    func(key string) bool // a balancer rule pauses this group
 	compactOf func(sid string) *AgentCompact
 	codex     codexMirrors
+	omp       codexMirrors
 
 	layouts   map[string][]zPane
 	layoutAt  map[string]time.Time
@@ -343,6 +349,7 @@ func newTermTracker(z *zellij, claudeDir string, tr *transcripts, fb *agentsTrac
 	return &termTracker{
 		z: z, claudeDir: claudeDir, tr: tr, fb: fb, cc: ccStatus{dir: statusLineDir(filepath.Dir(filepath.Dir(claudeDir)))},
 		codex: codexMirrors{dir: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".cache/control-panel/codex")},
+		omp:   codexMirrors{dir: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".cache/control-panel/omp"), omp: true},
 		startOf: func(pid int) (procStat, bool) {
 			st, ok := procStartOf(pid)
 			return st, ok && st.State != "Z" && st.State != "X"
@@ -479,6 +486,11 @@ func (t *termTracker) update(now time.Time, live []string, res Resources, keyOf 
 	for k, in := range res.panes {
 		if in.Agent == "codex" && agents[k] == nil {
 			if ag := t.codexAgent(in, fallback[k], now); ag != nil {
+				agents[k] = ag
+			}
+		}
+		if in.Agent == "omp" && agents[k] == nil {
+			if ag := t.ompAgent(in, now); ag != nil {
 				agents[k] = ag
 			}
 		}
@@ -708,7 +720,7 @@ func termSig(tm Terminals) uint32 {
 	for _, s := range tm.Sessions {
 		for _, tb := range s.Tabs {
 			for _, p := range tb.Panes {
-				if p.Agent != nil || p.Kind == "claude" || p.Kind == "codex" {
+				if p.Agent != nil || agentKinds[p.Kind] {
 					var at int64
 					if p.Agent != nil {
 						at = p.Agent.LastAt

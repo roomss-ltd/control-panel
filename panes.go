@@ -431,8 +431,8 @@ func (s *server) paneInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tp, _ := s.term.pane(b.Session, b.Pane)
-	claude := tp.Kind != "codex" && (tp.Agent != nil || tp.Kind == "claude")
-	if b.Text != "" && b.Enter { // a message is never pasted on top of what Claude Code's box still holds (sent as one)
+	claude := tp.Kind != "codex" && tp.Kind != "omp" && (tp.Agent != nil || tp.Kind == "claude") // Codex and omp take a paste and Enter
+	if b.Text != "" && b.Enter {                                                                 // a message is never pasted on top of what Claude Code's box still holds (sent as one)
 		if claude && tp.Agent != nil && tp.Agent.path != "" { // a shell has no box to check
 			screen, _ := s.z.dumpANSI(b.Session, b.Pane) // a prompt it suggests is drawn dim: not held against you
 			if box := typedBox(screen); box != "" && restored(box, recentSent(tp.Agent.path)) {
@@ -666,8 +666,8 @@ func resolveDir(d string) (string, bool) {
 	return d, err == nil && fi.IsDir()
 }
 
-// termNew handles POST /api/term/new: it creates a session, a tab or a pane (what), optionally starting Claude
-// or Codex in it (run). The action is audited.
+// termNew handles POST /api/term/new: it creates a session, a tab or a pane (what), optionally starting Claude,
+// Codex or omp in it (run). The action is audited.
 func (s *server) termNew(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		What, Session, Name, Cwd, Run, Dir string
@@ -688,8 +688,8 @@ func (s *server) termNew(w http.ResponseWriter, r *http.Request) {
 		bad("directory not found")
 		return
 	}
-	if b.Run != "" && b.Run != "shell" && b.Run != "claude" && b.Run != "codex" {
-		bad("run must be shell, claude or codex")
+	if b.Run != "" && b.Run != "shell" && !agentKinds[b.Run] {
+		bad("run must be shell, claude, codex or omp")
 		return
 	}
 	if b.Dir != "" && b.Dir != "right" && b.Dir != "down" {
@@ -738,15 +738,9 @@ func (s *server) termNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	what := fmt.Sprintf("new %s %s %q in %s", b.What, session, name, tilde(cwd))
-	if err == nil && b.Run == "claude" {
-		what += " running " + claudeCmd // typed like over SSH, so shell aliases work
-		if err = s.z.write(session, pane, claudeCmd); err == nil {
-			err = s.z.keys(session, pane, "Enter")
-		}
-	}
-	if err == nil && b.Run == "codex" {
-		what += " running codex" // typed like over SSH, so a shell alias or wrapper named codex works
-		if err = s.z.write(session, pane, "codex"); err == nil {
+	if cmd := map[string]string{"claude": claudeCmd, "codex": "codex", "omp": "omp"}[b.Run]; err == nil && cmd != "" {
+		what += " running " + cmd // typed like over SSH, so shell aliases and wrappers work
+		if err = s.z.write(session, pane, cmd); err == nil {
 			err = s.z.keys(session, pane, "Enter")
 		}
 	}
@@ -1114,7 +1108,7 @@ func movable(tb TTab) string {
 		if p.Agent.sid == "" || p.Agent.startCwd == "" {
 			return "Its conversation can't be found to resume it."
 		}
-	case p.Kind == "claude", p.Kind == "codex":
+	case agentKinds[p.Kind]:
 		return "Its agent isn't tracked yet: try again in a moment."
 	case p.Fg > 0 || p.State == "running":
 		return "What runs in it would restart: stop it, then start it in the other session."
@@ -1156,8 +1150,11 @@ func (s *server) termMove(w http.ResponseWriter, r *http.Request) {
 	cwd, cmd := p.cwd, ""
 	if p.Agent != nil {
 		cwd, cmd = p.Agent.startCwd, claudeCmd+" --resume "+p.Agent.sid
-		if p.Kind == "codex" {
+		switch p.Kind {
+		case "codex":
 			cmd = "codex resume " + p.Agent.sid
+		case "omp":
+			cmd = "omp --resume " + p.Agent.sid
 		}
 	}
 	if fi, err := os.Stat(cwd); cwd == "" || err != nil || !fi.IsDir() {

@@ -73,7 +73,7 @@ function termMovable(tb) {
   if (tb.panes.length !== 1) return 'Only a tab with one pane can move for now.';
   const p = tb.panes[0];
   if (p.agent) return ['working', 'background', 'stalled', 'starting', 'compacting'].includes(p.state) ? "It's working: move it once it stops." : p.state === 'asking' ? "It's asking you something: answer it first." : '';
-  if (p.kind === 'claude' || p.kind === 'codex') return "Its agent isn't tracked yet: try again in a moment.";
+  if (isAgentKind(p.kind)) return "Its agent isn't tracked yet: try again in a moment.";
   return p.fg || p.state === 'running' ? `${procName(p.proc) || 'What runs in it'} would restart: stop it first.` : '';
 }
 
@@ -188,7 +188,7 @@ function termSession(s, mine, seen) {
     `<button class="icon-btn sm ghost" type="button" data-tfold="${esc(s.name)}" aria-expanded="${!closed}" aria-label="${closed ? 'Open' : 'Fold'} ${esc(s.name)}">${ic('angle-down', 'fold-ic')}</button>` +
     (renaming(s.name) ? renIn(s.name, 'session ' + s.name) : `<b class="name">${esc(s.name)}</b>${renBtn(s.name, null, 'session ' + s.name)}`) + `${pur ? `<span class="purp ${pur}" title="${esc(why)}">${pur}</span>` : ''}` +
     `<span class="sum">${counts.map(([k, n]) => `<span class="oc" title="${esc(STIP[k])}">${orb(k, 13)}<b>${n}</b></span>`).join('')}</span><span class="spacer"></span>` +
-    (s.tabs.some((tb) => tb.panes.some((p) => p.agent || p.kind === 'claude' || p.kind === 'codex')) ? `<button class="btn sm" type="button" data-sideby="${esc(s.name)}" title="Every agent in ${esc(s.name)} side by side">${ic('grid4')}Side by side</button>` : '') +
+    (s.tabs.some((tb) => tb.panes.some((p) => p.agent || isAgentKind(p.kind))) ? `<button class="btn sm" type="button" data-sideby="${esc(s.name)}" title="Every agent in ${esc(s.name)} side by side">${ic('grid4')}Side by side</button>` : '') +
     `<button class="icon-btn sm" type="button" data-menu="session" data-session="${esc(s.name)}" aria-label="More for session ${esc(s.name)}" aria-haspopup="menu">${ic('more-h')}</button></div>` +
     `${s.err ? `<div class="empty err">${esc(s.err)}</div>` : ''}<div class="sfold"${closed && !folding ? ' hidden' : ''}>${strip}<div class="sbody">${body}</div></div></section>`;
 }
@@ -206,7 +206,7 @@ function termMap(tb, sn, mine, rows = []) {
 }
 const ring = (a, x) => { const c = a?.ctx; if (!c?.used) return ''; const pct = Math.min(100, Math.round((c.used / c.window) * 100));
   const cfg = S.data.term?.compact, lim = a.compact?.off ? 'never' : (a.compact?.auto || cfg?.auto || 0) + '%';
-  if (x && x.p.kind !== 'codex') return `<button type="button" class="ctx-m" data-cpop="${esc(x.s.name)}|${x.p.id}" title="Context ${fmtTok(c.used)} of ${fmtTok(c.window)} · compacts by itself at ${lim}${a.compact?.auto ? ' (its own limit)' : ''}: click to change">` +
+  if (x && x.p.kind !== 'codex' && x.p.kind !== 'omp') return `<button type="button" class="ctx-m" data-cpop="${esc(x.s.name)}|${x.p.id}" title="Context ${fmtTok(c.used)} of ${fmtTok(c.window)} · compacts by itself at ${lim}${a.compact?.auto ? ' (its own limit)' : ''}: click to change">` +
     `<svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="bg" cx="10" cy="10" r="7.5" pathLength="100"/><circle class="fg" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="${pct} 100"/></svg>${pct}%${a.compact?.auto || a.compact?.off ? `<em>${a.compact.off ? 'no auto' : '@' + a.compact.auto}</em>` : ''}</button>`;
   return `<span class="ctx-m" title="Context ${fmtTok(c.used)} of ${fmtTok(c.window)}"><svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="bg" cx="10" cy="10" r="7.5" pathLength="100"/><circle class="fg" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="${pct} 100"/></svg>${pct}%</span>`; };
 function termRow(x, idx = 0) { // idx: its number on the tab's map (a tab of several panes)

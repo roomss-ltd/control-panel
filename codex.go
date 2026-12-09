@@ -45,9 +45,11 @@ func codexRollouts(pid int) []rollout {
 	return out
 }
 
-// codexMirrors translates Codex rollouts into Claude Code transcripts, so the chat view reads both the same way.
+// codexMirrors translates Codex rollouts into Claude Code transcripts, so the chat view reads both the same way. With
+// omp set it copies omp session files instead (omp.go): the same copying, another translation.
 type codexMirrors struct {
 	dir string // where the copies go
+	omp bool   // the sources are omp session files
 	mu  sync.Mutex
 	m   map[string]*codexMirror // by rollout path
 }
@@ -61,8 +63,10 @@ type codexMirror struct {
 	used, window int64 // the latest request's input tokens, and the model's context window
 	turnAt       int64 // when the turn under way started
 	titled       bool
-	subs         string          // where its subagents' copies go: <copy, less .jsonl>/subagents, as Claude Code keeps them
-	wrapped      map[string]bool // exec calls: a script around tools whose work comes as items of its own
+	subs         string            // where its subagents' copies go: <copy, less .jsonl>/subagents, as Claude Code keeps them
+	wrapped      map[string]bool   // exec calls: a script around tools whose work comes as items of its own
+	omp          bool              // an omp session file: its lines go through ompEntry
+	held         map[string]string // omp: the calls written when their result comes (ompHeld), by id
 }
 
 // sync copies what the rollout gained since the last call and returns the copy's state.
@@ -74,7 +78,8 @@ func (c *codexMirrors) sync(src, out string) codexMirror {
 	}
 	m := c.m[src]
 	if m == nil {
-		m = &codexMirror{out: out, subs: filepath.Join(strings.TrimSuffix(out, ".jsonl"), "subagents"), wrapped: map[string]bool{}}
+		m = &codexMirror{out: out, subs: filepath.Join(strings.TrimSuffix(out, ".jsonl"), "subagents"), wrapped: map[string]bool{},
+			omp: c.omp, held: map[string]string{}}
 		c.m[src] = m
 		os.MkdirAll(filepath.Dir(out), 0o700)
 		// copied whole again after a restart, all of it before anyone reads it: a copy made a few MB a second
@@ -161,6 +166,9 @@ type obj = map[string]any
 
 // translate turns one rollout entry into Claude Code transcript entries (none for what the chat doesn't show).
 func (m *codexMirror) translate(l []byte) []obj {
+	if m.omp {
+		return m.ompEntry(l)
+	}
 	var e cxLine
 	var p cxPayload
 	if json.Unmarshal(l, &e) != nil || json.Unmarshal(e.Payload, &p) != nil {

@@ -264,7 +264,7 @@ func (s *server) compactStep(now time.Time, tm Terminals) {
 		for _, tb := range ss.Tabs {
 			for _, p := range tb.Panes {
 				a := p.Agent
-				if a == nil || p.Kind == "codex" || a.sid == "" || a.Ctx == nil || a.Ctx.Window <= 0 || c.busy[a.sid] {
+				if a == nil || p.Kind == "codex" || p.Kind == "omp" || a.sid == "" || a.Ctx == nil || a.Ctx.Window <= 0 || c.busy[a.sid] {
 					continue
 				}
 				r, ok := c.recs[a.sid]
@@ -367,7 +367,7 @@ func (s *server) paneCompact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tp, ok := s.term.pane(b.Session, b.Pane)
-	if !ok || tp.Agent == nil || tp.Agent.sid == "" || tp.Kind == "codex" { // Codex compacts itself
+	if !ok || tp.Agent == nil || tp.Agent.sid == "" || tp.Kind == "codex" || tp.Kind == "omp" { // Codex and omp compact themselves
 		writeJSON(w, 404, map[string]any{"error": "no Claude in that pane"})
 		return
 	}

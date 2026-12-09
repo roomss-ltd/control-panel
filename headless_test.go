@@ -1,4 +1,4 @@
-// Tests for headlessCmd: telling a one-shot agent run (claude -p, codex exec) from an interactive one.
+// Tests for headlessCmd: telling a one-shot agent run (claude -p, codex exec, omp -p) from an interactive one.
 
 package main
 
@@ -14,6 +14,8 @@ func TestHeadlessAgent(t *testing.T) {
 		"claude -p --model haiku --tools ":   true,
 		"/usr/bin/codex exec do the thing":   true,
 		"codex":                              false,
+		"omp":                                false,
+		"omp -p --model haiku hello":         true,
 		"node /usr/lib/claude --print hello": true,
 		"/home/x/.local/bin/claude --dangerously-skip-permissions --append-system-prompt " + strings.Repeat("You are running inside Cube. ", 40) + "-p --model haiku": true,
 	} {
