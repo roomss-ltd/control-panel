@@ -138,6 +138,16 @@ func toolSummary(name string, in map[string]any) string {
 		s = str("query")
 	case "Skill":
 		s = str("skill")
+	case "SendMessage":
+		s = str("to") + ": " + str("message")
+	case "AskUserQuestion":
+		if qs, _ := in["questions"].([]any); len(qs) > 0 {
+			q, _ := qs[0].(map[string]any)
+			s, _ = q["question"].(string)
+			if len(qs) > 1 {
+				s += " (+" + strconv.Itoa(len(qs)-1) + " more)"
+			}
+		}
 	default:
 		keys := make([]string, 0, len(in))
 		for k := range in {

@@ -63,10 +63,12 @@ type codexMirror struct {
 	used, window int64 // the latest request's input tokens, and the model's context window
 	turnAt       int64 // when the turn under way started
 	titled       bool
-	subs         string            // where its subagents' copies go: <copy, less .jsonl>/subagents, as Claude Code keeps them
-	wrapped      map[string]bool   // exec calls: a script around tools whose work comes as items of its own
-	omp          bool              // an omp session file: its lines go through ompEntry
-	held         map[string]string // omp: the calls written when their result comes (ompHeld), by id
+	subs         string              // where its subagents' copies go: <copy, less .jsonl>/subagents, as Claude Code keeps them
+	wrapped      map[string]bool     // exec calls: a script around tools whose work comes as items of its own
+	omp          bool                // an omp session file: its lines go through ompEntry
+	held         map[string]string   // omp: the calls written when their result comes (ompHeld), by id
+	ompJobs      map[string][]string // omp: the agents a task call started, by its id
+	ompSubs      map[string]obj      // omp: each subagent's meta (and its task's start, "text", to match its label), by name
 }
 
 // sync copies what the rollout gained since the last call and returns the copy's state.

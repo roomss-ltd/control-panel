@@ -1,10 +1,12 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ompCopy writes an omp session file of the given lines, copies it the way the tracker does, and returns the
@@ -116,5 +118,229 @@ func TestOmpSessionPaths(t *testing.T) {
 		if got != want {
 			t.Errorf("%s: %q, want %q", path, got, want)
 		}
+	}
+}
+
+// The ask dialog as omp draws it, with the focus on each step in turn (a 48-column pane).
+const (
+	ompAskRadio = `
+ Let me call the ask tool with that HTML form.
+╭─ Ask · 2 of 3 answered ──────────────────────╮
+│ Which database?                              │
+│ ❯ ◉ Postgres                                 │
+│   ○ MySQL                                    │
+│   ○ SQLite                                   │
+│   ○ Other: type your own                     │
+│                                              │
+│ ✓ Which auth flows?                          │
+│    ✓ Password   OAuth   SSO                  │
+│                                              │
+│ ○ Name                                       │
+│   type your answer                           │
+│                                              │
+│   Submit                                     │
+╰──────────────────────────────────────────────╯
+  ⎋ Collecting configuration choices
+ ❓ 11s > ◒ Haiku 4.5 > /tmp ▶─7%──────┃─200K─
+╰─`
+	ompAskChecks = `
+╭─ Ask · 2 of 3 answered ──────────────────────╮
+│ ✓ Which database?                            │
+│    Postgres   ✓ MySQL   SQLite               │
+│                                              │
+│ Which auth flows?                            │
+│ ❯ ☑ Password                                 │
+│   ☐ OAuth                                    │
+│   ☐ SSO                                      │
+│   ☐ Other: type your own                     │
+│                                              │
+│ ○ Name                                       │
+│   type your answer                           │
+│                                              │
+│   Submit                                     │
+╰──────────────────────────────────────────────╯`
+	ompAskText = `
+╭─ Ask · 2 of 3 answered ──────────────────────╮
+│ ✓ Which database?                            │
+│    Postgres   ✓ MySQL   SQLite               │
+│                                              │
+│ ✓ Which auth flows?                          │
+│    ✓ Password   ✓ OAuth   SSO                │
+│                                              │
+│ Project name?                                │
+│ ❯ Name                                       │
+│   │ demo-app                                 │
+│                                              │
+│   Submit                                     │
+╰──────────────────────────────────────────────╯`
+	ompAskSubmit = `
+╭─ Ask · 3 of 3 answered ──────────────────────╮
+│ ✓ Which database?                            │
+│    Postgres   MySQL   ✓ SQLite               │
+│                                              │
+│ ✓ Which auth flows?                          │
+│    ✓ Password   ✓ OAuth   SSO                │
+│                                              │
+│ ✓ Name                                       │
+│   demo-app                                   │
+│                                              │
+│ ❯ Submit                                     │
+│                                              │
+╰──────────────────────────────────────────────╯`
+)
+
+func TestOmpAskDialogReadsAndAnswers(t *testing.T) {
+	keys := func(st []keyStep) string {
+		var s []string
+		for _, x := range st {
+			if x.Text != "" {
+				s = append(s, "<"+x.Text+">")
+			}
+			s = append(s, x.Keys...)
+		}
+		return strings.Join(s, " ")
+	}
+	labels := func(p *Prompt) string {
+		var s []string
+		for _, o := range p.Opts {
+			s = append(s, o.Label)
+		}
+		return strings.Join(s, "|")
+	}
+
+	p := ompPrompt(ompAskRadio)
+	if p == nil || p.Q != "Which database?" || p.Multi || labels(p) != "Postgres|MySQL|SQLite|Other|"+ompSubmitAll || !p.Opts[0].Sel || !p.Opts[0].Checked || p.Opts[2].Checked || !p.Opts[3].Text {
+		t.Fatalf("radio: %+v", p)
+	}
+	if len(p.Tabs) != 3 || p.Tabs[0].Done || !p.Tabs[1].Done || p.Tabs[2].Done || p.Tabs[2].Label != "Name" || p.Sig == "" {
+		t.Fatalf("radio tabs: %+v", p.Tabs)
+	}
+	for _, c := range []struct {
+		a    Answer
+		want string
+	}{
+		{Answer{Choose: "SQLite"}, "Down Down Enter"},
+		{Answer{Choose: "Postgres"}, "Enter"},
+		{Answer{Choose: "Other", Text: "CockroachDB"}, "Down Down Down Ctrl u <CockroachDB> Enter"},
+		{Answer{Choose: ompSubmitAll}, "Tab Tab Tab Enter"},
+	} {
+		st, err := p.steps(c.a)
+		if err != nil || keys(st) != c.want {
+			t.Errorf("radio %+v: %q %v, want %q", c.a, keys(st), err, c.want)
+		}
+	}
+	if _, err := p.steps(Answer{Choose: "Other"}); err != errNoText {
+		t.Errorf("Other with no words: %v", err)
+	}
+
+	p = ompPrompt(ompAskChecks)
+	if p == nil || p.Q != "Which auth flows?" || !p.Multi || labels(p) != "Password|OAuth|SSO|Other|"+ompSubmitAll || !p.Opts[0].Checked || p.Opts[1].Checked {
+		t.Fatalf("checks: %+v", p)
+	}
+	for _, c := range []struct {
+		a    Answer
+		want string
+	}{
+		{Answer{Checks: []string{"Password", "SSO"}}, "Down Down Space Enter"},
+		{Answer{Checks: []string{"OAuth"}}, "Space Down Space Enter"},
+		{Answer{Checks: []string{"Password"}, Text: "Magic link"}, "Down Down Down Ctrl u <Magic link> Enter"},
+		{Answer{Choose: ompSubmitAll}, "Tab Tab Enter"},
+	} {
+		st, err := p.steps(c.a)
+		if err != nil || keys(st) != c.want {
+			t.Errorf("checks %+v: %q %v, want %q", c.a, keys(st), err, c.want)
+		}
+	}
+
+	p = ompPrompt(ompAskText)
+	if p == nil || p.Q != "Project name?" || labels(p) != "Name|"+ompSubmitAll || !p.Opts[0].Text || p.Opts[0].Value != "demo-app" {
+		t.Fatalf("text: %+v", p)
+	}
+	if st, err := p.steps(Answer{Choose: "Name", Text: "other-app"}); err != nil || keys(st) != "Ctrl u <other-app> Enter" {
+		t.Errorf("text: %q %v", keys(st), err)
+	}
+
+	p = ompPrompt(ompAskSubmit)
+	if p == nil || p.Q != "Submit your answers?" || labels(p) != "Submit" || len(p.Review) != 3 ||
+		p.Review[0] != (PromptQA{"Which database?", "SQLite"}) || p.Review[1] != (PromptQA{"Which auth flows?", "Password, OAuth"}) || p.Review[2] != (PromptQA{"Name", "demo-app"}) {
+		t.Fatalf("submit: %+v", p)
+	}
+	if st, err := p.steps(Answer{Choose: "Submit"}); err != nil || keys(st) != "Enter" {
+		t.Errorf("submit: %q %v", keys(st), err)
+	}
+	if p := ompPrompt("╭─ Ask · 4 of 4 answered ─╮\n│ ✓ Which repo?  │\n│    ✓ api       │\n╰────────╯"); p != nil {
+		t.Errorf("a dialog with nothing in focus: %+v", p)
+	}
+	if promptOf("omp", "  1. Yes\n❯ 2. No\nEnter to select · Esc to cancel") != nil || promptOf("claude", ompAskRadio) != nil {
+		t.Error("each agent's dialog is read by its own reader")
+	}
+}
+
+func TestOmpAskReadsItsFormAndAnswers(t *testing.T) {
+	qs := ompForm(`<form><fieldset><legend>Which database?</legend><label><input type="radio" name="db" value="pg" checked> Postgres &amp; co</label>` +
+		`<label><input type="radio" name="db" value="sq"> SQLite</label></fieldset><fieldset><legend>Which auth flows?</legend>` +
+		`<label><input type="checkbox" name="auth" value="pw"> Password</label><label><input type="checkbox" name="auth" value="oa"> OAuth</label></fieldset>` +
+		`<fieldset><label>Project name <input type="text" name="n"></label></fieldset></form>`)
+	b, _ := json.Marshal(qs)
+	want := `[{"multiSelect":false,"options":[{"label":"Postgres \u0026 co"},{"label":"SQLite"}],"question":"Which database?"},` +
+		`{"multiSelect":true,"options":[{"label":"Password"},{"label":"OAuth"}],"question":"Which auth flows?"},` +
+		`{"multiSelect":false,"options":[],"question":"Project name"}]`
+	if string(b) != want {
+		t.Fatalf("form:\n%s\nwant\n%s", b, want)
+	}
+	a := ompAnswers(json.RawMessage(`{"answers":[{"name":"db","question":"Which database?","answer":"SQLite"},{"name":"auth","question":"Which auth flows?","answer":["Password","OAuth"]}]}`))
+	if a != "Which database?\n→ SQLite\n\nWhich auth flows?\n→ Password, OAuth" {
+		t.Fatalf("answers: %q", a)
+	}
+	_, lines := ompCopy(t, []string{
+		`{"type":"message","timestamp":"2026-11-02T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"pick"}]}}`,
+		`{"type":"message","timestamp":"2026-11-02T10:00:02.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"toolu_09","name":"ask","arguments":{"html":"<form><fieldset><legend>Which database?</legend><label><input type=\"radio\" name=\"db\"> SQLite</label></fieldset></form>","i":"Choosing"}}],"model":"claude-opus-5-5","stopReason":"toolUse"}}`,
+	})
+	if doing, final := lastTurn(lines); final || doing != "AskUserQuestion: Which database?" {
+		t.Fatalf("waiting on its answer: %q %v", doing, final)
+	}
+}
+
+func TestOmpSubagentsAreListedAndNamed(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "sessions", "-work", "2026-11-02T10-00-00-000Z_0199c0de-0000-7000-8000-000000000001.jsonl")
+	os.MkdirAll(strings.TrimSuffix(src, ".jsonl"), 0o700)
+	lines := []string{
+		`{"type":"session","timestamp":"2026-11-02T10:00:00.000Z","cwd":"/work"}`,
+		`{"type":"message","timestamp":"2026-11-02T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"audit it"}]}}`,
+		`{"type":"message","timestamp":"2026-11-02T10:00:02.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"toolu_07","name":"task","arguments":{"context":"# Goal","tasks":[{"name":"DeadCode","agent":"scout","task":"# Target\nFind unused modules under app/, the scripts nobody calls, and the settings keys no code reads; list each with its evidence and a one-line fix."},{"name":"Docs","task":"# Target\nCheck the docs."}],"i":"Spawning"}}],"model":"claude-opus-5-5","stopReason":"toolUse"}}`,
+		`{"type":"message","timestamp":"2026-11-02T10:00:03.000Z","message":{"role":"toolResult","toolCallId":"toolu_07","toolName":"task","content":[{"type":"text","text":"Spawned 2 background agents."}],"isError":false}}`,
+		`{"type":"model_usage","timestamp":"2026-11-02T10:00:03.500Z","purpose":"task-label","model":"claude-haiku-4-5","completion":{"prompt":"<user>\n# Target\nFind unused modules under app/, the scripts nobody calls, and  the\nsettings keys no code reads; list each with its evidence and a one-line fix.\n# Change\n…","reply":"<title>Audit the code for dead modules</title>"}}`,
+		`{"type":"message","timestamp":"2026-11-02T10:00:03.700Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"toolu_0a","name":"write","arguments":{"path":"agent://all","content":"Skip vendored code."}},{"type":"toolCall","id":"toolu_0b","name":"write","arguments":{"path":"proc://Docs/kill","content":""}}],"model":"claude-opus-5-5","stopReason":"toolUse"}}`,
+		`{"type":"message","timestamp":"2026-11-02T10:00:04.000Z","message":{"role":"assistant","content":[{"type":"text","text":"Both are running."}],"model":"claude-opus-5-5","stopReason":"stop"}}`,
+	}
+	os.WriteFile(src, []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	sub := `{"type":"session","timestamp":"2026-11-02T10:00:02.500Z","cwd":"/work","parentSession":"x","forkTrigger":"task"}` + "\n" +
+		`{"type":"message","timestamp":"2026-11-02T10:00:02.600Z","message":{"role":"user","content":[{"type":"text","text":"Find unused modules"}]}}` + "\n" +
+		`{"type":"message","timestamp":"2026-11-02T10:00:05.000Z","message":{"role":"assistant","content":[{"type":"toolCall","id":"toolu_08","name":"bash","arguments":{"command":"ls app"}}],"model":"claude-opus-5-5","stopReason":"toolUse"}}` + "\n"
+	os.WriteFile(filepath.Join(strings.TrimSuffix(src, ".jsonl"), "DeadCode.jsonl"), []byte(sub), 0o600)
+
+	tr := &termTracker{omp: codexMirrors{dir: filepath.Join(dir, "copies"), omp: true}}
+	m := tr.omp.sync(src, filepath.Join(dir, "copies", "0199c0de-0000-7000-8000-000000000001.jsonl"))
+	now := time.Now()
+	tr.ompSubagents(src, m, now)
+	var c subagentCache
+	subs := c.list(m.out, false, now)
+	if len(subs) != 1 || subs[0].ID != "DeadCode" || subs[0].Desc != "DeadCode: Audit the code for dead modules" || subs[0].Type != "scout" || !subs[0].BG || subs[0].Doing != "Bash: ls app" {
+		t.Fatalf("subagents: %+v", subs)
+	}
+	if p, s, err := subagentPath(m.out, "", "toolu_07-DeadCode"); err != nil || s.ID != "DeadCode" || filepath.Base(p) != "agent-DeadCode.jsonl" {
+		t.Fatalf("the chat's row opens its subagent: %q %+v %v", p, s, err)
+	}
+	out, _ := readFrom(m.out, 0)
+	items, _ := parseChat(out)
+	var got []string
+	for _, it := range items {
+		if it.K == "tool" || it.K == "result" {
+			got = append(got, it.K+":"+it.Name+":"+it.Text)
+		}
+	}
+	if strings.Join(got, "|") != "tool:Agent:DeadCode|tool:Agent:Docs|result::Spawned 2 background agents.|result::Started in the background|tool:SendMessage:all: Skip vendored code.|tool:TaskStop:Docs" {
+		t.Fatalf("task rows: %q", got)
 	}
 }

@@ -104,9 +104,21 @@ status plugin's files), `skills.go`.
 panel can read directly, so `codex.go` copies its rollout into a Claude-format file as it grows and everything
 downstream treats it as a Claude chat. An omp (the oh-my-pi coding agent) is copied the same way by `omp.go`, from
 the session file it keeps open (`~/.omp/agent/sessions/<folder>/<time>_<id>.jsonl`): its edits come out as Edits
-with their diff and its todo tool as a TodoWrite. omp has no hooks, so its state comes from how its conversation
-ends: a finished reply waits on you, a pending `ask` asks you something, anything else is working. The model shown
-is what the latest real reply ran on, never a default.
+with their diff, its todo tool as a TodoWrite, its `ask` as an AskUserQuestion (the questions read from its form,
+your answers in its result), and its `task` as one Agent call per subagent. Each subagent's own session file (in a
+folder named after the parent's) is copied beside the parent's copy with a meta file, so the chat lists omp's
+subagents as it does Claude Code's, named by the label omp's small model gives each one. A write to `agent://…` shows
+as a message to the subagents and one to `proc://<name>/kill` as stopping one. omp has no hooks, so its state comes
+from how its conversation ends: a finished reply waits on you (working while its subagents still run), a pending
+`ask` asks you something, anything else is working. The model shown is what the latest real reply ran on, never a
+default. An omp's chat shows its work as its terminal does: every thought, command with its output and diff open,
+and no turn folded away (a row you close stays closed).
+
+omp's **ask dialog** is read off its screen (`ompPrompt` in `omp.go`) into the same question card a Claude's
+dialog gets: the question in focus with its choices (a radio's chosen answer preselected, a checkbox question's
+ticks, "Other" as free text, a text question's field), the other questions as steps, and a "Submit all answers now"
+choice; with the focus on Submit, the review of every answer. An answer is typed with omp's own keys (`ompSteps`):
+arrows and Enter for a choice, Space for ticks, Ctrl-u and the words for text, Tab to reach Submit.
 
 The chat's header has a **model menu** (`MODELS` and `renderModels` in `web/app.js`): the model pill opens a list
 of models and an effort slider. For a Claude it lists Opus 5.5, Fable 5.2, Sonnet 5.5 and Haiku 5.5, with effort
@@ -143,8 +155,9 @@ message that carries a component stays in view after the fold.
 
 **How it works.** Each spec is a JSON Schema with a tool-style description and examples. The page gets them all as
 `/cpc-specs.js`; at start-up the panel also writes them as a Claude Code skill, `cp-components`
-(`<state folder>/skills/cp-components/SKILL.md`), and makes `~/.claude/skills/cp-components` a symlink to it, so
-every Claude on the machine knows the components and their fields. It never replaces a real folder or a link to
+(`<state folder>/skills/cp-components/SKILL.md`), and makes `~/.claude/skills/cp-components` and
+`~/.agents/skills/cp-components` (the user skill folder omp reads) symlinks to it, so every Claude and omp on the
+machine knows the components and their fields. It never replaces a real folder or a link to
 anything else there, and a test panel (`-insecure-no-access`) never makes the link. Files a chat hands over are
 read through the Files roots (`~` and `/tmp`), not only the session's own files ([files.md](files.md)).
 

@@ -147,9 +147,9 @@ They must resolve in that shell (`panes.go`):
 If you start your agents by hand in a "Shell" pane instead, the panel still recognises them (it identifies
 agents by their process and Claude Code's own session files), but "Resume" types `$CP_CLAUDE_CMD`.
 
-The panel also gives every Claude on the machine its components skill: at start-up it writes
+The panel also gives every Claude and omp on the machine its components skill: at start-up it writes
 `~/.local/state/control-panel/skills/cp-components/SKILL.md` from the specs and makes
-`~/.claude/skills/cp-components` a symlink to that folder. It replaces only a link that dangles or points at another
+`~/.claude/skills/cp-components` and `~/.agents/skills/cp-components` (for omp) symlinks to that folder. It replaces only a link that dangles or points at another
 panel's `…/skills/cp-components`; a real folder there is left alone and logged. A test panel
 (`-insecure-no-access`) writes the file but never makes the link.
 

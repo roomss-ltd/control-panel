@@ -581,9 +581,13 @@ func waitUntil(d time.Duration, ok func() bool) bool {
 // at once instead of after the tracker's next look.
 func (s *server) answer(w http.ResponseWriter, r *http.Request, session string, pane int, sig string, a Answer, what string) {
 	screen, err := s.z.dump(session, pane)
+	kind := ""
+	if tp, ok := s.term.pane(session, pane); ok {
+		kind = tp.Kind
+	}
 	var p *Prompt
 	if err == nil {
-		p = parsePrompt(screen)
+		p = promptOf(kind, screen)
 	}
 	if p == nil || p.Sig != sig {
 		writeJSON(w, 409, map[string]any{"error": "that question is no longer on screen"})
@@ -623,7 +627,7 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request, session string, 
 	for range 5 { // the dialog's next state: the next question, the review, or gone
 		time.Sleep(120 * time.Millisecond)
 		if screen, err := s.z.dump(session, pane); err == nil {
-			if next := parsePrompt(screen); next == nil || next.Sig != sig {
+			if next := promptOf(kind, screen); next == nil || next.Sig != sig {
 				out["moved"], out["prompt"] = true, next
 				break
 			}

@@ -521,7 +521,7 @@ func (t *termTracker) update(now time.Time, live []string, res Resources, keyOf 
 				pr = probe{at: now}
 				if s, id, ok := splitPaneKey(k); ok {
 					if screen, err := t.z.dump(s, id); err == nil {
-						pr.p = parsePrompt(screen)
+						pr.p = promptOf(in.Agent, screen)
 					}
 				}
 				t.probes[k], probed = pr, true
@@ -545,7 +545,7 @@ func (t *termTracker) update(now time.Time, live []string, res Resources, keyOf 
 				dp = probe{at: now}
 				if s, id, ok := splitPaneKey(k); ok {
 					if screen, err := t.z.dump(s, id); err == nil {
-						dp.p = parsePrompt(screen)
+						dp.p = promptOf(ag.agentKind(), screen)
 					}
 				}
 				t.prompts[k] = dp

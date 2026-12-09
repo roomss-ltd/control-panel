@@ -237,8 +237,11 @@ The status of a Claude pane is read from Claude Code's own files, not from scree
   like any other. Codex status comes from the status plugin's word and from the rollout.
 - omp (`omp.go`): the session file omp keeps open, `~/.omp/agent/sessions/<folder>/<time>_<id>.jsonl` (found
   through `/proc/<pid>/fd`), is copied by the same copier into `~/.cache/control-panel/omp/<id>.jsonl`. An edit
-  or a to-do update is written when its result comes, from the result's details (the diff, the whole list). Its
-  status comes from the copy alone: omp has no hooks.
+  or a to-do update is written when its result comes, from the result's details (the diff, the whole list). A `task`
+  call becomes one Agent call per subagent, with a meta file in the copy's `subagents/` folder; each subagent's
+  session file (`<parent's file less .jsonl>/<name>.jsonl`) is copied there as `agent-<name>.jsonl` while it is
+  written, and omp's `task-label` model calls rename it. Its status comes from the copy alone: omp has no hooks. Its
+  ask dialog is read from the screen by `ompPrompt` and answered by `ompSteps` (`promptOf` picks the reader by kind).
 - Pane states (`terminals.go`): `asking`, `waiting`, `working`, `background`, `compacting`, `error`, `ready`,
   `stalled` (busy for 15 minutes with no transcript write, no tty output and under 2% CPU), `idle`, `running`,
   `stopped`, `stuck`, `exited`.
@@ -343,7 +346,7 @@ Everything the panel keeps is under the user's home directory. Nothing is stored
 | `~/.config/control-panel/limits.json` | the balancer's rules |
 | `~/.config/control-panel/ci.json` | the CI page's settings (`-ci-config`); written by you |
 | `~/.local/state/control-panel/` | the directory of `-audit-file`: `audit.jsonl`, `notes.json`, `tokens.json`, `du.json`, `assistant.json`, `chapters.json`, `digests.json`, `compact.json`, `client-errors.jsonl`, `files-timings.jsonl`, `uploads/`, `btw.json` and `btw/` (side threads and their digests), `skills/cp-components/SKILL.md` (the generated skill) |
-| `~/.claude/skills/cp-components` | a symlink to the generated skill's folder (not made by a test panel) |
+| `~/.claude/skills/cp-components`, `~/.agents/skills/cp-components` | symlinks to the generated skill's folder, for Claude Code and omp (not made by a test panel) |
 | `~/.cache/control-panel/snaps`, `~/.cache/control-panel/pipelines` | HTML snaps drawn in chats, stored by content hash; agents' deploy spec files |
 | `~/.local/state/control-panel/browser/` | the owner's Chromium profile, tabs, DevTools files, logs |
 | `~/.local/state/control-panel/agent-browsers/` | agents' browser registry, timelines and recordings (trails) |

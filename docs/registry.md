@@ -191,8 +191,9 @@ The description also says that in the control panel a chart is a `cp:chart` bloc
 with a chart plugin installed (easel's `chart`) otherwise has Claude draw there and say "I charted it" next to a chat
 with no chart in it.
 
-On a real panel it then makes `~/.claude/skills/cp-components` a symlink to that folder, so every Claude session on
-the box loads it:
+On a real panel it then makes `~/.claude/skills/cp-components` and `~/.agents/skills/cp-components` (where omp
+reads user skills) symlinks to that folder, so every Claude and omp session on the box loads it. Each link is
+treated alike:
 
 - nothing there: the link is created;
 - a link that dangles, or points at another `…/skills/cp-components` (another panel's state folder): replaced;

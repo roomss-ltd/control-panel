@@ -1227,7 +1227,7 @@ function findPane(session, id) {
 // ---------- pane drawer: chat, terminal ----------
 const coarse = matchMedia('(pointer: coarse)').matches;
 const D = { key: null, session: '', pane: -1, mode: 'chat', es: null, got: false, items: [], before: 0, title: '', root: '', seen: 0, q: '', pick: null,
-  view: null, cols: 0, rows: 0, state: '', fit: !coarse, openTools: new Set(), ended: false, stale: false, files: [], sending: false };
+  view: null, cols: 0, rows: 0, state: '', fit: !coarse, openTools: new Set(), shutTools: new Set(), ended: false, stale: false, files: [], sending: false };
 const F = { open: false, list: null, root: '', filter: 'all', path: '', timer: 0 };
 // the Files panel lists the documents a session made (HTML, Markdown), not code or Claude's own memory files
 const isDoc = (p) => /\.(md|markdown|html?)$/i.test(p) && !p.includes('/.claude/projects/');
@@ -1374,7 +1374,10 @@ function onScreen(u) {
 // ---- chat: Codex's work log drawn with beautifului.dev's components (tool chips, thinking trace, task rows) ----
 const durOf = (it, r) => (r?.t && it.t && r.t >= it.t && r.t - it.t >= 1 ? fmtDur(r.t - it.t) : '');
 const failIc = (r, running) => (running ? '<i class="spin"></i>' : r?.err ? `<span class="ev-bad" title="Failed">${ic('x-circle-f')}</span>` : '');
-const opened = (id) => (D.openTools.has(id) ? ' open' + dropAttr('d:' + id) : '');
+// an omp's chat shows its work as its terminal does: every thought, command with its output and diff open (a click
+// still closes one, and it stays closed: shutTools), and no turn folded away. chatHTML sets it for the chat it draws
+let openAll = false;
+const opened = (id) => (D.openTools.has(id) ? ' open' + dropAttr('d:' + id) : openAll && !D.shutTools.has(id) ? ' open' : '');
 const chev = ic('angle-right', 'ev-chev');
 const shim = (t, cls = '') => `<span class="t-shimmer${cls ? ' ' + cls : ''}" data-text="${esc(t)}">${esc(t)}</span>`;
 const verbHTML = (v, running) => (running ? shim(v, 'ev-v') : `<span class="ev-v">${esc(v)}</span>`);
@@ -1447,7 +1450,18 @@ const mdc = (t, reply = '') => {
   return h;
 };
 
+// A question the agent asked you (AskUserQuestion, an omp's ask): its questions and their choices, then your answers.
+function askEv(it, r, running, fr) {
+  let qs = [];
+  try { qs = JSON.parse(it.in || '{}').questions || []; } catch { /* not JSON: the summary line only */ }
+  const md = qs.map((q) => `**${q.question || ''}**` + (q.options || []).map((o) => `\n- ${o.label || ''}`).join('')).join('\n\n');
+  const body = (md ? `<div class="md ev-md">${mdc(md)}</div>` : '') + (r ? `<pre class="ev-out${r.err ? ' err' : ''}">${esc(r.text || '')}</pre>` : '');
+  return `<details class="ev${r?.err ? ' err' : ''}${fr}"${opened(it.id)} data-id="${esc(it.id)}"><summary>${ic('help-circle', 'ev-ic')}${verbHTML(running ? 'Asking' : 'Asked', running)}` +
+    `${it.text ? `<span class="ev-a chipx">${esc(it.text)}</span>` : ''}${failIc(r, running)}${chev}</summary>${body ? `<div class="ev-body">${body}</div>` : ''}</details>`;
+}
+
 function otherEv(it, r, running, fr = '') {
+  if (it.name === 'AskUserQuestion') return askEv(it, r, running, fr);
   if (PLAN.has(it.name)) return `<div class="ev plain${fr}">${ic('list-check', 'ev-ic')}<span class="ev-v">Updated the plan</span></div>`;
   const agent = it.name === 'Agent' || it.name === 'Task';
   const verb = agent ? (running ? 'Delegating' : 'Delegated') : it.name === 'Skill' ? 'Used skill' : it.name === 'Result' ? 'Result' : 'Used';
@@ -1593,6 +1607,7 @@ function paintChat(body, html) {
 }
 // A pane's transcript (or a subagent's, via c) as HTML: messages, and each tool call paired with its result.
 function chatHTML(p, c = D) {
+  openAll = p?.kind === 'omp';
   const items = c.items;
   const res = new Map();
   const tools = new Set();
@@ -1646,7 +1661,7 @@ function chatHTML(p, c = D) {
     h += CHUNK; // each turn paints on its own (paintChat)
     if (t.user >= 0) h += userMsg(items[t.user], fresh(t.user));
     if (t.work.length) {
-      const live = (working && n >= openFrom) || (last && t.final < 0); // the turn in progress stays open, as a live trace
+      const live = openAll || (working && n >= openFrom) || (last && t.final < 0); // the turn in progress stays open, as a live trace
       // a finished turn's messages that draw a component stay out of the fold, after it: what it drew is meant to be
       // seen (and when they were all its work, there is no fold at all). The registry's own reading (mdc, memoised),
       // so a cp: fence quoted inside a longer fence stays narration, in the fold
@@ -2655,7 +2670,7 @@ function apInit(q) {
   const opts = q.opts || [];
   D.ans = {
     sig: q.sig,
-    pick: q.multi ? '' : (opts.find((o) => o.sel && !o.next) || opts[0])?.label,
+    pick: q.multi ? '' : (opts.find((o) => o.checked && !o.box) || opts.find((o) => o.sel && !o.next) || opts[0])?.label, // an omp marks its chosen radio
     checks: new Set(opts.filter((o) => o.checked && !o.text).map((o) => o.label)),
     text: opts.find((o) => o.text)?.value || '',
     busy: false,
@@ -3540,7 +3555,8 @@ $('#dr-body').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.ta
 for (const el of [$('#dr-body'), $('#sa-body')]) el.addEventListener('toggle', (e) => {
   const id = e.target.dataset?.id;
   if (!id) return;
-  if (!e.target.open) { D.openTools.delete(id); delete e.target.dataset.drop; return; }
+  if (!e.target.open) { D.openTools.delete(id); if (openAll) D.shutTools.add(id); delete e.target.dataset.drop; return; }
+  if (D.shutTools.delete(id) || openAll) return; // opened as drawn (or again by hand), not newly: nothing drops in
   D.openTools.add(id);
   markOpened('d:' + id);
   e.target.dataset.drop = OPENED.get('d:' + id); // its contents drop in
