@@ -344,3 +344,46 @@ func TestOmpSubagentsAreListedAndNamed(t *testing.T) {
 		t.Fatalf("task rows: %q", got)
 	}
 }
+
+// ompAskContext is a question with a paragraph of context above its legend, the paragraph wrapped over lines, and a
+// text question not yet answered showing its placeholder.
+const ompAskContext = `
+╭─ Ask · 1 of 3 answered ─────────────────────────────────────╮
+│ A teammate already ran a cleanup lane (docs/plans/cleanup/, │
+│ three PRs). It stopped before its last level: the rules.    │
+│                                                             │
+│ How does this work relate to that lane?                     │
+│ ❯ ◉ Continue that lane: its rules apply; our ledger becomes │
+│     the census for the remaining levels                     │
+│   ○ A new lane with its own rules                           │
+│   ○ Other: type your own                                    │
+│                                                             │
+│ ✓ Who decides on the ledger items?                          │
+│    ✓ Me (the person in t…   The teammate…   Me for docs…    │
+│                                                             │
+│ ○ Your name, so decisions can be recorded                   │
+│   e.g. Sam                                                  │
+│                                                             │
+│   Submit                                                    │
+╰─────────────────────────────────────────────────────────────╯`
+
+func TestOmpAskQuestionWithContext(t *testing.T) {
+	p := ompPrompt(ompAskContext)
+	if p == nil || p.Q != "How does this work relate to that lane?" ||
+		len(p.Ctx) != 1 || p.Ctx[0] != "A teammate already ran a cleanup lane (docs/plans/cleanup/, three PRs). It stopped before its last level: the rules." {
+		t.Fatalf("question and context: %+v", p)
+	}
+	if len(p.Tabs) != 3 || p.Tabs[0].Label != p.Q || !p.Tabs[1].Done || p.Tabs[2].Done || p.ompLeft != 3 {
+		t.Fatalf("steps: %+v %d", p.Tabs, p.ompLeft)
+	}
+	if len(p.Opts) != 4 || p.Opts[0].Label != "Continue that lane: its rules apply; our ledger becomes the census for the remaining levels" || !p.Opts[0].Checked {
+		t.Fatalf("options: %+v", p.Opts)
+	}
+	sub := ompPrompt(strings.Replace(strings.Replace(ompAskContext, "│ ❯ ◉ Continue", "│ ✓ Relate      ", 1), "│   Submit    ", "│ ❯ Submit    ", 1))
+	if sub == nil || sub.Q != "Submit your answers?" || sub.Ctx != nil {
+		t.Fatalf("submit: %+v", sub)
+	}
+	if r := sub.Review[len(sub.Review)-1]; r.A != "" {
+		t.Errorf("a placeholder taken for an answer: %+v", r)
+	}
+}

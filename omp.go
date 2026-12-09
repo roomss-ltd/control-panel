@@ -618,11 +618,14 @@ func ompPrompt(screen string) *Prompt {
 	focus, submit := -1, false
 	var cur *PromptOpt // the option a wrapped line continues
 	var field *PromptOpt
+	text := false // the line before was the open question's text: a line under it continues it
 	for _, l := range body {
 		if strings.TrimSpace(l) == "" {
-			cur = nil
+			cur, text = nil, false
 			continue
 		}
+		wrapped := text
+		text = false
 		rs := []rune(l)[ind:]
 		in := indentOf(string(rs))
 		t := strings.TrimSpace(string(rs))
@@ -639,12 +642,19 @@ func ompPrompt(screen string) *Prompt {
 			p.Tabs = append(p.Tabs, PromptTab{Label: trunc(strings.TrimSpace(string([]rune(t)[1:])), 80), Done: mark == '✓'})
 			p.Review = append(p.Review, PromptQA{Q: p.Tabs[len(p.Tabs)-1].Label})
 			cur = nil
-		case in == 0 && !sel: // the open question's legend
-			focus = len(p.Tabs)
-			p.Q = trunc(t, 200)
-			p.Tabs = append(p.Tabs, PromptTab{Label: trunc(t, 80)})
-			p.Review = append(p.Review, PromptQA{Q: trunc(t, 80)})
-			cur = nil
+		case in == 0 && !sel: // the open question's text: a paragraph of context, then its legend over its options
+			switch {
+			case wrapped:
+				p.Q += " " + t
+			case focus >= 0 && focus == len(p.Tabs)-1 && len(p.Opts) == 0: // the paragraph before was context
+				p.Ctx, p.Q = append(p.Ctx, p.Q), t
+			default:
+				focus, p.Q = len(p.Tabs), t
+				p.Tabs = append(p.Tabs, PromptTab{})
+				p.Review = append(p.Review, PromptQA{})
+			}
+			p.Tabs[focus].Label, p.Review[focus].Q = trunc(p.Q, 80), trunc(p.Q, 80)
+			text, cur = true, nil
 		case ompMarks[mark] && focus >= 0 && focus == len(p.Tabs)-1: // one of its options
 			o := PromptOpt{Label: strings.TrimSpace(string([]rune(t)[1:])), Sel: sel}
 			if mark == '☑' || mark == '☐' {
@@ -664,10 +674,10 @@ func ompPrompt(screen string) *Prompt {
 			field, cur = &p.Opts[len(p.Opts)-1], nil
 		case field != nil && strings.HasPrefix(t, "│"):
 			field.Value = strings.TrimSpace(strings.TrimPrefix(t, "│"))
-		case in > 0 && len(p.Review) > 0 && focus != len(p.Tabs)-1: // under a closed question: its answer
+		case in > 0 && len(p.Review) > 0 && focus != len(p.Tabs)-1: // under a closed question: its answer, if it has one
 			r := &p.Review[len(p.Review)-1]
-			if t == "type your answer" {
-				continue
+			if !p.Tabs[len(p.Tabs)-1].Done {
+				continue // its placeholder ("type your answer", "e.g. …") or its choices, none picked
 			}
 			var picked []string
 			for _, part := range ompGapRe.Split(t, -1) {
@@ -686,9 +696,13 @@ func ompPrompt(screen string) *Prompt {
 	for i := range p.Opts {
 		p.Opts[i].Label = trunc(p.Opts[i].Label, 120)
 	}
+	p.Q = trunc(p.Q, 300)
+	for i := range p.Ctx {
+		p.Ctx[i] = trunc(p.Ctx[i], 1500)
+	}
 	switch {
 	case submit:
-		p.Q, p.Opts, p.Tabs = "Submit your answers?", []PromptOpt{{Label: "Submit", Sel: true}}, nil
+		p.Q, p.Ctx, p.Opts, p.Tabs = "Submit your answers?", nil, []PromptOpt{{Label: "Submit", Sel: true}}, nil
 	case focus < 0 || len(p.Opts) == 0:
 		return nil
 	default:
