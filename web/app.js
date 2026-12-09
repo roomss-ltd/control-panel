@@ -1508,7 +1508,7 @@ function changesCard(files) {
 const LONG_MSG = 1500; // characters: a longer message you sent shows its start, and "Show all"
 // a message of yours that Claude hasn't recorded yet: queued (Claude busy), sent (pasted, not taken yet), late (30 s on)
 const ULBL = { queued: ['clock-circle', "Queued · goes to Claude when it's free"], sending: ['clock-circle', 'Sending…'], slow: ['clock-circle', 'Sending… (the network is slow, retrying)'],
-  cxq: ['clock-circle', 'Sent · Codex queued it: it reads it after its current step'],
+  cxq: ['clock-circle', 'Sent · it queued it: it reads it after its current step'],
   sent: ['check', 'Sent · waiting for Claude to take it'], late: ['alert-triangle', "Claude hasn't taken it yet: check the Terminal tab"], failed: ['alert-triangle', 'Not sent'] };
 // One of your messages in a chat: its pasted text, uploaded images and files, and whether the agent has taken it yet.
 function userMsg(it, fr, queued = '', extra = '') {
@@ -1714,14 +1714,14 @@ function chatHTML(p, c = D) {
     const pend = stillPending(PENDING.get(c.key) || [], items).filter((x) => x.st !== 'sent' || now() - x.ackAt < 600);
     PENDING.set(c.key, pend);
     h += CHUNK + pend.map((x) => {
-      const st = x.st === 'sent' ? (isCodex() && agentBusy() ? 'cxq' : now() - x.ackAt > 30 ? 'late' : 'sent') : x.st === 'sending' && x.slow ? 'slow' : x.st; // Codex holds what you send mid-turn until its next step
+      const st = x.st === 'sent' ? (queuesItself() && agentBusy() ? 'cxq' : now() - x.ackAt > 30 ? 'late' : 'sent') : x.st === 'sending' && x.slow ? 'slow' : x.st; // Codex and omp hold what you send mid-turn until their next step
       const waiting = x.st === 'sending' && (OUTBOX.get(c.key)?.jobs || []).indexOf(x) > 0; // behind one going out now: not sent yet
       const btn = (attrs, label) => `<button type="button" class="q-btn" ${attrs}>${label}</button>`;
       const edit = btn(`data-unsend="${x.id}"`, 'Edit'); // back into the chat box, as ↑ does in the terminal
       const extra = x.st === 'failed' && x.box ? `: your earlier message is still in Claude's box<q class="q-box">${esc(x.box)}</q>` +
           `<span class="q-acts">${btn(`data-resend="${x.id}" data-clearbox`, 'Clear it & send')}${btn(`data-takebox="${x.id}"`, 'Edit')}</span>`
         : x.st === 'failed' ? `: ${esc(x.err)}${btn(`data-resend="${x.id}"`, 'Retry')}${edit}`
-        : st === 'late' ? (isCodex() ? '' : edit) + btn(`data-unsend="${x.id}" data-dismiss`, 'Dismiss') // Codex can't give a sent message back: Edit would send it twice
+        : st === 'late' ? (queuesItself() ? '' : edit) + btn(`data-unsend="${x.id}" data-dismiss`, 'Dismiss') // Codex and omp can't give a sent message back: Edit would send it twice
         : waiting ? edit : '';
       return userMsg({ text: x.st === 'sent' ? x.text : x.shown, img: x.st === 'sent' ? 0 : (x.files || []).length }, '', st, extra);
     }).join('');
@@ -1992,7 +1992,11 @@ const CODEX_MODELS = [['gpt-6-astra', 'GPT-6-Astra', 'Frontier agentic coding'],
   ['gpt-6-luna', 'GPT-6-Luna', 'Fast and light'], ['gpt-5.6-sol', 'GPT-5.6-Sol', ''], ['gpt-5.6-terra', 'GPT-5.6-Terra', ''], ['gpt-5.6-luna', 'GPT-5.6-Luna', '']];
 const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const isCodex = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'codex';
-const agentWord = () => (isCodex() ? 'Codex' : 'Claude');
+// an omp pane: Claude's models through omp's own /model (as provider/id) and /effort, sent like a message
+const isOmp = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'omp';
+// Codex and omp queue a message sent mid-turn themselves (the panel pastes it at once) and can't give it back
+const queuesItself = () => isCodex() || isOmp();
+const agentWord = () => (isCodex() ? 'Codex' : isOmp() ? 'omp' : 'Claude');
 const modelsOf = () => (isCodex() ? CODEX_MODELS : MODELS);
 const effortsOf = () => (isCodex() ? CODEX_EFFORTS : EFFORTS);
 const modelName = (id) => (MODELS.concat(CODEX_MODELS).find(([m]) => m === id) || [0, String(id || '').replace(/^claude-/, '').replace(/-(\d+)-(\d+)(-\d{8})?$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase())])[1];
@@ -2053,7 +2057,7 @@ function compactBtn(a, session, pane, cls = '') {
   return `<button type="button" class="cmp ${cls}" data-compact="${esc(session)}|${pane}" title="Context ${pct}% full: summarize the conversation to free it up${by}">${ic('layers-alt')}<span>Compact</span></button>`;
 }
 function renderCompact(p) {
-  const el = $('#dr-compact'), h = p?.agent && p.kind !== 'codex' ? compactBtn(p.agent, D.session, D.pane) : ''; // Codex compacts itself (/compact)
+  const el = $('#dr-compact'), h = p?.agent && p.kind !== 'codex' && p.kind !== 'omp' ? compactBtn(p.agent, D.session, D.pane) : ''; // Codex and omp compact themselves (/compact)
   setHidden(el, !h);
   if (el._h !== h) { el.innerHTML = h; el._h = h; }
   if (!$('#cpop').hidden) cpopHead();
@@ -2357,7 +2361,7 @@ function renderModel(p) {
   btn.hidden = !p?.agent;
   const m = currentModel();
   const lvl = effortsOf().indexOf(m?.effort);
-  setAttr($('#dr-text'), 'placeholder', `Message ${p?.kind === 'codex' ? 'Codex' : 'Claude'}, or / for commands`);
+  setAttr($('#dr-text'), 'placeholder', `Message ${agentWord()}, or / for commands`);
   setText($('#dr-model-t'), m ? modelName(m.id) : 'Model');
   $$('#dr-model-b i').forEach((b, i) => b.classList.toggle('on', i <= lvl));
   setAttr(btn, 'title', m ? `${modelName(m.id)}${m.effort ? ' · ' + m.effort + ' effort' : ''}` : 'Model and effort');
@@ -2515,6 +2519,11 @@ async function setModel(id, effort) {
     const lv = effort || m?.effort || 'medium';
     const r = await api('/api/pane/codexmodel', { session: D.session, pane: D.pane, model: name, effort: lv });
     toast(r.error ? `Codex didn't switch: ${r.error}` : `Codex is on ${name} · ${EFF_NAMES[lv] || lv} for this session`, !!r.error);
+    return;
+  }
+  if (isOmp()) {
+    const text = id ? `/model anthropic/${id}` : `/effort ${effort}`;
+    if (await sendInput({ text, enter: true })) toast(id ? `omp is switching to ${modelName(id)}` : `omp's effort is now ${EFF_NAMES[effort] || effort}`);
     return;
   }
   const text = id ? `/model ${id}` : `/effort ${effort}`;
@@ -2978,6 +2987,11 @@ const CODEX_CMDS = [
   ['/review', 'Review your changes'], ['/diff', 'Show the git diff'], ['/status', 'Model, limits and session'], ['/init', 'Write an AGENTS.md for this repo'],
   ['/mcp', 'MCP servers and their tools'], ['/resume', 'Resume an earlier conversation'], ['/fork', 'Fork this conversation'],
 ];
+const OMP_CMDS = [
+  ['/compact', 'Summarize the conversation to free up context'], ['/new', 'Start a fresh conversation'], ['/model', 'Switch model'],
+  ['/effort', 'Set the reasoning effort'], ['/resume', 'Resume an earlier conversation'], ['/tree', 'Go back to an earlier point'],
+  ['/fork', 'Fork this conversation'], ['/usage', 'Usage limits of your accounts'], ['/settings', 'Settings'], ['/export', 'Export the conversation'],
+];
 const C = { list: [], sel: 0, shut: null };
 // the session's skills (project, yours, each plugin's, claude.ai's), fetched when a chat opens
 async function loadSkills() {
@@ -2994,8 +3008,8 @@ function updateCmds() {
   const m = v.match(/^\/([\w:.-]*)$/);
   if (C.shut !== null && C.shut !== v) C.shut = null; // Esc closes the list until the text changes
   const q = (m?.[1] || '').toLowerCase();
-  const codex = isCodex(); // Codex has its own commands, and Claude's skills aren't its
-  const all = (codex ? [] : D.skills || []).map((s) => [s.cmd, s.desc, s.src]).concat((codex ? CODEX_CMDS : CMDS).map(([n, d]) => [n, d, codex ? 'codex' : 'builtin']));
+  const own = isCodex() ? ['codex', CODEX_CMDS] : isOmp() ? ['omp', OMP_CMDS] : null; // Codex and omp have their own commands, and Claude's skills aren't theirs
+  const all = (own ? [] : D.skills || []).map((s) => [s.cmd, s.desc, s.src]).concat((own ? own[1] : CMDS).map(([n, d]) => [n, d, own ? own[0] : 'builtin']));
   const hit = (x) => x[0].slice(1).toLowerCase().includes(q) || x[0].toLowerCase().split(':').pop().startsWith(q);
   C.list = m && C.shut === null && D.mode === 'chat'
     ? all.filter(hit).concat(q ? all.filter((x) => !hit(x) && x[1].toLowerCase().includes(q)) : []) : [];
@@ -3294,7 +3308,7 @@ $('#dr-term').addEventListener('click', () => { if (!getSelection().toString()) 
 // Claude Code draws on the alternate screen and keeps its own history (zellij holds none for it), so the
 // wheel or a finger over an agent's terminal scrolls Claude's view, as the mouse wheel does over SSH.
 // Shell panes scroll the browser through zellij's history instead.
-const agentTerm = () => { const f = D.key && findPane(D.session, D.pane); return !!f && (!!f.p.agent || /claude|codex/.test(f.p.kind || '')); };
+const agentTerm = () => { const f = D.key && findPane(D.session, D.pane); return !!f && (!!f.p.agent || isAgentKind(f.p.kind)); };
 let wheelAcc = 0;
 function sendWheel(clientX, clientY) {
   const pre = $('#term-pre');
@@ -3551,7 +3565,7 @@ function findTab(session, tab) {
   const s = (S.data.term?.sessions || []).find((x) => x.name === session);
   return { s, tb: s?.tabs.find((t) => t.id === tab) };
 }
-const agentsIn = (panes) => panes.filter((p) => p.agent || p.kind === 'claude' || p.kind === 'codex');
+const agentsIn = (panes) => panes.filter((p) => p.agent || isAgentKind(p.kind));
 const shortCmd = (c) => { const t = String(c || '').split(' ')[0].split('/').pop(); return t.length > 24 ? t.slice(0, 24) + '…' : t; };
 
 function openMenu(btn, kind, session, tab, pane) {

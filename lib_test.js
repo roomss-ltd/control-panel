@@ -333,6 +333,7 @@ test('termState: one word per pane, from what runs in it', () => {
   assert.strictEqual(termState(svc({ state: 'stopped' })), 'stopped');
   assert.strictEqual(termState({ kind: 'shell', state: 'idle' }), 'idle');
   assert.strictEqual(termKind({ kind: 'cmd', state: 'running' }), 'service');
+  assert.strictEqual(termKind({ kind: 'omp', state: 'starting' }), 'agent', 'an omp is an agent before its chat is found');
 });
 const { ORB_STATES, orbHTML } = require('./web/lib.js');
 test('state icons: every state termState names has its own glyph, colour and words', () => {

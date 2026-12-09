@@ -393,7 +393,7 @@ type Resources struct {
 type paneInfo struct {
 	Root     int
 	Comm     string // root's comm (zsh, htop, …)
-	Agent    string // "claude" or "codex" if one runs anywhere in the pane
+	Agent    string // "claude", "codex" or "omp" if one runs anywhere in the pane
 	AgentPID int    // the newest process of that name in it
 	FgPID    int
 	FgComm   string
@@ -584,7 +584,7 @@ func zellijSessions(stats map[int]procStat, btime int64, dir string, cmdline fun
 	return out
 }
 
-// headlessAgent reports whether pi is a one-off `claude -p` / `codex exec` that a program runs for an answer (the
+// headlessAgent reports whether pi is a one-off `claude -p` / `codex exec` / `omp -p` that a program runs for an answer (the
 // panel's own chapter summaries, in the pane the panel runs in). That is a tool call, not an agent working in the pane.
 func headlessAgent(pi *procInfo) bool {
 	return pi != nil && (pi.headless || headlessCmd(pi.cmd))
@@ -777,7 +777,7 @@ func (s *sysSampler) sample(now time.Time, sock sockScan) Resources {
 		if g := groups[pi.key]; g != nil {
 			info.CPU, info.RSS, info.N = g.CPU, g.RSS, g.N
 			for _, pr := range g.Procs {
-				if (pr.Comm == "claude" || pr.Comm == "codex") && !headlessAgent(s.procs[pr.PID]) && (info.AgentPID == 0 || stats[pr.PID].Start > stats[info.AgentPID].Start) {
+				if agentKinds[pr.Comm] && !headlessAgent(s.procs[pr.PID]) && (info.AgentPID == 0 || stats[pr.PID].Start > stats[info.AgentPID].Start) {
 					info.Agent, info.AgentPID = pr.Comm, pr.PID
 				}
 			}

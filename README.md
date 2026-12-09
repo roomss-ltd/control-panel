@@ -11,7 +11,7 @@ assistant that watches over all of it.
 - **Terminals** — every [zellij](https://zellij.dev) session, tab and pane, each with a truthful state
   (working, asking you something, finished, stalled, running a server). Open a pane to see its live screen, type
   into it, answer a permission prompt with one tap, or put several agents' chats side by side.
-- **Claude and Codex agent panes** — for each agent: the chat built from its transcript, its own to-do list,
+- **Claude, Codex and omp agent panes** — for each agent: the chat built from its transcript, its own to-do list,
   subagents and background shells, context-window fill, cost, a model and effort menu, the files it wrote, the pull
   requests it opened and where they are deployed, and automatic context compaction. Every chat is one click away in
   the sidebar.
@@ -51,7 +51,7 @@ phone / laptop ──HTTPS──▶ Cloudflare Access ──▶ cloudflared (dia
 │ 127.0.0.1:7777  web listener                                                               │
 │ 127.0.0.1:7778  agent API (bearer token)    <-- called by vm-agent on the same machine     │
 │                                                                                            │
-│ reads:  /proc, zellij CLI, ~/.claude, ~/.codex, gh, git, aws CLI, the Docker socket        │
+│ reads:  /proc, zellij CLI, ~/.claude, ~/.codex, ~/.omp, gh, git, aws CLI, Docker socket    │
 │ drives: zellij panes, Chromium (its own, over a pipe), Xtigervnc (optional)                │
 │ asks:   Hermes API 127.0.0.1:8642;  proxies its dashboard 127.0.0.1:9119 at /hermes/       │
 └────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -75,7 +75,7 @@ You need a Linux machine (the panel reads `/proc`), a normal user account, and:
 - **Go** — the version in [`go.mod`](go.mod) (currently 1.27.1);
 - **zellij** 0.45 (the version it was built and tested with) on `PATH` (or in `~/.local/bin`);
 - for hosting: **cloudflared** and a Cloudflare account;
-- for agents: **Claude Code** (`claude`) and/or **Codex** (`codex`);
+- for agents: **Claude Code** (`claude`), **Codex** (`codex`) and/or **omp** (`omp`);
 - for the Browser page: a **Chromium** (Playwright's, or `chromium` on `PATH`);
 - optional: `gh`, `rg`, ImageMagick, ffmpeg + faster-whisper (dictation), TigerVNC. The
   [tool matrix in HOSTING.md](docs/HOSTING.md#before-you-start) says what each one enables.
@@ -103,7 +103,7 @@ Before you leave it running, read these four things:
    its pane once its turn ends. Start with `-compact-sessions '<regexp>'` to restrict it, or switch it off in
    the page.
 3. **"New session → Claude Multi" types the value of `CP_CLAUDE_CMD`** (default `claude`) into the new shell, and
-   "Codex" types `codex`. The label is for a box whose `CP_CLAUDE_CMD` starts a multi-agent launcher; with the
+   "Codex" types `codex`, "omp" types `omp`. The label is for a box whose `CP_CLAUDE_CMD` starts a multi-agent launcher; with the
    default it starts a plain Claude Code. To run agents without permission prompts (the panel already surfaces on-screen
    questions), put `export CP_CLAUDE_CMD="claude --dangerously-skip-permissions"` in `panel.env`; without it,
    Claude asks for permissions as normal. See [HOSTING.md](docs/HOSTING.md#3-the-agent-launchers).
@@ -189,7 +189,7 @@ or a live browser is using that Chromium. The agent-API contract with vm-agent i
 | `ci.go`, `ci_progress.go`, `ci_remote.go`, `ci_aws.go` | the CI page: GitHub's runners and runs, the AWS runner hosts |
 | `catalog.go`, `btw.go`, `pipeline.go`, `docker.go` | chat components: the specs and the `cp-components` skill, side threads, deploy pipelines, the local Docker stack |
 | `zellij.go`, `terminals.go`, `panes.go`, `fit.go`, `unqueue.go`, `dirs.go`, `vnc.go` | zellij and the Terminals page |
-| `claude.go`, `codex.go`, `transcript.go`, `agents.go`, `artifacts.go`, `skills.go`, `compact.go`, `pr.go`, `ship.go` | agents, their transcripts and what they produce |
+| `claude.go`, `codex.go`, `omp.go`, `transcript.go`, `agents.go`, `artifacts.go`, `skills.go`, `compact.go`, `pr.go`, `ship.go` | agents, their transcripts and what they produce |
 | `browser*.go`, `cdp.go`, `ws.go` | the Browser, DevTools, agent watching, recordings, websockets |
 | `fs*.go`, `git.go` | Files |
 | `agent.go`, `assistant.go`, `aisession.go`, `aicard.go`, `chapters.go`, `digest.go`, `telegram.go`, `notes.go` | the assistant, notifications, the agent API |

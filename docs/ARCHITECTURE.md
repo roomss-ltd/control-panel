@@ -191,7 +191,7 @@ zellij is driven only through its CLI (`zellij.go`), always as argv, never throu
   or an agent types is audited.
 - **Creating and closing:** `attach --create-background`, `new-tab`, `new-pane`, `close-pane`,
   `close-tab-by-id` and `delete-session --force`. A new Claude or Codex pane gets the command typed into its shell: the value of `CP_CLAUDE_CMD`
-  (default `claude`; `claudeCmd` in panes.go) for "Claude" and `codex` for "Codex" (`termNew` in panes.go;
+  (default `claude`; `claudeCmd` in panes.go) for "Claude", `codex` for "Codex" and `omp` for "omp" (`termNew` in panes.go;
   a resume types `$CP_CLAUDE_CMD --resume <session id>`). Those commands must resolve in the pane's shell.
 - **Headless attach:** zellij 0.45 only creates tabs while some client is attached, so `attachHeadless`
   runs `zellij attach` inside a pty made with util-linux `script`, at the session's own size, for the
@@ -235,6 +235,10 @@ The status of a Claude pane is read from Claude Code's own files, not from scree
 - Codex (`codex.go`): the rollout file `~/.codex/sessions/.../rollout-*-<id>.jsonl` is copied, entry by entry
   as it grows, into a file in Claude Code's transcript format, so the chat, the peek and the agent API read it
   like any other. Codex status comes from the status plugin's word and from the rollout.
+- omp (`omp.go`): the session file omp keeps open, `~/.omp/agent/sessions/<folder>/<time>_<id>.jsonl` (found
+  through `/proc/<pid>/fd`), is copied by the same copier into `~/.cache/control-panel/omp/<id>.jsonl`. An edit
+  or a to-do update is written when its result comes, from the result's details (the diff, the whole list). Its
+  status comes from the copy alone: omp has no hooks.
 - Pane states (`terminals.go`): `asking`, `waiting`, `working`, `background`, `compacting`, `error`, `ready`,
   `stalled` (busy for 15 minutes with no transcript write, no tty output and under 2% CPU), `idle`, `running`,
   `stopped`, `stuck`, `exited`.
