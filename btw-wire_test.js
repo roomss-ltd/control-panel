@@ -417,6 +417,14 @@ test('review.js: a mark of several drawings draws every one, saved or a draft; a
   assert.strictEqual((p.svg.innerHTML.match(/<rect /g) || []).length + (p.svg.innerHTML.match(/<path /g) || []).length, 4);
 });
 
+test('btwFit: a size the owner dragged a popover to keeps a usable minimum and stays inside the view', () => {
+  assert.deepStrictEqual(B.btwFit({ w: 700.4, h: 900.6 }, 100, 50, 1600, 1000), [700, 901]);
+  assert.deepStrictEqual(B.btwFit({ w: 5000, h: 5000 }, 100, 50, 1600, 1000), [1492, 942]); // to the view's edge less 8 px
+  assert.deepStrictEqual(B.btwFit({ w: 10, h: 10 }, 100, 50, 1600, 1000), [288, 192]); // never too small to use
+  assert.strictEqual(B.btwFit(null, 0, 0, 1600, 1000), null);
+  assert.strictEqual(B.btwFit({ w: 'x' }, 0, 0, 1600, 1000), null); // a bad stored value: the default size
+});
+
 test('btwClamp: a popover stays inside the view, its header never above it', () => {
   assert.deepStrictEqual(B.btwClamp(100.4, 200.6, 440, 300, 1600, 1000), [100, 201]);
   assert.deepStrictEqual(B.btwClamp(-500, -500, 440, 300, 1600, 1000), [8, 8]);

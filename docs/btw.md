@@ -235,7 +235,9 @@ it scrolls or its layout changes). It is 27.5rem wide, never wider than the view
 buttons; mouse, pen or touch) moves it, kept inside the view; from then on it stays where the owner put it until it
 closes, through a reply coming in, the box growing or the window shrinking (`BTW.keep(el)`, which the artefact
 panel's own popover uses too). While it is dragged, frames ignore the pointer (`body.btw-drag`), so an artefact
-under it doesn't eat the moves. On a phone (640 px wide or less) it is a bottom sheet, never dragged. It reads as a
+under it doesn't eat the moves. A drag on its bottom-right corner resizes it (at least 288 x 192 px, never past the
+view), and every popover after it opens at that size (`btwSize` in the browser's storage; `btwFit`). On a phone (640 px
+wide or less) it is a bottom sheet, never dragged or resized. It reads as a
 Figma comment thread:
 
 - **First words at once:** `pending` is the owner's words that just started the thread (the code editor's Ask and
