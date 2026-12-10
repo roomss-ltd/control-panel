@@ -140,10 +140,10 @@ Threads start from the two review surfaces beside a **Claude pane's** chat: only
     shrinks to a green check, shown only with the toolbar's Show resolved ([html.md](html.md)). A reply on a resolved
     thread reopens it.
   - **Only the owner resolves a comment.** A turn that ends leaves its thread answered and open, however it went:
-    the comment is done when the owner presses Resolve (or sends its outcome to the main chat).
+    the comment is done only when the owner presses Resolve (sending its outcome to the main chat leaves it open).
     From Enter until the thread has started, the new mark's pin already shows as a thread's, with the amber dot.
   - **⋯ → Send outcome to main chat** sends what the popover shows (the anchor's label, the owner's comment and the
-    last reply) after the page's path and the mark's id, and marks it done. The popover says whether it went. The
+    last reply) after the page's path and the mark's id; the comment stays open until the owner resolves it. The popover says whether it went. The
     message asks the main session to answer in the chat, not in `comments.json`: a threaded pin opens its thread,
     which never shows the mark's own replies.
   - A threaded mark never goes to the chat on its own: the header's **Send** sends only marks without a thread, and

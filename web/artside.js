@@ -90,7 +90,7 @@ const asTo = () => AS.ctx?.kind === 'pane' ? (findPane(AS.ctx.session, AS.ctx.pa
 const asBtw = () => AS.ctx?.kind === 'pane' && !!window.BTW && findPane(AS.ctx.session, AS.ctx.pane)?.p.kind === 'claude';
 // the marks still to send: open, and not a side thread's (that went to its thread; its popover's "Send to main chat"
 // sends it on), nor one whose thread is starting (Send takes it only if that fails)
-const asOpen = () => AS.marks.filter((m) => !m.done && !m.thread && !AS.starting.has(m.id));
+const asOpen = () => AS.marks.filter((m) => !m.done && !m.sent && !m.thread && !AS.starting.has(m.id)); // not yet sent
 const asResolved = () => store.get('asResolved', '') === '1';
 function asHead() {
   const el = $('#art-side'), n = asOpen().length, max = document.body.classList.contains('art-max'), open = AS.marks.filter((m) => !m.done).length;
@@ -110,7 +110,7 @@ function asHead() {
 }
 function asList() {
   const box = $('#art-side .as-list');
-  box.innerHTML = AS.marks.length ? AS.marks.map((m, i) => `<button type="button" class="as-it${m.done ? ' done' : ''}" data-mark="${esc(m.id)}"><span class="n">${i + 1}</span><span class="as-b"><span>${esc(m.text || '(a drawing)')}</span><small>${esc(asLabel(m))}</small></span></button>`).join('')
+  box.innerHTML = AS.marks.length ? AS.marks.map((m, i) => `<button type="button" class="as-it${m.done ? ' done' : ''}" data-mark="${esc(m.id)}"><span class="n">${i + 1}</span><span class="as-b"><span>${esc(m.text || '(a drawing)')}</span><small>${esc(asLabel(m))}${m.sent && !m.done ? ' · sent' : ''}</small></span></button>`).join('')
     : '<div class="empty">Pick a tool above and mark the page.</div>';
 }
 async function asClick(e) {
@@ -212,7 +212,7 @@ async function asSend(only) {
   try { ok = await asDeliver(text); } finally { AS.sending = false; }
   if (!ok) { asHead(); toast(`Couldn't reach ${to}: press Send to try again`, true); return false; }
   const sent = new Set(open.map((m) => m.id));
-  for (const m of AS.marks) if (sent.has(m.id)) m.done = true; // sent: they grey out; the agent's new version comes in on its own
+  for (const m of AS.marks) if (sent.has(m.id)) m.sent = true; // sent: Send skips them; they stay open until the owner resolves them
   await asSave();
   asShow();
   asHead();
@@ -229,13 +229,11 @@ async function asReply(id, text) {
 }
 // a side thread's ⋯ → Send outcome to main chat. t is what its popover shows (the anchor's label, the owner's
 // comment, the last reply); before it go only the panel's own facts (the page's path and title, the mark's id),
-// nothing more from the page or the marks file. The mark is done once it went. true: it went.
+// nothing more from the page or the marks file. The mark stays open: only the owner resolves it. true: it went.
 async function asSendThread(id, t) {
   const to = asTo(), ok = await asDeliver(`[A side thread on the artefact "${AS.title}"]\nFile: ${AS.path} (mark ${id} in ${AS.path}.comments.json)\n\n${t}\n\n` +
     'Answer here in the chat, not in the marks file: the page shows this mark\'s side thread, not replies written to the mark.');
   if (!ok) { toast(`Couldn't reach ${to}`, true); return false; }
-  const m = AS.marks.find((x) => x.id === id);
-  if (m) { m.done = true; asSave(); asShow(); asHead(); }
   toast(`Sent to ${to}`);
   return true;
 }

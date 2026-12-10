@@ -81,7 +81,7 @@ leaving J.A.R.V.I.S closes it.
 **Marks** (`<page>.comments.json`, `{page, saved_at, comments:[mark]}`):
 
 ```
-{id, kind: pin|hl|pen|arrow|box|text, at, x, y, el?, pts?, target, quote?, text, label?, done?, ask?, thread?,
+{id, kind: pin|hl|pen|arrow|box|text, at, x, y, el?, pts?, target, quote?, text, label?, done?, sent?, ask?, thread?,
  shapes?: [{kind: pen|arrow|box, x, y, el?, pts, target}], replies?: [{by: 'owner'|'agent', text, at}]}
 ```
 
@@ -110,7 +110,8 @@ second click:
 
 What a mark draws: while its side thread runs, only its pin, with the amber dot (its drawings fold into it, so the
 page stays clear for the rest of the review); once resolved, nothing, unless Show resolved is on (the pin) or its
-popover is open (the pin and the drawings). The list keeps every mark, done ones dimmed.
+popover is open (the pin and the drawings). The list keeps every mark, done ones dimmed. Sending comments to the chat (Send, or Enter in `asPop`) sets `sent`,
+not `done`: Send skips them next time and the list says "sent", but they stay open until the owner resolves them.
 
 - **Writing a comment.** The page is an agent's HTML, and its scripts share `review.js`'s frame, so the page only
   proposes where (`{op:'anchor'}`: a click with the pin or text tool, a drawing, or Comment or Ask on a selection's

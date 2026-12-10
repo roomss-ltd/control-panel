@@ -155,7 +155,8 @@ test('artifact panel: a page\'s anchor opens an empty popover at the place, and 
   await new Promise((r) => setImmediate(r));
   const [sent] = a.of('chat');
   assert.match(sent, /\n1\. Fix the title\n   Highlighted text \(mark \w+\): <p> The owner says: merge it x+\n   the text: "15 percent <img/);
-  assert.strictEqual(a.run('AS.marks')[0].done, true);
+  assert.deepStrictEqual([a.run('AS.marks')[0].done, a.run('AS.marks')[0].sent], [undefined, true]); // sent, still open: only Resolve closes it
+  assert.strictEqual(a.run('asOpen().length'), 0); // the next Send doesn't send it again
 });
 
 test('artifact panel: a page opens a popover only while it holds the focus; a panel field keeps the focus and its draft', () => {
