@@ -177,15 +177,14 @@ test('threaded marks: pin states, and done following the thread (resolved since 
   assert.deepStrictEqual(asThreadMarks(null, threads, {}).done, {});
 });
 
-test('threaded marks: a turn that ended well since last seen is ended (auto-resolved); failed, stopped or unseen ones are not', () => {
+test('threaded marks: a turn that ends resolves nothing; only the owner resolves a comment', () => {
   const mark = (id, more) => ({ id, kind: 'box', at: '2026-01-01T10:00:00Z', x: 0.5, y: 100, target: '<td>', text: 'note ' + id, ...more });
-  const marks = [mark('a', { thread: 't1' }), mark('b', { thread: 't2' }), mark('c', { thread: 't3' }), mark('d', { thread: 't4', done: true }), mark('e', { thread: 't5' })];
-  const threads = { t1: { state: 'idle' }, t2: { state: 'failed' }, t3: { state: 'idle' }, t4: { state: 'idle' }, t5: { state: 'running' } };
-  // a and b ran when last seen: a answered, b failed (a turn stopped at its budget fails too); c was already answered;
-  // d is done; e still runs
-  const seen = { a: 'running', b: 'running', c: 'replied', d: 'running', e: 'running' };
-  assert.deepStrictEqual([...asThreadMarks(marks, threads, seen).ended], ['t1']);
-  assert.strictEqual(asThreadMarks(marks, threads, {}).ended.length, 0); // never seen running (the page was closed): left to the owner
+  const marks = [mark('a', { thread: 't1' }), mark('b', { thread: 't2' })];
+  const threads = { t1: { state: 'idle' }, t2: { state: 'failed' } };
+  const r = asThreadMarks(marks, threads, { a: 'running', b: 'running' }); // a answered, b failed since last seen
+  assert.deepStrictEqual(r.states, { a: 'replied', b: 'failed' });
+  assert.deepStrictEqual(r.done, {});
+  assert.strictEqual(r.ended, undefined); // nothing for the page to resolve on its own
 });
 
 // review.js (the layer in the page) in a few stubbed DOM nodes: a page scrolled 1,200 px down, one cell under the

@@ -585,12 +585,6 @@ function asThreadSeen(t) {
   }
   asPins();
 }
-// asAutoResolve: Claude finished the comment's thread: it is resolved as its popover's Resolve does (the main session's
-// next prompt hears of it), so its pin and drawings leave the page and it stays in the list as done. A reply reopens it.
-async function asAutoResolve(id) {
-  const r = await api('/api/btw/resolve', { id, auto: true }).catch(() => null); // the digest says Claude finished it
-  if (r?.thread) asThreadSeen(r.thread);
-}
 // the threads on this page: with the page's watch, every 6 s, and every 1.5 s while one of them runs
 async function asThreadPoll() {
   const path = AS.path, running = Object.values(AS.threads).some((t) => t.state === 'running');
@@ -606,9 +600,8 @@ async function asThreadPoll() {
 // resolved since we last looked resolves its mark, one reopened by a reply reopens it. force: the page reloaded and
 // needs the states again.
 function asPins(force) {
-  const { states, done, ended } = asThreadMarks(AS.marks, AS.threads, AS.tstate);
+  const { states, done } = asThreadMarks(AS.marks, AS.threads, AS.tstate);
   AS.tstate = { ...states };
-  for (const id of ended) asAutoResolve(id);
   if (Object.keys(done).length) {
     for (const m of AS.marks) if (m.id in done) m.done = done[m.id];
     asSave();
@@ -825,21 +818,19 @@ function mergeMarks(base, local, disk) {
 // asThreadMarks(marks, threads, seen) is what side threads say about their marks: states, each threaded mark's pin
 // state by mark id (running, replied, failed or resolved; threads by id), done, the marks whose done flag follows
 // their thread: true for a thread resolved since seen (the states as last looked at), false for one that a reply
-// reopened, and ended, the threads (ids) whose turn ended well since seen: running then, replied now. A failed turn
-// (stopped at its budget too) is not one. Pure.
+// reopened. A turn that ends resolves nothing: only the owner resolves a comment. Pure.
 function asThreadMarks(marks, threads, seen) {
-  const states = {}, done = {}, ended = [];
+  const states = {}, done = {};
   for (const m of Array.isArray(marks) ? marks : []) {
     const t = m?.thread && threads?.[m.thread];
     if (!t) continue;
     const s = t.state === 'idle' ? 'replied' : t.state, was = seen?.[m.id]; // idle: a turn answered
     states[m.id] = s;
     if (s === was) continue;
-    if (s === 'replied' && was === 'running' && !m.done) ended.push(m.thread);
     if (s === 'resolved' && !m.done) done[m.id] = true;
     else if (was === 'resolved' && m.done) done[m.id] = false;
   }
-  return { states, done, ended };
+  return { states, done };
 }
 
 if (typeof module === 'object') module.exports = { asStateCap, asStateLine, mergeMarks, asThreadMarks, asBtwFirst, asLabel, asText, asAnchor, asPopHTML, asShapes, AS };

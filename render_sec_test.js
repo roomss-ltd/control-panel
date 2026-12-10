@@ -305,17 +305,14 @@ test('artifact panel: every toolbar toggle turns off on a second click; Esc in t
   nothingSent(a);
 });
 
-test('artifact panel: a thread\'s turn that ends well resolves its comment as Resolve does; a failed one stays open', async () => {
+test('artifact panel: a thread\'s turn that ends resolves nothing: the comment stays open until the owner resolves it', async () => {
   const a = artside('pane');
   a.run(`AS.marks = [{ id: 'm1', kind: 'box', x: 0.5, y: 10, target: 'td', text: 'fix', thread: 't1' }, { id: 'm2', kind: 'pin', x: 0.5, y: 90, target: 'p', text: 'why', thread: 't2' }];
     AS.threads = { t1: { id: 't1', state: 'running', anchor: { path: AS.path } }, t2: { id: 't2', state: 'running', anchor: { path: AS.path } } }; asPins();`);
-  assert.deepStrictEqual(a.of('api'), []); // running: nothing yet
   a.run(`AS.threads.t1.state = 'idle'; AS.threads.t2.state = 'failed'; asPins();`);
   await new Promise((r) => setImmediate(r));
-  assert.deepStrictEqual(a.of('api').map((x) => ({ ...x, body: { ...x.body } })), [{ url: '/api/btw/resolve', body: { id: 't1', auto: true } }]); // once, t1 only, said to be automatic
-  assert.deepStrictEqual([a.run('AS.marks[0].done'), a.run('AS.marks[1].done')], [true, undefined]); // m1 done: off the page, in the list
-  a.run('asPins()');
-  assert.strictEqual(a.of('api').length, 1);
+  assert.deepStrictEqual(a.of('api'), []); // no resolve on Claude's behalf
+  assert.deepStrictEqual([a.run('AS.marks[0].done'), a.run('AS.marks[1].done')], [undefined, undefined]); // both still on the page
 });
 
 test('artifact panel: a mark\'s popover draws it in full on the page while it is open', () => {
