@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -385,5 +387,65 @@ func TestOmpAskQuestionWithContext(t *testing.T) {
 	}
 	if r := sub.Review[len(sub.Review)-1]; r.A != "" {
 		t.Errorf("a placeholder taken for an answer: %+v", r)
+	}
+}
+
+// TestOmpLive: the reply an omp is writing (its extension's live file) reads as the chat's items: its thoughts, words
+// and calls, less a subagent call. A missing file, or one an omp that died mid-reply left behind, reads as none.
+func TestOmpLive(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "0199c0de-0000-7000-8000-000000000001.json")
+	now := time.Now()
+	if got := ompLive(f, now); got != nil {
+		t.Fatalf("no file: %+v", got)
+	}
+	os.WriteFile(f, []byte(`{"type":"message","timestamp":"2026-11-02T10:00:04.000Z","message":{"role":"assistant","model":"claude-opus-5-5","content":[`+
+		`{"type":"thinking","thinking":"Now I'm laying out the rows"},{"type":"text","text":"Writing the page."},`+
+		`{"type":"toolCall","id":"toolu_09","name":"task","arguments":{"tasks":[]}},`+
+		`{"type":"toolCall","id":"toolu_10","name":"write","arguments":{"path":"/work/desk.html","content":"<!doctype html>"}}]}}`), 0o600)
+	var got []string
+	for _, it := range ompLive(f, now) {
+		got = append(got, it.K+":"+it.Name+":"+it.Text)
+	}
+	if want := []string{"think::Now I'm laying out the rows", "text::Writing the page.", "tool:Write:/work/desk.html"}; !slices.Equal(got, want) {
+		t.Fatalf("live items: got %q, want %q", got, want)
+	}
+	if got := ompLive(f, now.Add(ompLiveOld+time.Second)); got != nil {
+		t.Fatalf("an old file is a dead omp's: %+v", got)
+	}
+}
+
+// TestOmpLiveInstall: the extension goes into omp's folder only where omp is, is rewritten when it changed, and a
+// file of the same name that isn't the panel's stays as it is.
+func TestOmpLiveInstall(t *testing.T) {
+	home := t.TempDir()
+	f := filepath.Join(home, ompLiveName)
+	if changed, err := ompLiveInstall(home); changed || err != nil {
+		t.Fatalf("no omp: %v %v", changed, err)
+	}
+	if _, err := os.Stat(f); err == nil {
+		t.Fatal("written without omp")
+	}
+	os.MkdirAll(filepath.Join(home, ".omp/agent"), 0o755)
+	if changed, err := ompLiveInstall(home); !changed || err != nil {
+		t.Fatalf("first install: %v %v", changed, err)
+	}
+	if b, _ := os.ReadFile(f); !bytes.Equal(b, ompLiveSrc) || !bytes.HasPrefix(b, []byte(ompLiveMark)) {
+		t.Fatalf("installed: %.80q", b)
+	}
+	if changed, err := ompLiveInstall(home); changed || err != nil {
+		t.Fatalf("unchanged: %v %v", changed, err)
+	}
+	os.WriteFile(f, []byte(ompLiveMark+" an older version\n"), 0o644)
+	if changed, err := ompLiveInstall(home); !changed || err != nil {
+		t.Fatalf("outdated: %v %v", changed, err)
+	}
+	own := []byte("// the owner's own extension\n")
+	os.WriteFile(f, own, 0o644)
+	if changed, err := ompLiveInstall(home); changed || err == nil {
+		t.Fatalf("the owner's file: %v %v", changed, err)
+	}
+	if b, _ := os.ReadFile(f); !bytes.Equal(b, own) {
+		t.Fatal("the owner's file was overwritten")
 	}
 }

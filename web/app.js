@@ -1266,7 +1266,7 @@ function openPane(key, push = true) {
   const switching = !!D.key;
   keepChat();
   stashDraft(); // the chat you're leaving keeps what you were typing
-  Object.assign(D, { key, session, pane, mode: f.p.agent?.chat || f.p.agent?.pid ? 'chat' : 'screen', chatOk: false, es: null, items: [], before: 0, title: '', view: null, raw: null, ended: false, stale: false, root: f.p.git?.root || '' });
+  Object.assign(D, { key, session, pane, mode: f.p.agent?.chat || f.p.agent?.pid ? 'chat' : 'screen', chatOk: false, es: null, items: [], live: [], before: 0, title: '', view: null, raw: null, ended: false, stale: false, root: f.p.git?.root || '' });
   const kept = D.mode === 'chat' && RECENT.get(key);
   D.cached = !!kept;
   if (kept) Object.assign(D, { items: kept.items, before: kept.before, title: kept.title });
@@ -1329,6 +1329,7 @@ function connectPane() {
     D.got = true;
     const m = JSON.parse(e.data);
     if (m.t === 'chat') { D.chatOk = true; onChat(m); }
+    else if (m.t === 'live') { D.live = (m.items || []).map((it) => ({ ...it, live: true })); renderBody(); } // an omp's reply under way
     else if (m.t === 'screen') onScreen(m.u);
     else if (m.t === 'end') { D.ended = true; es.close(); if (D.es === es) D.es = null; renderBody(); } // pane gone: don't reconnect
   };
@@ -1350,7 +1351,7 @@ function connectPane() {
 }
 
 function onChat(m) {
-  if (m.reset) { D.items = m.items || []; D.before = m.before || 0; D.seen = 0; }
+  if (m.reset) { D.items = m.items || []; D.before = m.before || 0; D.seen = 0; D.live = []; }
   else D.items = D.items.concat(m.items || []).slice(-8000);
   if (m.title) D.title = m.title;
   renderDrawer();
@@ -1375,9 +1376,12 @@ function onScreen(u) {
 const durOf = (it, r) => (r?.t && it.t && r.t >= it.t && r.t - it.t >= 1 ? fmtDur(r.t - it.t) : '');
 const failIc = (r, running) => (running ? '<i class="spin"></i>' : r?.err ? `<span class="ev-bad" title="Failed">${ic('x-circle-f')}</span>` : '');
 // an omp's chat shows its work as its terminal does: every thought, command with its output and diff open (a click
-// still closes one, and it stays closed: shutTools), and no turn folded away. chatHTML sets it for the chat it draws
+// still closes one, and it stays closed: shutTools), the reply under way as it streams (D.live), and a finished turn
+// folded away under one line, as in the other chats. chatHTML sets it for the chat it draws
 let openAll = false;
-const opened = (id) => (D.openTools.has(id) ? ' open' + dropAttr('d:' + id) : openAll && !D.shutTools.has(id) ? ' open' : '');
+// allOpen: a row drawn open in an omp's chat; a finished turn's fold (turn-…) starts shut there too
+const allOpen = (id) => openAll && !String(id).startsWith('turn-');
+const opened = (id) => (D.openTools.has(id) ? ' open' + dropAttr('d:' + id) : allOpen(id) && !D.shutTools.has(id) ? ' open' : '');
 const chev = ic('angle-right', 'ev-chev');
 const shim = (t, cls = '') => `<span class="t-shimmer${cls ? ' ' + cls : ''}" data-text="${esc(t)}">${esc(t)}</span>`;
 const verbHTML = (v, running) => (running ? shim(v, 'ev-v') : `<span class="ev-v">${esc(v)}</span>`);
@@ -1473,11 +1477,11 @@ function otherEv(it, r, running, fr = '') {
 }
 
 function thinkEv(it, fr) {
-  const label = it.dur >= 1 ? `Thought for ${fmtDur(it.dur)}` : 'Thought';
-  const id = `th-${it.t}-${(it.text || '').length}`;
+  const label = it.live ? shim('Thinking', 'ev-v') : `<span class="ev-v">${it.dur >= 1 ? `Thought for ${fmtDur(it.dur)}` : 'Thought'}</span>`;
+  const id = it.live ? 'th-live' : `th-${it.t}-${(it.text || '').length}`; // live: one row as it grows, so a close holds
   return it.text
-    ? `<details class="ev think${fr}"${opened(id)} data-id="${id}"><summary>${ic('sparkle', 'ev-ic')}<span class="ev-v">${label}</span>${chev}</summary><div class="think-body md">${mdc(it.text)}</div></details>`
-    : `<div class="ev think plain${fr}">${ic('sparkle', 'ev-ic')}<span class="ev-v">${label}</span></div>`;
+    ? `<details class="ev think${fr}"${opened(id)} data-id="${id}"><summary>${ic('sparkle', 'ev-ic')}${label}${chev}</summary><div class="think-body md">${mdc(it.text)}</div></details>`
+    : `<div class="ev think plain${fr}">${ic('sparkle', 'ev-ic')}${label}</div>`;
 }
 
 // files a turn hands over (documents it wrote, or named in its messages): cards to preview or download
@@ -1608,7 +1612,7 @@ function paintChat(body, html) {
 // A pane's transcript (or a subagent's, via c) as HTML: messages, and each tool call paired with its result.
 function chatHTML(p, c = D) {
   openAll = p?.kind === 'omp';
-  const items = c.items;
+  const items = c.live?.length ? c.items.concat(c.live) : c.items; // live: an omp's reply still streaming, drawn as it grows
   const res = new Map();
   const tools = new Set();
   for (const it of items) { if (it.k === 'result') res.set(it.id, it); else if (it.k === 'tool') tools.add(it.id); }
@@ -1661,7 +1665,9 @@ function chatHTML(p, c = D) {
     h += CHUNK; // each turn paints on its own (paintChat)
     if (t.user >= 0) h += userMsg(items[t.user], fresh(t.user));
     if (t.work.length) {
-      const live = openAll || (working && n >= openFrom) || (last && t.final < 0); // the turn in progress stays open, as a live trace
+      // the turn in progress stays open, as a live trace (and so does one whose reply still streams: a new omp's first
+      // reply comes before the panel knows it works)
+      const live = (working && n >= openFrom) || (last && (t.final < 0 || c.live?.length > 0));
       // a finished turn's messages that draw a component stay out of the fold, after it: what it drew is meant to be
       // seen (and when they were all its work, there is no fold at all). The registry's own reading (mdc, memoised),
       // so a cp: fence quoted inside a longer fence stays narration, in the fold
@@ -3555,8 +3561,8 @@ $('#dr-body').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.ta
 for (const el of [$('#dr-body'), $('#sa-body')]) el.addEventListener('toggle', (e) => {
   const id = e.target.dataset?.id;
   if (!id) return;
-  if (!e.target.open) { D.openTools.delete(id); if (openAll) D.shutTools.add(id); delete e.target.dataset.drop; return; }
-  if (D.shutTools.delete(id) || openAll) return; // opened as drawn (or again by hand), not newly: nothing drops in
+  if (!e.target.open) { D.openTools.delete(id); if (allOpen(id)) D.shutTools.add(id); delete e.target.dataset.drop; return; }
+  if (D.shutTools.delete(id) || allOpen(id)) return; // opened as drawn (or again by hand), not newly: nothing drops in
   D.openTools.add(id);
   markOpened('d:' + id);
   e.target.dataset.drop = OPENED.get('d:' + id); // its contents drop in

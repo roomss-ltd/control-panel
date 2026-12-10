@@ -111,8 +111,12 @@ subagents as it does Claude Code's, named by the label omp's small model gives e
 as a message to the subagents and one to `proc://<name>/kill` as stopping one. omp has no hooks, so its state comes
 from how its conversation ends: a finished reply waits on you (working while its subagents still run), a pending
 `ask` asks you something, anything else is working. The model shown is what the latest real reply ran on, never a
-default. An omp's chat shows its work as its terminal does: every thought, command with its output and diff open,
-and no turn folded away (a row you close stays closed).
+default. An omp's chat shows its work as its terminal does: every thought, command with its output and diff open (a
+row you close stays closed), and the reply under way as it streams: omp writes a reply to its session file only once
+it is whole, so the panel installs a small omp extension (`omp_live.js`, as `~/.omp/agent/extensions/cp-live.js`) that
+shares the reply so far, and the chat draws its thinking, words and calls as they grow, below the turn. An omp started
+before the extension was installed gets it at its next start. Once a turn is over its work folds under one line, as
+in the other chats.
 
 omp's **ask dialog** is read off its screen (`ompPrompt` in `omp.go`) into the same question card a Claude's
 dialog gets: the question in focus with its choices (a radio's chosen answer preselected, a checkbox question's

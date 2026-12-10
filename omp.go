@@ -1,13 +1,18 @@
 package main
 
 import (
+	"bytes"
 	"cmp"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"html"
+	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -485,6 +490,92 @@ func (t *termTracker) ompSubagents(session string, m codexMirror, now time.Time)
 		}
 		t.omp.sync(f, filepath.Join(m.subs, "agent-"+name+".jsonl"))
 	}
+}
+
+// ompLiveSrc is the omp extension that shares a reply while it streams (omp_live.js): omp writes a reply to its
+// session file only once it is whole, so without it the chat sees nothing of a reply that streams for minutes.
+//
+//go:embed omp_live.js
+var ompLiveSrc []byte
+
+// ompLiveName is the extension's file in omp's user extension folder; ompLiveMark opens it, so a file of that name
+// that isn't ours (the owner's own) is never overwritten.
+const (
+	ompLiveName = ".omp/agent/extensions/cp-live.js"
+	ompLiveMark = "// omp_live.js:"
+	ompLiveOld  = 2 * time.Minute // a live file not written for this long is an omp that died mid-reply
+)
+
+// init installs the extension on a real panel's start (a test panel, -insecure-no-access, never touches ~/.omp),
+// where omp is installed. omp loads extensions when it starts: an omp already running gets it with its next start.
+func init() {
+	routeHooks = append(routeHooks, func(s *server, _ *http.ServeMux) {
+		if s.cfg.insecure || s.cfg.home == "" {
+			return
+		}
+		changed, err := ompLiveInstall(s.cfg.home)
+		if err != nil {
+			log.Printf("omp live extension: %v", err)
+		} else if changed {
+			s.audit.add("omp-live", "installed ~/"+ompLiveName, "")
+		}
+	})
+}
+
+// ompLiveInstall writes the extension into home's omp folder when omp is there and the file is missing, outdated
+// or already ours. changed says it was written.
+func ompLiveInstall(home string) (changed bool, err error) {
+	if _, err := os.Stat(filepath.Join(home, ".omp/agent")); err != nil {
+		return false, nil // no omp here
+	}
+	f := filepath.Join(home, ompLiveName)
+	old, err := os.ReadFile(f)
+	switch {
+	case err == nil && bytes.Equal(old, ompLiveSrc):
+		return false, nil
+	case err == nil && !bytes.HasPrefix(old, []byte(ompLiveMark)):
+		return false, errors.New(f + " is not the panel's: left as it is")
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return false, err
+	}
+	if err := os.MkdirAll(filepath.Dir(f), 0o755); err != nil {
+		return false, err
+	}
+	return true, writeFileAtomic(f, ompLiveSrc, 0o644)
+}
+
+// ompLiveFile is where the extension keeps the reply under way of the omp with this pid, under the copies' folder.
+func ompLiveFile(dir string, pid int) string {
+	return filepath.Join(dir, "live", strconv.Itoa(pid)+".json")
+}
+
+// ompLive reads the reply an omp is writing, as its extension keeps it in file (one omp session line), as chat items:
+// what the chat draws below the turn until the whole reply is in the session file. None when there is no such
+// reply, or it is from an omp that died mid-reply. A subagent call is left out (the task call's translation writes
+// its agents' meta files), and so are the calls written with their result (ompHeld).
+func ompLive(file string, now time.Time) []ChatItem {
+	if fi, err := os.Stat(file); err != nil || now.Sub(fi.ModTime()) > ompLiveOld {
+		return nil
+	}
+	b, err := os.ReadFile(file)
+	var e ompLine
+	if err != nil || json.Unmarshal(b, &e) != nil || e.Message.Role != "assistant" {
+		return nil
+	}
+	var bs []ompBlock
+	json.Unmarshal(e.Message.Content, &bs)
+	bs = slices.DeleteFunc(bs, func(b ompBlock) bool { return b.Type == "toolCall" && b.Name == "task" })
+	m := codexMirror{omp: true, held: map[string]string{}}
+	var ls [][]byte
+	for _, o := range m.ompReply(e, bs, func(typ string, msg obj) obj {
+		return obj{"type": typ, "timestamp": e.Timestamp, "message": msg}
+	}) {
+		if l, err := json.Marshal(o); err == nil {
+			ls = append(ls, l)
+		}
+	}
+	items, _ := parseChatOpen(ls, true)
+	return slices.DeleteFunc(items, func(it ChatItem) bool { return it.K == "model" }) // the chat has it from the session file
 }
 
 // The parts of an ask call's form that ompForm reads.

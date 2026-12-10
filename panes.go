@@ -207,7 +207,9 @@ func lastItems(items []ChatItem, n int) []ChatItem { return items[max(0, len(ite
 // chatStream sends the transcript's tail, then whatever gets appended (polled every second).
 // A new sessionId in the same pane (/clear, /resume) resets the chat. A Claude that hasn't had a message
 // yet has no transcript (Claude Code writes it with the first): the chat starts empty, so your first
-// message can go from there, and switches to the transcript once it appears.
+// message can go from there, and switches to the transcript once it appears. An omp's reply under way, which omp
+// writes only once it is whole, comes as "live" items (ompLive) each time it grows; an empty "live" takes them
+// away once the whole reply is in the chat.
 func (s *server) chatStream(w http.ResponseWriter, r *http.Request, session string, pane int) {
 	p, ok := s.term.pane(session, pane)
 	if !ok || p.Agent == nil {
@@ -242,8 +244,10 @@ func (s *server) chatStream(w http.ResponseWriter, r *http.Request, session stri
 		go s.arts.list(path, root)
 	}
 	var end int64
-	var lastPR string // the PR note last sent: a later batch doesn't repeat it
-	var open bool     // a turn under way at the end of what was sent: the next batch's hidden entries ride along in it
+	var lastPR string              // the PR note last sent: a later batch doesn't repeat it
+	var open bool                  // a turn under way at the end of what was sent: the next batch's hidden entries ride along in it
+	var liveAt, liveGone time.Time // an omp's reply under way: when its live file was last sent, and when it went
+	pid := p.Agent.PID             // the pane's agent: an omp's live file is named by it
 	reset := func() {
 		if path == "" { // no transcript yet: an empty chat, for now
 			e.send(map[string]any{"t": "chat", "reset": true, "items": []ChatItem{}, "before": 0, "title": ""})
@@ -252,7 +256,7 @@ func (s *server) chatStream(w http.ResponseWriter, r *http.Request, session stri
 		}
 		items, before, stop, title := firstChat(path)
 		open = turnOpen(items, false)
-		lastPR = ""
+		lastPR, liveAt = "", time.Time{} // a reply under way comes again with the next tick
 		items = newPRs(items, &lastPR)
 		m := map[string]any{"t": "chat", "reset": true, "items": items, "before": before, "title": title}
 		if sub != nil {
@@ -276,35 +280,61 @@ func (s *server) chatStream(w http.ResponseWriter, r *http.Request, session stri
 			}
 			e.ping()
 		case <-tick.C:
-			if q, ok := s.term.pane(session, pane); ok && sub == nil && q.Agent != nil && q.Agent.path != "" && (q.Agent.sid != sid || path == "") {
-				path, sid = q.Agent.path, q.Agent.sid // a new session in the pane, or the first message wrote the transcript
-				reset()
+			was := end
+			func() {
+				q, ok := s.term.pane(session, pane)
+				if ok && q.Agent != nil {
+					pid = q.Agent.PID
+				}
+				if ok && sub == nil && q.Agent != nil && q.Agent.path != "" && (q.Agent.sid != sid || path == "") {
+					path, sid = q.Agent.path, q.Agent.sid // a new session in the pane, or the first message wrote the transcript
+					reset()
+					return
+				}
+				if path == "" {
+					return
+				}
+				fi, err := os.Stat(path)
+				if err != nil {
+					return
+				}
+				if fi.Size() < end {
+					reset()
+					return
+				}
+				ls, next := readFrom(path, end)
+				if len(ls) == 0 {
+					return
+				}
+				end = next
+				items, title := parseChatOpen(ls, open) // this batch may begin inside a turn
+				open = turnOpen(items, open)
+				if len(items) > chatFirst { // more than a chat opens on: sent as the chat's end, never its last part tacked on
+					reset() //                 (what came between would be missing, the old turn right above the new)
+					return
+				}
+				if items = newPRs(items, &lastPR); len(items) > 0 || title != "" {
+					e.send(map[string]any{"t": "chat", "items": items, "title": title})
+				}
+			}()
+			if sub != nil || pid == 0 {
 				continue
 			}
-			if path == "" {
-				continue
-			}
-			fi, err := os.Stat(path)
-			if err != nil {
-				continue
-			}
-			if fi.Size() < end {
-				reset()
-				continue
-			}
-			ls, next := readFrom(path, end)
-			if len(ls) == 0 {
-				continue
-			}
-			end = next
-			items, title := parseChatOpen(ls, open) // this batch may begin inside a turn
-			open = turnOpen(items, open)
-			if len(items) > chatFirst { // more than a chat opens on: sent as the chat's end, never its last part tacked on
-				reset() //                 (what came between would be missing, the old turn right above the new)
-				continue
-			}
-			if items = newPRs(items, &lastPR); len(items) > 0 || title != "" {
-				e.send(map[string]any{"t": "chat", "items": items, "title": title})
+			now := time.Now()
+			f := ompLiveFile(s.term.omp.dir, pid) // only an omp has one
+			if fi, err := os.Stat(f); err == nil && now.Sub(fi.ModTime()) <= ompLiveOld {
+				if !fi.ModTime().Equal(liveAt) {
+					liveAt, liveGone = fi.ModTime(), time.Time{}
+					e.send(map[string]any{"t": "live", "items": ompLive(f, now)})
+				}
+			} else if !liveAt.IsZero() { // the reply ended: kept until it is in the chat (the copy lags a tick or two)
+				if liveGone.IsZero() {
+					liveGone = now
+				}
+				if end != was || now.Sub(liveGone) > 5*time.Second {
+					liveAt = time.Time{}
+					e.send(map[string]any{"t": "live"})
+				}
 			}
 		}
 	}

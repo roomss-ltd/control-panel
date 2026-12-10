@@ -242,6 +242,12 @@ The status of a Claude pane is read from Claude Code's own files, not from scree
   session file (`<parent's file less .jsonl>/<name>.jsonl`) is copied there as `agent-<name>.jsonl` while it is
   written, and omp's `task-label` model calls rename it. Its status comes from the copy alone: omp has no hooks. Its
   ask dialog is read from the screen by `ompPrompt` and answered by `ompSteps` (`promptOf` picks the reader by kind).
+  omp writes a reply only once it is whole, so a real panel installs the extension `omp_live.js` as
+  `~/.omp/agent/extensions/cp-live.js` (`ompLiveInstall`; never over a file of that name that isn't the panel's). On
+  omp's `message_update` events it keeps the reply so far in `~/.cache/control-panel/omp/live/<omp's pid>.json` (one
+  omp session line, long text cut to its end, at most every 300 ms) and removes it when the reply ends. The chat stream
+  reads it once a second (`ompLive`, through the same translation) and sends it as `{"t":"live","items":[…]}`; an
+  empty `live` takes it away once the whole reply is in the copy. A file not written for two minutes is a dead omp's.
 - Pane states (`terminals.go`): `asking`, `waiting`, `working`, `background`, `compacting`, `error`, `ready`,
   `stalled` (busy for 15 minutes with no transcript write, no tty output and under 2% CPU), `idle`, `running`,
   `stopped`, `stuck`, `exited`.
@@ -347,6 +353,8 @@ Everything the panel keeps is under the user's home directory. Nothing is stored
 | `~/.config/control-panel/ci.json` | the CI page's settings (`-ci-config`); written by you |
 | `~/.local/state/control-panel/` | the directory of `-audit-file`: `audit.jsonl`, `notes.json`, `tokens.json`, `du.json`, `assistant.json`, `chapters.json`, `digests.json`, `compact.json`, `client-errors.jsonl`, `files-timings.jsonl`, `uploads/`, `btw.json` and `btw/` (side threads and their digests), `skills/cp-components/SKILL.md` (the generated skill) |
 | `~/.claude/skills/cp-components`, `~/.agents/skills/cp-components` | symlinks to the generated skill's folder, for Claude Code and omp (not made by a test panel) |
+| `~/.omp/agent/extensions/cp-live.js` | the omp extension that shares a reply while it streams (`omp_live.js`; not written by a test panel) |
+| `~/.cache/control-panel/omp/` | the copies of omp's session files, and `live/<pid>.json`: each omp's reply under way |
 | `~/.cache/control-panel/snaps`, `~/.cache/control-panel/pipelines` | HTML snaps drawn in chats, stored by content hash; agents' deploy spec files |
 | `~/.local/state/control-panel/browser/` | the owner's Chromium profile, tabs, DevTools files, logs |
 | `~/.local/state/control-panel/agent-browsers/` | agents' browser registry, timelines and recordings (trails) |
