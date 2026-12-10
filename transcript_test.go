@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -129,6 +131,24 @@ func TestReadTailAndBefore(t *testing.T) {
 	ls, next := readFrom(p, 10)
 	if len(ls) != 1 || string(ls[0]) != "cccc" || next != 15 {
 		t.Fatalf("from = %q next=%d", ls, next)
+	}
+}
+
+// TestReadFromLongLine: a line longer than one 8 MB read is still read whole, and the lines after it too.
+func TestReadFromLongLine(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "t.jsonl")
+	long := bytes.Repeat([]byte("x"), 9<<20)
+	os.WriteFile(p, slices.Concat([]byte("a\n"), long, []byte("\nb\nc")), 0o600) // "c" is still being written
+	var got [][]byte
+	for off := int64(0); ; {
+		ls, next := readFrom(p, off)
+		if next == off {
+			break
+		}
+		got, off = append(got, ls...), next
+	}
+	if len(got) != 3 || string(got[0]) != "a" || len(got[1]) != len(long) || string(got[2]) != "b" {
+		t.Fatalf("read %d lines", len(got))
 	}
 }
 

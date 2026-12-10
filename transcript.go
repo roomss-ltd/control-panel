@@ -803,18 +803,28 @@ func readBefore(path string, off, max int64) ([][]byte, int64) {
 	return splitLines(bytes.TrimSuffix(b, []byte{'\n'})), start // the window ends at a line start
 }
 
-// readFrom returns the complete lines after off and the offset just past them (at most 8 MB).
+// readFrom returns the complete lines after off and the offset just past them. It reads 8 MB at a time; a longer
+// line (an omp tool result can carry every file it changed) is read whole, so a copy never stalls on it.
 func readFrom(path string, off int64) ([][]byte, int64) {
 	fi, err := os.Stat(path)
 	if err != nil || fi.Size() <= off {
 		return nil, off
 	}
-	b := readRange(path, off, min(fi.Size(), off+8<<20))
-	j := bytes.LastIndexByte(b, '\n')
-	if j < 0 {
-		return nil, off
+	for n := int64(8 << 20); ; n *= 2 {
+		end := min(fi.Size(), off+n)
+		b := readRange(path, off, end)
+		if j := bytes.LastIndexByte(b, '\n'); j >= 0 {
+			return splitLines(b[:j]), off + int64(j) + 1
+		}
+		if end == fi.Size() {
+			return nil, off // the last line is still being written
+		}
+		if n >= 256<<20 {
+			// ponytail: a line over 256 MB is skipped, not held: the next read starts inside it and that
+			// piece fails to parse like any broken line. Stream it if lines that size ever matter.
+			return nil, end
+		}
 	}
-	return splitLines(b[:j]), off + int64(j) + 1
 }
 
 // max64 returns the larger of a and b.
