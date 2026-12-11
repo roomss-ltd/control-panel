@@ -13,7 +13,7 @@ lists them and turns them off): `g` then `a`, `t`, `b`, `f`, `r` or `c` goes to 
 page by name, `j`/`k` step through terminals, `n` opens notifications.
 
 - [Terminals and agent panes](#terminals-and-agent-panes)
-- [Claude, Codex and omp agents](#claude-codex-and-omp-agents)
+- [Claude, Codex, omp and agy agents](#claude-codex-omp-and-agy-agents)
 - [Components in the chats](#components-in-the-chats)
 - [The side panel beside a chat](#the-side-panel-beside-a-chat)
 - [Side threads on comments (btw)](#side-threads-on-comments-btw)
@@ -37,10 +37,10 @@ together (a turning blue arc while an agent works, a breathing amber "?" when it
 "!" diamond when it can't go on without you, a green check once done; a server's green ripple, amber ticking clock,
 red cross, grey stop square; a shell's grey ring), the solid ones being those that need you. The same icons mark
 the chats in the sidebar, the chat's header and switcher, the jump list, the split view and the notifications. Click a pane to peek at
-it, click again to open its drawer: a live **screen**, a **chat** (for Claude, Codex and omp panes) and a message
+it, click again to open its drawer: a live **screen**, a **chat** (for Claude, Codex, omp and agy panes) and a message
 box. From the page you can create a session, tab or pane (choosing the start folder from a picker: `~`, `~/repos/*`,
 `~/projects/*`, `~/side-quests/*`), rename, move and close them, upload an image into a chat, and put several chats
-side by side in a **split view**. An agent that keeps a **to-do list** (a Claude's TodoWrite, a Codex's plan, an omp's todo tool) shows
+side by side in a **split view**. An agent that keeps a **to-do list** (a Claude's TodoWrite, a Codex's plan, an omp's todo tool, an agy's plan steps) shows
 it on its row: what it is on now and what is left, in its own words.
 
 **Where.** `terminals.go` (the model and the states), `zellij.go` (CLI calls, prompt parsing), `panes.go` (the
@@ -67,7 +67,7 @@ What the Terminals page and J.A.R.V.I.S lost with the feature page and threads: 
 - **Cancelling a queued message** (`unqueue.go`): Claude Code has no way to drop a message queued behind a
   running turn. The panel presses Up (which pulls the queue back into the input box), reads from the transcript
   exactly what came out, clears the box and types back every other message.
-- **Creating** a pane for Claude ("Claude Multi" in the dialog), Codex or omp types the value of `CP_CLAUDE_CMD` (default `claude`), `codex` or `omp` into its shell
+- **Creating** a pane for Claude ("Claude Multi" in the dialog), Codex, omp or agy types the value of `CP_CLAUDE_CMD` (default `claude`), `codex`, `omp` or the value of `CP_AGY_CMD` (default `agy`) into its shell
   ([HOSTING.md](HOSTING.md#3-the-agent-launchers)). Names must match `^[A-Za-z0-9][A-Za-z0-9._-]*$` for sessions
   and be at most 64 printable characters; directories must exist.
 - Panes that run dev servers show the TCP ports they listen on and the count of error and warning lines in their
@@ -88,7 +88,7 @@ What the Terminals page and J.A.R.V.I.S lost with the feature page and threads: 
 
 **Needs.** zellij. Optional: the status plugin, `gh` for PR cards, Xtigervnc and xterm for VNC.
 
-## Claude, Codex and omp agents
+## Claude, Codex, omp and agy agents
 
 **What it does.** An agent in a pane gets the same view whichever tool it is: chat, state, context ring (how full
 its window is), cost, model, subagents and background shells it started, the PRs it linked, the lines it changed.
@@ -96,7 +96,7 @@ its window is), cost, model, subagents and background shells it started, the PRs
 **Where.** `hookstate.go` (each agent's state from Claude Code's hook events: the hook script, its registration in
 `~/.claude/settings.json`, the event logs and the state they give), `claude.go` (Claude Code's session files and
 status-line numbers), `transcript.go` (transcripts to chat
-items, subagents, "what is it doing", "is the turn over"), `codex.go` (Codex rollouts), `omp.go` (omp session files), `tokens.go` (token use
+items, subagents, "what is it doing", "is the turn over"), `codex.go` (Codex rollouts), `omp.go` (omp session files), `agy.go` (agy step logs), `tokens.go` (token use
 by hour from all transcripts, kept incrementally in `tokens.json`), `artifacts.go`, `agents.go` (the optional
 status plugin's files), `skills.go`.
 
@@ -118,6 +118,20 @@ shares the reply so far, and the chat draws its thinking, words and calls as the
 before the extension was installed gets it at its next start. Once a turn is over its work folds under one line, as
 in the other chats.
 
+An **agy** (the Antigravity CLI) is copied the same way by `agy.go`, from the step log agy writes for the
+conversation whose database it holds open (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`,
+one line as each step ends): its commands, files and edits come out as Bash, Read, Write, Edit and MultiEdit, its
+questions as an AskUserQuestion, its plan steps as a TodoWrite. agy has no hooks the panel reads, so its state comes
+from the copy as an omp's does; Esc ends a turn without a word in the log, so once the log has been still for 10 s
+the screen is read too: no spinner and no dialog means the turn is over. Its dialogs (a question, whether you trust a
+new folder) are read off its screen (`agyPrompt`) into the question card and answered with arrows and Enter; a
+"Write-in..." answer is Enter, the words, Enter (`agySteps`). A question that takes several answers is answered in
+its terminal. agy queues a message sent mid-turn itself, as Codex and omp do. The chat's slash list has agy's own
+commands and the same skills as Claude's: a real panel links each of Claude Code's skills (`~/.claude/skills/*` and
+each synced bundle's) into agy's skill folder `~/.gemini/antigravity-cli/skills` at start (`agySkillsLink`; never
+over agy's own skill or a link of yours), and agy reads the panel's `cp-components` skill from `~/.agents/skills`, so
+its replies draw the same components. agy picks its model with its own `/model`; the model pill only names it.
+
 omp's **ask dialog** is read off its screen (`ompPrompt` in `omp.go`) into the same question card a Claude's
 dialog gets: the question in focus with its choices (a radio's chosen answer preselected, a checkbox question's
 ticks, "Other" as free text, a text question's field), the other questions as steps, and a "Submit all answers now"
@@ -132,7 +146,7 @@ and the panel drives Codex's own picker (`POST /api/pane/codexmodel`). For an om
 sends omp's own `/model anthropic/<id>` or `/effort <level>`; the context ring and the panel's compactor are left to
 omp, which compacts itself.
 
-**Needs.** The `claude`, `codex` and/or `omp` CLIs installed and used in zellij panes; the panel only observes.
+**Needs.** The `claude`, `codex`, `omp` and/or `agy` CLIs installed and used in zellij panes; the panel only observes.
 Optional: a status-line script that writes `~/.cache/claude-statusline/<session>.json` for exact cost and window.
 
 ## Components in the chats

@@ -393,7 +393,7 @@ type Resources struct {
 type paneInfo struct {
 	Root     int
 	Comm     string // root's comm (zsh, htop, …)
-	Agent    string // "claude", "codex" or "omp" if one runs anywhere in the pane
+	Agent    string // "claude", "codex", "omp" or "agy" if one runs anywhere in the pane
 	AgentPID int    // the newest process of that name in it
 	FgPID    int
 	FgComm   string

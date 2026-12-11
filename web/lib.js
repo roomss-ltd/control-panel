@@ -496,9 +496,9 @@ function ddMatch(labels, q, cur) {
 }
 
 // ---------- the Terminals page: what each pane is, its state in one word, what a stopped agent needs ----------
-// isAgentKind: a pane kind that names an agent the panel follows (Claude, Codex, omp).
-const isAgentKind = (k) => k === 'claude' || k === 'codex' || k === 'omp';
-// termKind: an agent (Claude, Codex, omp), a service (a command running in the pane), or a shell at its prompt.
+// isAgentKind: a pane kind that names an agent the panel follows (Claude, Codex, omp, agy).
+const isAgentKind = (k) => k === 'claude' || k === 'codex' || k === 'omp' || k === 'agy';
+// termKind: an agent (Claude, Codex, omp, agy), a service (a command running in the pane), or a shell at its prompt.
 const termKind = (p) => (p.agent || isAgentKind(p.kind) ? 'agent' : p.kind === 'cmd' || p.fg || p.state === 'running' ? 'service' : 'shell');
 const BLOCK_RE = /\b(can'?t|cannot|won'?t|unable to)\b[^.]*\buntil you\b|\bblocked\b|\bneeds? you to\b|\brequires? you\b|\bonly you can\b/i;
 const ASK_RE = /\?|\b(should I|want me to|shall I|let me know|your call|do you want|which one|approve|confirm)\b/i;

@@ -2016,9 +2016,11 @@ const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const isCodex = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'codex';
 // an omp pane: Claude's models through omp's own /model (as provider/id) and /effort, sent like a message
 const isOmp = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'omp';
-// Codex and omp queue a message sent mid-turn themselves (the panel pastes it at once) and can't give it back
-const queuesItself = () => isCodex() || isOmp();
-const agentWord = () => (isCodex() ? 'Codex' : isOmp() ? 'omp' : 'Claude');
+// an agy pane (the Antigravity CLI): its own /model, typed in the chat; the model pill only names the model
+const isAgy = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'agy';
+// Codex, omp and agy queue a message sent mid-turn themselves (the panel pastes it at once) and can't give it back
+const queuesItself = () => isCodex() || isOmp() || isAgy();
+const agentWord = () => (isCodex() ? 'Codex' : isOmp() ? 'omp' : isAgy() ? 'agy' : 'Claude');
 const modelsOf = () => (isCodex() ? CODEX_MODELS : MODELS);
 const effortsOf = () => (isCodex() ? CODEX_EFFORTS : EFFORTS);
 const modelName = (id) => (MODELS.concat(CODEX_MODELS).find(([m]) => m === id) || [0, String(id || '').replace(/^claude-/, '').replace(/-(\d+)-(\d+)(-\d{8})?$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase())])[1];
@@ -2527,6 +2529,7 @@ function effSlider(root, opt) {
   };
 }
 function toggleModels(force) {
+  if (isAgy() && force !== false) return toast("agy picks its model with /model: type it in the chat");
   const box = $('#dr-models');
   const open = force ?? box.hidden;
   box.hidden = !open;
@@ -3014,6 +3017,16 @@ const OMP_CMDS = [
   ['/effort', 'Set the reasoning effort'], ['/resume', 'Resume an earlier conversation'], ['/tree', 'Go back to an earlier point'],
   ['/fork', 'Fork this conversation'], ['/usage', 'Usage limits of your accounts'], ['/settings', 'Settings'], ['/export', 'Export the conversation'],
 ];
+// agy's own commands (its skills, Claude's linked in, come from the session's skill list)
+const AGY_CMDS = [
+  ['/clear', 'Start a new conversation'], ['/compact', 'Summarize the conversation to free up context'], ['/model', 'Set a model'],
+  ['/effort', 'Set the reasoning effort'], ['/plan', 'Plan carefully before executing a task'], ['/goal', 'Run until the goal is finished'],
+  ['/resume', 'Resume an earlier conversation'], ['/rewind', 'Go back to an earlier message'], ['/fork', 'Branch the conversation here'],
+  ['/btw', 'Ask a side question without interrupting'], ['/context', 'Context usage'], ['/diff', 'Uncommitted changes and per-turn diffs'],
+  ['/tasks', 'Background tasks'], ['/skills', 'List skills'], ['/mcp', 'Manage MCP servers'], ['/usage', 'Model quota usage'],
+  ['/config', 'Settings'], ['/rename', 'Rename the conversation'], ['/browser', 'A browser agent for web tasks'],
+  ['/teamwork', 'A team of agents for a large project'], ['/schedule', 'Run on a schedule or a timer'],
+];
 const C = { list: [], sel: 0, shut: null };
 // the session's skills (project, yours, each plugin's, claude.ai's), fetched when a chat opens
 async function loadSkills() {
@@ -3030,8 +3043,8 @@ function updateCmds() {
   const m = v.match(/^\/([\w:.-]*)$/);
   if (C.shut !== null && C.shut !== v) C.shut = null; // Esc closes the list until the text changes
   const q = (m?.[1] || '').toLowerCase();
-  const own = isCodex() ? ['codex', CODEX_CMDS] : isOmp() ? ['omp', OMP_CMDS] : null; // Codex and omp have their own commands, and Claude's skills aren't theirs
-  const all = (own ? [] : D.skills || []).map((s) => [s.cmd, s.desc, s.src]).concat((own ? own[1] : CMDS).map(([n, d]) => [n, d, own ? own[0] : 'builtin']));
+  const own = isCodex() ? ['codex', CODEX_CMDS] : isOmp() ? ['omp', OMP_CMDS] : isAgy() ? ['agy', AGY_CMDS] : null; // Codex, omp and agy have their own commands; only agy has Claude's skills too (agy.go links them)
+  const all = (own && !isAgy() ? [] : D.skills || []).map((s) => [s.cmd, s.desc, s.src]).concat((own ? own[1] : CMDS).map(([n, d]) => [n, d, own ? own[0] : 'builtin']));
   const hit = (x) => x[0].slice(1).toLowerCase().includes(q) || x[0].toLowerCase().split(':').pop().startsWith(q);
   C.list = m && C.shut === null && D.mode === 'chat'
     ? all.filter(hit).concat(q ? all.filter((x) => !hit(x) && x[1].toLowerCase().includes(q)) : []) : [];

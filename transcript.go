@@ -691,13 +691,13 @@ func contextUse(lines [][]byte) (used int64, model string) {
 	return used, ""
 }
 
-// contextWindow: the Claude 5 models and any "[1m]" model run with a 1M window; others 200k. Claude Code
+// contextWindow: the Claude 5 models, Gemini models (agy) and any "[1m]" model run with a 1M window; others 200k. Claude Code
 // takes the size from a model catalog it fetches; seen in these transcripts: Opus 5.5 up to 967k tokens,
 // Sonnet 5.5 311k, Haiku 4.5 43k. A request that used more than 200k proves the bigger window anyway.
 func contextWindow(model string, used int64) int64 {
 	m := strings.ToLower(model)
 	if strings.Contains(m, "[1m]") || strings.HasPrefix(m, "claude-opus-5") || strings.HasPrefix(m, "claude-sonnet-5") ||
-		strings.HasPrefix(m, "claude-fable-5") || used > 200_000 {
+		strings.HasPrefix(m, "claude-fable-5") || strings.HasPrefix(m, "gemini-") || used > 200_000 {
 		return 1_000_000
 	}
 	return 200_000

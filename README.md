@@ -11,7 +11,7 @@ assistant that watches over all of it.
 - **Terminals** — every [zellij](https://zellij.dev) session, tab and pane, each with a truthful state
   (working, asking you something, finished, stalled, running a server). Open a pane to see its live screen, type
   into it, answer a permission prompt with one tap, or put several agents' chats side by side.
-- **Claude, Codex and omp agent panes** — for each agent: the chat built from its transcript, its own to-do list,
+- **Claude, Codex, omp and agy agent panes** — for each agent: the chat built from its transcript, its own to-do list,
   subagents and background shells, context-window fill, cost, a model and effort menu, the files it wrote, the pull
   requests it opened and where they are deployed, and automatic context compaction. Every chat is one click away in
   the sidebar.
@@ -51,7 +51,7 @@ phone / laptop ──HTTPS──▶ Cloudflare Access ──▶ cloudflared (dia
 │ 127.0.0.1:7777  web listener                                                               │
 │ 127.0.0.1:7778  agent API (bearer token)    <-- called by vm-agent on the same machine     │
 │                                                                                            │
-│ reads:  /proc, zellij CLI, ~/.claude, ~/.codex, ~/.omp, gh, git, aws CLI, Docker socket    │
+│ reads:  /proc, zellij CLI, ~/.claude, ~/.codex, ~/.omp, ~/.gemini, gh, git, aws, Docker    │
 │ drives: zellij panes, Chromium (its own, over a pipe), Xtigervnc (optional)                │
 │ asks:   Hermes API 127.0.0.1:8642;  proxies its dashboard 127.0.0.1:9119 at /hermes/       │
 └────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -75,7 +75,7 @@ You need a Linux machine (the panel reads `/proc`), a normal user account, and:
 - **Go** — the version in [`go.mod`](go.mod) (currently 1.27.1);
 - **zellij** 0.45 (the version it was built and tested with) on `PATH` (or in `~/.local/bin`);
 - for hosting: **cloudflared** and a Cloudflare account;
-- for agents: **Claude Code** (`claude`), **Codex** (`codex`) and/or **omp** (`omp`);
+- for agents: **Claude Code** (`claude`), **Codex** (`codex`), **omp** (`omp`) and/or **agy** (`agy`, the Antigravity CLI);
 - for the Browser page: a **Chromium** (Playwright's, or `chromium` on `PATH`);
 - optional: `gh`, `rg`, ImageMagick, ffmpeg + faster-whisper (dictation), TigerVNC. The
   [tool matrix in HOSTING.md](docs/HOSTING.md#before-you-start) says what each one enables.
@@ -103,7 +103,7 @@ Before you leave it running, read these four things:
    its pane once its turn ends. Start with `-compact-sessions '<regexp>'` to restrict it, or switch it off in
    the page.
 3. **"New session → Claude Multi" types the value of `CP_CLAUDE_CMD`** (default `claude`) into the new shell, and
-   "Codex" types `codex`, "omp" types `omp`. The label is for a box whose `CP_CLAUDE_CMD` starts a multi-agent launcher; with the
+   "Codex" types `codex`, "omp" types `omp`, "agy" types the value of `CP_AGY_CMD` (default `agy`). The label is for a box whose `CP_CLAUDE_CMD` starts a multi-agent launcher; with the
    default it starts a plain Claude Code. To run agents without permission prompts (the panel already surfaces on-screen
    questions), put `export CP_CLAUDE_CMD="claude --dangerously-skip-permissions"` in `panel.env`; without it,
    Claude asks for permissions as normal. See [HOSTING.md](docs/HOSTING.md#3-the-agent-launchers).
@@ -158,7 +158,7 @@ threads' Claude Code hook, [docs/btw.md](docs/btw.md)) and `control-panel claude
 Environment variables the panel reads: `CP_NO_BACKGROUND_MODELS=1` (no background `claude -p` runs),
 `CP_NO_AGENT_WATCH=1` (do not install the agent-browser wrapper), `CP_CLAUDE_CMD` (the command the New session dialog's
 "Claude Multi" types into a new pane to start Claude Code, and with `--resume <session id>` to resume it; default
-`claude`), `DOCKER_HOST` (a `unix://` socket for the chats' Docker stack; default `/var/run/docker.sock`),
+`claude`), `CP_AGY_CMD` (what "agy" types, and with `--conversation <id>` to resume one; default `agy`), `DOCKER_HOST` (a `unix://` socket for the chats' Docker stack; default `/var/run/docker.sock`),
 `XDG_RUNTIME_DIR` (zellij keeps its session sockets in `$XDG_RUNTIME_DIR/zellij`, else under `$TMPDIR`; do not set
 `ZELLIJ_SOCKET_DIR`, which the panel's own zellij calls drop), and for debugging `BR_DEBUG` and `BR_NOCAP`. `panel.env`
 is sourced by the run scripts, so `export` them there. Where state lives:

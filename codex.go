@@ -46,10 +46,12 @@ func codexRollouts(pid int) []rollout {
 }
 
 // codexMirrors translates Codex rollouts into Claude Code transcripts, so the chat view reads both the same way. With
-// omp set it copies omp session files instead (omp.go): the same copying, another translation.
+// omp set it copies omp session files instead (omp.go), with agy set agy's step logs (agy.go): the same copying,
+// another translation.
 type codexMirrors struct {
 	dir string // where the copies go
 	omp bool   // the sources are omp session files
+	agy bool   // the sources are agy step logs
 	mu  sync.Mutex
 	m   map[string]*codexMirror // by rollout path
 }
@@ -69,6 +71,8 @@ type codexMirror struct {
 	held         map[string]string   // omp: the calls written when their result comes (ompHeld), by id
 	ompJobs      map[string][]string // omp: the agents a task call started, by its id
 	ompSubs      map[string]obj      // omp: each subagent's meta (and its task's start, "text", to match its label), by name
+	agy          bool                // an agy step log: its lines go through agyEntry
+	agyCalls     []string            // agy: the calls still waiting on their result, oldest first
 }
 
 // sync copies what the rollout gained since the last call and returns the copy's state.
@@ -81,7 +85,7 @@ func (c *codexMirrors) sync(src, out string) codexMirror {
 	m := c.m[src]
 	if m == nil {
 		m = &codexMirror{out: out, subs: filepath.Join(strings.TrimSuffix(out, ".jsonl"), "subagents"), wrapped: map[string]bool{},
-			omp: c.omp, held: map[string]string{}}
+			omp: c.omp, agy: c.agy, held: map[string]string{}}
 		c.m[src] = m
 		os.MkdirAll(filepath.Dir(out), 0o700)
 		// copied whole again after a restart, all of it before anyone reads it: a copy made a few MB a second
@@ -170,6 +174,9 @@ type obj = map[string]any
 func (m *codexMirror) translate(l []byte) []obj {
 	if m.omp {
 		return m.ompEntry(l)
+	}
+	if m.agy {
+		return m.agyEntry(l)
 	}
 	var e cxLine
 	var p cxPayload

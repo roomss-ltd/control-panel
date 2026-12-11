@@ -113,7 +113,7 @@ type agentInfo struct {
 	subs   []Subagent
 	wfs    []Workflow
 	shells []Shell
-	kind   string // "codex" for a Codex, "omp" for an omp (their conversations copied into a transcript); "" for Claude
+	kind   string // "codex" for a Codex, "omp" for an omp, "agy" for an agy (their conversations copied into a transcript); "" for Claude
 	window int64  // its context window, when its agent says
 	hook   hkView // what its Claude Code hook events say (hookstate.go)
 }
@@ -132,7 +132,7 @@ func fbActivity(fb *Pane) string {
 }
 
 // agentKinds are the agents the panel follows in a pane, by process name; each is also the pane's kind.
-var agentKinds = map[string]bool{"claude": true, "codex": true, "omp": true}
+var agentKinds = map[string]bool{"claude": true, "codex": true, "omp": true, "agy": true}
 
 // shellComms are the process names that count as a plain shell.
 var shellComms = map[string]bool{"zsh": true, "bash": true, "sh": true, "fish": true, "dash": true}
@@ -220,7 +220,7 @@ func paneState(p zPane, in paneInfo, ag *agentInfo, fb *Pane, probe *Prompt, now
 			state, detail = "waiting", ag.tail.title
 			if ag.tail.doing == "Interrupted" { // the owner stopped its turn: nothing finished to report
 				state, detail = "ready", "Interrupted"
-			} else if ag.kind == "omp" && ag.path == "" { // an omp before your first message: nothing said yet
+			} else if (ag.kind == "omp" || ag.kind == "agy") && ag.path == "" { // an omp or agy before your first message: nothing said yet
 				state, detail = "ready", "New conversation"
 			}
 		case "shell": // the turn is over but a background command it started still runs; Claude resumes when it ends
@@ -288,18 +288,20 @@ func bgAgents(subs []Subagent) []hkTask {
 // the status plugin. Its update runs on the sampling goroutine; the other methods are safe to call from
 // handlers.
 type termTracker struct {
-	z         *zellij
-	claudeDir string
-	tr        *transcripts
-	subs      subagentCache
-	cc        ccStatus // what Claude Code hands its status line: cost, context window
-	fb        *agentsTracker
-	hk        *hkLog // the agents' hook events (hookstate.go)
-	startOf   func(pid int) (procStat, bool)
-	paused    func(key string) bool // a balancer rule pauses this group
-	compactOf func(sid string) *AgentCompact
-	codex     codexMirrors
-	omp       codexMirrors
+	z          *zellij
+	claudeDir  string
+	tr         *transcripts
+	subs       subagentCache
+	cc         ccStatus // what Claude Code hands its status line: cost, context window
+	fb         *agentsTracker
+	hk         *hkLog // the agents' hook events (hookstate.go)
+	startOf    func(pid int) (procStat, bool)
+	paused     func(key string) bool // a balancer rule pauses this group
+	compactOf  func(sid string) *AgentCompact
+	codex      codexMirrors
+	omp        codexMirrors
+	agy        codexMirrors
+	agyScreens map[string]agyScreen // agys whose log says they work: their screen, read at most every 5 s (agy.go)
 
 	layouts   map[string][]zPane
 	layoutAt  map[string]time.Time
@@ -350,12 +352,14 @@ func newTermTracker(z *zellij, claudeDir string, tr *transcripts, fb *agentsTrac
 		z: z, claudeDir: claudeDir, tr: tr, fb: fb, cc: ccStatus{dir: statusLineDir(filepath.Dir(filepath.Dir(claudeDir)))},
 		codex: codexMirrors{dir: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".cache/control-panel/codex")},
 		omp:   codexMirrors{dir: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".cache/control-panel/omp"), omp: true},
+		agy:   codexMirrors{dir: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".cache/control-panel/agy"), agy: true},
 		startOf: func(pid int) (procStat, bool) {
 			st, ok := procStartOf(pid)
 			return st, ok && st.State != "Z" && st.State != "X"
 		},
 		layouts: map[string][]zPane{}, layoutAt: map[string]time.Time{}, layoutErr: map[string]string{},
 		dSince: map[string]int64{}, prompts: map[string]probe{}, outs: map[string]outScan{}, probes: map[string]probe{}, gits: map[string]gitCached{},
+		agyScreens: map[string]agyScreen{},
 	}
 }
 
@@ -493,6 +497,9 @@ func (t *termTracker) update(now time.Time, live []string, res Resources, keyOf 
 			if ag := t.ompAgent(in, now); ag != nil {
 				agents[k] = ag
 			}
+		}
+		if in.Agent == "agy" && agents[k] == nil {
+			agents[k] = t.agyAgent(k, in, now)
 		}
 	}
 

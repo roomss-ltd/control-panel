@@ -359,13 +359,18 @@ type Prompt struct {
 	DenyAt int64       `json:"denyAt,omitempty"` // when Claude Code denies it by itself (unix ms): its countdown, no part of the question
 
 	omp     bool // omp's ask dialog (ompPrompt): answered with its own keys (ompSteps)
+	agy     bool // an agy dialog (agyPrompt): answered with its own keys (agySteps)
 	ompLeft int  // omp: the questions from this one to the end, the Tabs that reach Submit
 }
 
-// promptOf reads the dialog an agent of the given kind has on screen: omp draws its own, the rest Claude Code's.
+// promptOf reads the dialog an agent of the given kind has on screen: omp and agy draw their own, the rest Claude
+// Code's.
 func promptOf(kind, screen string) *Prompt {
-	if kind == "omp" {
+	switch kind {
+	case "omp":
 		return ompPrompt(screen)
+	case "agy":
+		return agyPrompt(screen)
 	}
 	return parsePrompt(screen)
 }
@@ -728,6 +733,9 @@ type keyStep struct {
 func (p *Prompt) steps(a Answer) ([]keyStep, error) {
 	if p.omp {
 		return p.ompSteps(a)
+	}
+	if p.agy {
+		return p.agySteps(a)
 	}
 	pos := 0
 	for i, o := range p.Opts {

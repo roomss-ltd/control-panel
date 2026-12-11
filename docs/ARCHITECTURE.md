@@ -191,8 +191,9 @@ zellij is driven only through its CLI (`zellij.go`), always as argv, never throu
   or an agent types is audited.
 - **Creating and closing:** `attach --create-background`, `new-tab`, `new-pane`, `close-pane`,
   `close-tab-by-id` and `delete-session --force`. A new Claude or Codex pane gets the command typed into its shell: the value of `CP_CLAUDE_CMD`
-  (default `claude`; `claudeCmd` in panes.go) for "Claude", `codex` for "Codex" and `omp` for "omp" (`termNew` in panes.go;
-  a resume types `$CP_CLAUDE_CMD --resume <session id>`). Those commands must resolve in the pane's shell.
+  (default `claude`; `claudeCmd` in panes.go) for "Claude", `codex` for "Codex", `omp` for "omp" and the value of
+  `CP_AGY_CMD` (default `agy`; `agyCmd` in agy.go) for "agy" (`termNew` in panes.go; a resume types
+  `$CP_CLAUDE_CMD --resume <session id>`, `$CP_AGY_CMD --conversation <id>` for an agy). Those commands must resolve in the pane's shell.
 - **Headless attach:** zellij 0.45 only creates tabs while some client is attached, so `attachHeadless`
   runs `zellij attach` inside a pty made with util-linux `script`, at the session's own size, for the
   few moments that is needed. `fit.go` uses the same trick to size a tab to the room the page has.
@@ -248,6 +249,13 @@ The status of a Claude pane is read from Claude Code's own files, not from scree
   omp session line, long text cut to its end, at most every 300 ms) and removes it when the reply ends. The chat stream
   reads it once a second (`ompLive`, through the same translation) and sends it as `{"t":"live","items":[…]}`; an
   empty `live` takes it away once the whole reply is in the copy. A file not written for two minutes is a dead omp's.
+- agy (`agy.go`): the conversation an agy holds open, `~/.gemini/antigravity-cli/conversations/<id>.db` (found
+  through `/proc/<pid>/fd`), names its step log `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`,
+  which the same copier copies into `~/.cache/control-panel/agy/<id>.jsonl`. A tool result names no call, so results
+  take the pending calls in turn. Its status comes from the copy, and, once the log has been still for 10 s
+  (`agyQuiet`), from its screen (`agyRead`, at most every 5 s): no spinner and no dialog is a turn you stopped. Its
+  dialogs are read by `agyPrompt` and answered by `agySteps`. A real panel links Claude Code's skills into
+  `~/.gemini/antigravity-cli/skills` at start (`agySkillsLink`).
 - Pane states (`terminals.go`): `asking`, `waiting`, `working`, `background`, `compacting`, `error`, `ready`,
   `stalled` (busy for 15 minutes with no transcript write, no tty output and under 2% CPU), `idle`, `running`,
   `stopped`, `stuck`, `exited`.
@@ -355,6 +363,8 @@ Everything the panel keeps is under the user's home directory. Nothing is stored
 | `~/.claude/skills/cp-components`, `~/.agents/skills/cp-components` | symlinks to the generated skill's folder, for Claude Code and omp (not made by a test panel) |
 | `~/.omp/agent/extensions/cp-live.js` | the omp extension that shares a reply while it streams (`omp_live.js`; not written by a test panel) |
 | `~/.cache/control-panel/omp/` | the copies of omp's session files, and `live/<pid>.json`: each omp's reply under way |
+| `~/.cache/control-panel/agy/` | the copies of agy's step logs |
+| `~/.gemini/antigravity-cli/skills/<name>` | symlinks to Claude Code's skills, for agy (`agySkillsLink`; not made by a test panel) |
 | `~/.cache/control-panel/snaps`, `~/.cache/control-panel/pipelines` | HTML snaps drawn in chats, stored by content hash; agents' deploy spec files |
 | `~/.local/state/control-panel/browser/` | the owner's Chromium profile, tabs, DevTools files, logs |
 | `~/.local/state/control-panel/agent-browsers/` | agents' browser registry, timelines and recordings (trails) |
