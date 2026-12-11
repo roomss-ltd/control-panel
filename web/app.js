@@ -2016,16 +2016,27 @@ const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const isCodex = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'codex';
 // an omp pane: Claude's models through omp's own /model (as provider/id) and /effort, sent like a message
 const isOmp = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'omp';
-// an agy pane (the Antigravity CLI): its own /model, typed in the chat; the model pill only names the model
+// an agy pane (the Antigravity CLI): its families as `agy models` lists them, each with the efforts it offers; a model
+// is <family>-<effort>, set with agy's own /model. agy logs no line for /model, so the pill shows what was set
+// (AGYSET) until its next reply names the model.
 const isAgy = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'agy';
+const AGY_MODELS = [['gemini-4-neon', 'Gemini 4 Neon', 'Low to Extra High', ['low', 'medium', 'high', 'xhigh']],
+  ['gemini-4-carbon', 'Gemini 4 Carbon', 'Low to High', ['low', 'medium', 'high']], ['gemini-4-hydrogen', 'Gemini 4 Hydrogen', 'Low to Extra High', ['low', 'medium', 'high', 'xhigh']],
+  ['claude-opus-5-5', 'Claude Opus 5.5', 'Low to High', ['low', 'medium', 'high']], ['claude-sonnet-5-5', 'Claude Sonnet 5.5', 'Low to High', ['low', 'medium', 'high']]];
+const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+const AGYSET = new Map();
 // Codex, omp and agy queue a message sent mid-turn themselves (the panel pastes it at once) and can't give it back
 const queuesItself = () => isCodex() || isOmp() || isAgy();
 const agentWord = () => (isCodex() ? 'Codex' : isOmp() ? 'omp' : isAgy() ? 'agy' : 'Claude');
-const modelsOf = () => (isCodex() ? CODEX_MODELS : MODELS);
-const effortsOf = () => (isCodex() ? CODEX_EFFORTS : EFFORTS);
-const modelName = (id) => (MODELS.concat(CODEX_MODELS).find(([m]) => m === id) || [0, String(id || '').replace(/^claude-/, '').replace(/-(\d+)-(\d+)(-\d{8})?$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase())])[1];
+const modelsOf = () => (isCodex() ? CODEX_MODELS : isAgy() ? AGY_MODELS : MODELS);
+const effortsOf = () => (isCodex() ? CODEX_EFFORTS : isAgy() ? AGY_EFFORTS : EFFORTS);
+const modelName = (id) => ((isAgy() ? AGY_MODELS : []).concat(MODELS, CODEX_MODELS).find(([m]) => m === id) || [0, String(id || '').replace(/^claude-/, '').replace(/-(\d+)-(\d+)(-\d{8})?$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase())])[1];
 // /model's own answer ("Set model to `Haiku 5.5` and saved …") applies at once; the next reply only confirms it
 function currentModel() {
+  if (isAgy()) {
+    const last = D.items.findLast((it) => it.k === 'model')?.text || '', set = AGYSET.get(D.key);
+    return set && set.was === last ? set : last ? agyModel(last) : null;
+  }
   let set = null;
   const id = (name) => MODELS.find(([, n]) => n === name)?.[0] || name;
   for (let i = D.items.length - 1; i >= 0; i--) {
@@ -2529,7 +2540,6 @@ function effSlider(root, opt) {
   };
 }
 function toggleModels(force) {
-  if (isAgy() && force !== false) return toast("agy picks its model with /model: type it in the chat");
   const box = $('#dr-models');
   const open = force ?? box.hidden;
   box.hidden = !open;
@@ -2549,6 +2559,22 @@ async function setModel(id, effort) {
   if (isOmp()) {
     const text = id ? `/model anthropic/${id}` : `/effort ${effort}`;
     if (await sendInput({ text, enter: true })) toast(id ? `omp is switching to ${modelName(id)}` : `omp's effort is now ${EFF_NAMES[effort] || effort}`);
+    return;
+  }
+  if (isAgy()) { // one /model for both: the family with the effort it offers (a family without it takes High)
+    if (agentBusy()) return toast("agy switches between turns: try again when it's done", true);
+    const m = currentModel(), fam = AGY_MODELS.find(([f]) => f === (id || m?.id));
+    if (!fam) return toast(`Pick one of the models first: agy is on ${m?.id || 'a model'} the panel doesn't list`, true);
+    let lv = effort || m?.effort || 'high';
+    if (!fam[3].includes(lv)) {
+      if (effort) return toast(`${fam[1]} has no ${EFF_NAMES[lv]} effort`, true);
+      lv = 'high';
+    }
+    if (await sendInput({ text: `/model ${fam[0]}-${lv}`, enter: true })) {
+      AGYSET.set(D.key, { id: fam[0], effort: lv, was: D.items.findLast((it) => it.k === 'model')?.text || '' });
+      renderModel(findPane(D.session, D.pane)?.p);
+      toast(`agy is on ${fam[1]} · ${EFF_NAMES[lv]}`);
+    }
     return;
   }
   const text = id ? `/model ${id}` : `/effort ${effort}`;

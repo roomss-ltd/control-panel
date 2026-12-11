@@ -504,6 +504,8 @@ const termKind = (p) => (p.agent || isAgentKind(p.kind) ? 'agent' : p.kind === '
 // its kind, else one it only starts (Devin) by its command. '' for anything else.
 const CLI_NAMES = { claude: 'Claude', codex: 'Codex', omp: 'omp', agy: 'agy', devin: 'Devin' };
 const cliName = (p) => CLI_NAMES[p.kind] || CLI_NAMES[String(p.proc || '').split(' ')[0].split('/').pop()] || '';
+// agyModel splits a model id as agy writes it, the family and then the effort ("gemini-4-neon-high"), into both.
+const agyModel = (s) => { const [, id, effort] = /^(.*?)(?:-(low|medium|high|xhigh|max))?$/.exec(String(s || '')); return { id, effort }; };
 const BLOCK_RE = /\b(can'?t|cannot|won'?t|unable to)\b[^.]*\buntil you\b|\bblocked\b|\bneeds? you to\b|\brequires? you\b|\bonly you can\b/i;
 const ASK_RE = /\?|\b(should I|want me to|shall I|let me know|your call|do you want|which one|approve|confirm)\b/i;
 // askOf: what an agent that stopped needs from you, in its own words: the clause of its last reply that blocks on
@@ -589,4 +591,4 @@ function termPurpose(panes) {
   return ['', ''];
 }
 
-if (typeof module === 'object') module.exports = { keepOrder, ansiSegments, md, mdInline, esc, PALETTE, keyBytes, ctrlChar, b64utf8, splitUploads, hl, splitTurns, scrolledOff, pendingQueue, termLineKind, mainDir, EFF, effCenter, effPlateau, effShellGeom, effShellPath, clampN, easeOut3, stillPending, fitScreen, groupNotes, ddMatch, sessionSlug, isAgentKind, termKind, cliName, askOf, termState, ORB_STATES, orbHTML, termPurpose, normPath };
+if (typeof module === 'object') module.exports = { keepOrder, ansiSegments, md, mdInline, esc, PALETTE, keyBytes, ctrlChar, b64utf8, splitUploads, hl, splitTurns, scrolledOff, pendingQueue, termLineKind, mainDir, EFF, effCenter, effPlateau, effShellGeom, effShellPath, clampN, easeOut3, stillPending, fitScreen, groupNotes, ddMatch, sessionSlug, isAgentKind, termKind, cliName, agyModel, askOf, termState, ORB_STATES, orbHTML, termPurpose, normPath };

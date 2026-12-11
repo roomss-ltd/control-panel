@@ -131,7 +131,7 @@ its terminal. agy queues a message sent mid-turn itself, as Codex and omp do. Th
 commands and the same skills as Claude's: a real panel links each of Claude Code's skills (`~/.claude/skills/*` and
 each synced bundle's) into agy's skill folder `~/.gemini/antigravity-cli/skills` at start (`agySkillsLink`; never
 over agy's own skill or a link of yours), and agy reads the panel's `cp-components` skill from `~/.agents/skills`, so
-its replies draw the same components. agy picks its model with its own `/model`; the model pill only names it.
+its replies draw the same components. The model pill switches its model and effort between turns: the menu lists agy's families, the slider the efforts each offers, and the panel types agy's own `/model <family>-<effort>`; agy logs no line for it, so the pill shows what was set until the next reply names the model.
 
 omp's **ask dialog** is read off its screen (`ompPrompt` in `omp.go`) into the same question card a Claude's
 dialog gets: the question in focus with its choices (a radio's chosen answer preselected, a checkbox question's

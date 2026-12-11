@@ -311,7 +311,7 @@ test('stillPending: a message with photos waits like any other, and is delivered
   assert.strictEqual(stillPending(sent.slice(1), items.slice(0, 1)).length, 1, 'a photo alone is matched by its photo');
 });
 
-const { termKind, askOf, termState, termPurpose, cliName } = require('./web/lib.js');
+const { termKind, askOf, termState, termPurpose, cliName, agyModel } = require('./web/lib.js');
 test('termState: one word per pane, from what runs in it', () => {
   const agent = (state, last = '') => ({ kind: 'claude', state, agent: { last } });
   assert.strictEqual(termState(agent('working')), 'working');
@@ -338,6 +338,9 @@ test('termState: one word per pane, from what runs in it', () => {
   assert.strictEqual(cliName({ kind: 'claude', proc: 'teamclaude run' }), 'Claude', 'a launcher is named by the kind the panel found');
   assert.strictEqual(cliName({ kind: 'shell', state: 'running', proc: '/usr/bin/devin --permission-mode dangerous' }), 'Devin', 'Devin by its command');
   assert.strictEqual(cliName({ kind: 'cmd', state: 'running', proc: 'npm run dev' }), '');
+  assert.deepStrictEqual(agyModel('gemini-4-neon-xhigh'), { id: 'gemini-4-neon', effort: 'xhigh' });
+  assert.deepStrictEqual(agyModel('claude-opus-5-5-low'), { id: 'claude-opus-5-5', effort: 'low' });
+  assert.deepStrictEqual(agyModel('gemini-pro-orchestrator-neon'), { id: 'gemini-pro-orchestrator-neon', effort: undefined }, 'no effort in its name');
 });
 const { ORB_STATES, orbHTML } = require('./web/lib.js');
 test('state icons: every state termState names has its own glyph, colour and words', () => {
