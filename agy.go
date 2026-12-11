@@ -264,7 +264,7 @@ func (t *termTracker) agyAgent(k string, in paneInfo, now time.Time) *agentInfo 
 	case strings.HasPrefix(ag.tail.doing, "AskUserQuestion:"):
 		ag.cp.Status, ag.cp.WaitingFor = "waiting", "Needs your answer"
 	case ag.tail.doing != "" && now.Sub(ag.tail.mtime) >= agyQuiet && t.agyRead(k, now).stopped:
-		ag.tail.doing, ag.tail.final = "Interrupted", true
+		ag.tail.doing, ag.tail.final = cmp.Or(t.agyRead(k, now).warn, "Interrupted"), true
 	case ag.tail.doing != "":
 		ag.cp.Status = "busy"
 	}
@@ -285,6 +285,7 @@ func (t *termTracker) agyRead(k string, now time.Time) agyScreen {
 			if screen, err := t.z.dump(s, id); err == nil {
 				pr.dialog = agyPrompt(screen) != nil
 				pr.stopped = !pr.dialog && !agySpinRe.MatchString(screen)
+				pr.warn = agyWarn(screen)
 			}
 		}
 		t.agyScreens[k] = pr
@@ -296,6 +297,38 @@ func (t *termTracker) agyRead(k string, now time.Time) agyScreen {
 type agyScreen struct {
 	at              time.Time
 	dialog, stopped bool
+	warn            string // the error that ended the turn, if one did
+}
+
+// agyWarn is the error agy printed under your last message ("⚠ This service has been disabled…", a lost
+// connection), cut to its first sentence, when nothing came after it: agy writes no step for a turn that failed, so
+// without it the turn would read as one you stopped.
+func agyWarn(screen string) string {
+	lines := strings.Split(strings.TrimRight(screen, "\n"), "\n")
+	rules := 0
+	for i := len(lines) - 1; i >= 0 && i >= len(lines)-40; i-- {
+		l := strings.TrimSpace(lines[i])
+		switch {
+		case strings.HasPrefix(l, "─"):
+			rules++
+		case rules < 2: // the footer and the input box, between the bottom two rules
+		case strings.HasPrefix(l, "> "): // a message after the error
+			return ""
+		case strings.HasPrefix(l, "⚠"):
+			w := strings.TrimSpace(strings.TrimPrefix(l, "⚠"))
+			for _, m := range lines[i+1 : min(i+6, len(lines))] {
+				if m = strings.TrimSpace(m); m == "" || strings.HasPrefix(m, "─") || strings.HasSuffix(w, ".") {
+					break
+				}
+				w += " " + m
+			}
+			if j := strings.Index(w, ". "); j > 0 {
+				w = w[:j+1]
+			}
+			return w
+		}
+	}
+	return ""
 }
 
 // agySpinRe matches the line agy draws while it works: a braille spinner, then what it does ("Generating...").

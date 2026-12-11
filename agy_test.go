@@ -225,3 +225,33 @@ func TestAgySkillsLink(t *testing.T) {
 		t.Errorf("a second run changes nothing: %q %v", linked, err)
 	}
 }
+
+// TestAgyWarnEndsTheTurn: a request agy's service refused writes no step, only a warning on the screen; that warning,
+// not "Interrupted", is how the turn ended, until a later message is sent under it.
+func TestAgyWarnEndsTheTurn(t *testing.T) {
+	failed := `> Write a long essay. No tools.
+⚠ This service has been disabled in this
+account for violation of Terms of Service.
+Please submit an appeal to continue using this
+product.
+Submit Appeal:
+https://example.com/appeal
+Error ID: 00000000-0000-0000-0000-000000000000-
+1
+────────────────────────────────────────────────
+>
+────────────────────────────────────────────────
+? for shortcuts             Gemini 4 Neon · high
+`
+	if w := agyWarn(failed); w != "This service has been disabled in this account for violation of Terms of Service." {
+		t.Errorf("warn: %q", w)
+	}
+	later := strings.Replace(failed, "1\n─", "1\n> try again\n─", 1)
+	if w := agyWarn(later); w != "" {
+		t.Errorf("a message after it: %q", w)
+	}
+	typed := strings.Replace(failed, "\n>\n", "\n> half a message\n", 1)
+	if w := agyWarn(typed); w == "" {
+		t.Error("text typed in the input box is no message after it")
+	}
+}

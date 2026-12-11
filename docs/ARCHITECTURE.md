@@ -253,7 +253,8 @@ The status of a Claude pane is read from Claude Code's own files, not from scree
   through `/proc/<pid>/fd`), names its step log `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`,
   which the same copier copies into `~/.cache/control-panel/agy/<id>.jsonl`. A tool result names no call, so results
   take the pending calls in turn. Its status comes from the copy, and, once the log has been still for 10 s
-  (`agyQuiet`), from its screen (`agyRead`, at most every 5 s): no spinner and no dialog is a turn you stopped. Its
+  (`agyQuiet`), from its screen (`agyRead`, at most every 5 s): no spinner and no dialog is a turn you stopped, or one agy's
+  service refused when an error ("⚠ …") is the last thing above its input box (`agyWarn`). Its
   dialogs are read by `agyPrompt` and answered by `agySteps`. A real panel links Claude Code's skills into
   `~/.gemini/antigravity-cli/skills` at start (`agySkillsLink`).
 - Pane states (`terminals.go`): `asking`, `waiting`, `working`, `background`, `compacting`, `error`, `ready`,

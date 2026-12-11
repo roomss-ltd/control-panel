@@ -123,7 +123,8 @@ conversation whose database it holds open (`~/.gemini/antigravity-cli/brain/<id>
 one line as each step ends): its commands, files and edits come out as Bash, Read, Write, Edit and MultiEdit, its
 questions as an AskUserQuestion, its plan steps as a TodoWrite. agy has no hooks the panel reads, so its state comes
 from the copy as an omp's does; Esc ends a turn without a word in the log, so once the log has been still for 10 s
-the screen is read too: no spinner and no dialog means the turn is over. Its dialogs (a question, whether you trust a
+the screen is read too: no spinner and no dialog means the turn is over, as "Interrupted", or as the error agy
+printed under your message when its service refused it (`agyWarn`). Its dialogs (a question, whether you trust a
 new folder) are read off its screen (`agyPrompt`) into the question card and answered with arrows and Enter; a
 "Write-in..." answer is Enter, the words, Enter (`agySteps`). A question that takes several answers is answered in
 its terminal. agy queues a message sent mid-turn itself, as Codex and omp do. The chat's slash list has agy's own
