@@ -196,7 +196,7 @@ and runs them with a fake zellij and a fake Hermes. Rules that follow:
 These are in the code today. Know them before you are surprised by them:
 
 - The value of `CP_CLAUDE_CMD` (default `claude`; `claudeCmd` in `panes.go`), `codex`, `omp` and the value of
-  `CP_AGY_CMD` (default `agy`; `agyCmd` in `agy.go`) are typed into new panes; `$CP_CLAUDE_CMD --resume <id>`
+  `CP_AGY_CMD` (default `agy`; `agyCmd` in `agy.go`) and of `CP_DEVIN_CMD` (default `devin`; `devinCmd` in `panes.go`, no chat) are typed into new panes; `$CP_CLAUDE_CMD --resume <id>`
   (`codex resume <id>`, `omp --resume <id>`, `$CP_AGY_CMD --conversation <id>`) is typed to resume (`panes.go`). The New session dialog calls the Claude choice "Claude Multi", for a box whose `CP_CLAUDE_CMD` is
   a multi-agent launcher; the value is the same command.
 - Agents' to-do lists are read from Claude Code's `TodoWrite` tool calls (a Codex's `update_plan`, an omp's

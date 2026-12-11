@@ -67,7 +67,7 @@ What the Terminals page and J.A.R.V.I.S lost with the feature page and threads: 
 - **Cancelling a queued message** (`unqueue.go`): Claude Code has no way to drop a message queued behind a
   running turn. The panel presses Up (which pulls the queue back into the input box), reads from the transcript
   exactly what came out, clears the box and types back every other message.
-- **Creating** a pane for Claude ("Claude Multi" in the dialog), Codex, omp or agy types the value of `CP_CLAUDE_CMD` (default `claude`), `codex`, `omp` or the value of `CP_AGY_CMD` (default `agy`) into its shell
+- **Creating** a pane for Claude ("Claude Multi" in the dialog), Codex, omp, agy or Devin types the value of `CP_CLAUDE_CMD` (default `claude`), `codex`, `omp`, the value of `CP_AGY_CMD` (default `agy`) or the value of `CP_DEVIN_CMD` (default `devin`; the panel reads no chat from Devin, only its screen) into its shell
   ([HOSTING.md](HOSTING.md#3-the-agent-launchers)). Names must match `^[A-Za-z0-9][A-Za-z0-9._-]*$` for sessions
   and be at most 64 printable characters; directories must exist.
 - Panes that run dev servers show the TCP ports they listen on and the count of error and warning lines in their

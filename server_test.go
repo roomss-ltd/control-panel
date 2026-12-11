@@ -415,6 +415,11 @@ func TestTermNew(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("calls:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+	// Devin is started like the agents, though the panel reads no chat from it
+	r = e.do(t, "POST", "/api/term/new", `{"what":"pane","session":"dev-1","tab":2,"cwd":"`+cwd+`","run":"devin"}`, h)
+	if n := len(f.calls); r.StatusCode != 200 || n < 2 || strings.Join(f.calls[n-2], " ") != "--session dev-1 action write-chars --pane-id terminal_7 -- devin" {
+		t.Fatalf("devin: %d %v", r.StatusCode, f.calls)
+	}
 }
 
 func TestPaneChatNeedsKnownAgent(t *testing.T) {

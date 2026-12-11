@@ -192,7 +192,8 @@ zellij is driven only through its CLI (`zellij.go`), always as argv, never throu
 - **Creating and closing:** `attach --create-background`, `new-tab`, `new-pane`, `close-pane`,
   `close-tab-by-id` and `delete-session --force`. A new Claude or Codex pane gets the command typed into its shell: the value of `CP_CLAUDE_CMD`
   (default `claude`; `claudeCmd` in panes.go) for "Claude", `codex` for "Codex", `omp` for "omp" and the value of
-  `CP_AGY_CMD` (default `agy`; `agyCmd` in agy.go) for "agy" (`termNew` in panes.go; a resume types
+  `CP_AGY_CMD` (default `agy`; `agyCmd` in agy.go) for "agy", the value of `CP_DEVIN_CMD` (default `devin`; `devinCmd`) for
+  "Devin", a terminal only (`termNew` in panes.go; a resume types
   `$CP_CLAUDE_CMD --resume <session id>`, `$CP_AGY_CMD --conversation <id>` for an agy). Those commands must resolve in the pane's shell.
 - **Headless attach:** zellij 0.45 only creates tabs while some client is attached, so `attachHeadless`
   runs `zellij attach` inside a pty made with util-linux `script`, at the session's own size, for the

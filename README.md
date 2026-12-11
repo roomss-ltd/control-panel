@@ -103,7 +103,8 @@ Before you leave it running, read these four things:
    its pane once its turn ends. Start with `-compact-sessions '<regexp>'` to restrict it, or switch it off in
    the page.
 3. **"New session → Claude Multi" types the value of `CP_CLAUDE_CMD`** (default `claude`) into the new shell, and
-   "Codex" types `codex`, "omp" types `omp`, "agy" types the value of `CP_AGY_CMD` (default `agy`). The label is for a box whose `CP_CLAUDE_CMD` starts a multi-agent launcher; with the
+   "Codex" types `codex`, "omp" types `omp`, "agy" types the value of `CP_AGY_CMD` (default `agy`), "Devin" the value of `CP_DEVIN_CMD` (default `devin`; a
+   terminal, no chat). The label is for a box whose `CP_CLAUDE_CMD` starts a multi-agent launcher; with the
    default it starts a plain Claude Code. To run agents without permission prompts (the panel already surfaces on-screen
    questions), put `export CP_CLAUDE_CMD="claude --dangerously-skip-permissions"` in `panel.env`; without it,
    Claude asks for permissions as normal. See [HOSTING.md](docs/HOSTING.md#3-the-agent-launchers).
@@ -158,7 +159,7 @@ threads' Claude Code hook, [docs/btw.md](docs/btw.md)) and `control-panel claude
 Environment variables the panel reads: `CP_NO_BACKGROUND_MODELS=1` (no background `claude -p` runs),
 `CP_NO_AGENT_WATCH=1` (do not install the agent-browser wrapper), `CP_CLAUDE_CMD` (the command the New session dialog's
 "Claude Multi" types into a new pane to start Claude Code, and with `--resume <session id>` to resume it; default
-`claude`), `CP_AGY_CMD` (what "agy" types, and with `--conversation <id>` to resume one; default `agy`), `DOCKER_HOST` (a `unix://` socket for the chats' Docker stack; default `/var/run/docker.sock`),
+`claude`), `CP_AGY_CMD` (what "agy" types, and with `--conversation <id>` to resume one; default `agy`), `CP_DEVIN_CMD` (what "Devin" types; default `devin`), `DOCKER_HOST` (a `unix://` socket for the chats' Docker stack; default `/var/run/docker.sock`),
 `XDG_RUNTIME_DIR` (zellij keeps its session sockets in `$XDG_RUNTIME_DIR/zellij`, else under `$TMPDIR`; do not set
 `ZELLIJ_SOCKET_DIR`, which the panel's own zellij calls drop), and for debugging `BR_DEBUG` and `BR_NOCAP`. `panel.env`
 is sourced by the run scripts, so `export` them there. Where state lives:

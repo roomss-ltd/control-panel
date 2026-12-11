@@ -44,6 +44,9 @@ var allowedKeys = map[string]bool{
 // Set CP_CLAUDE_CMD to use a wrapper or alias, e.g. "claude --dangerously-skip-permissions".
 var claudeCmd = cmp.Or(os.Getenv("CP_CLAUDE_CMD"), "claude")
 
+// devinCmd starts the Devin CLI in a new pane (CP_DEVIN_CMD). The panel only starts it: it reads no chat from Devin.
+var devinCmd = cmp.Or(os.Getenv("CP_DEVIN_CMD"), "devin")
+
 func paneParams(r *http.Request) (string, int, error) {
 	session := r.URL.Query().Get("session")
 	pane, err := strconv.Atoi(r.URL.Query().Get("pane"))
@@ -701,7 +704,7 @@ func resolveDir(d string) (string, bool) {
 }
 
 // termNew handles POST /api/term/new: it creates a session, a tab or a pane (what), optionally starting Claude,
-// Codex, omp or agy in it (run). The action is audited.
+// Codex, omp, agy or Devin in it (run). The action is audited.
 func (s *server) termNew(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		What, Session, Name, Cwd, Run, Dir string
@@ -722,8 +725,9 @@ func (s *server) termNew(w http.ResponseWriter, r *http.Request) {
 		bad("directory not found")
 		return
 	}
-	if b.Run != "" && b.Run != "shell" && !agentKinds[b.Run] {
-		bad("run must be shell, claude, codex, omp or agy")
+	runs := map[string]string{"claude": claudeCmd, "codex": "codex", "omp": "omp", "agy": agyCmd, "devin": devinCmd}
+	if b.Run != "" && b.Run != "shell" && runs[b.Run] == "" {
+		bad("run must be shell, claude, codex, omp, agy or devin")
 		return
 	}
 	if b.Dir != "" && b.Dir != "right" && b.Dir != "down" {
@@ -772,7 +776,7 @@ func (s *server) termNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	what := fmt.Sprintf("new %s %s %q in %s", b.What, session, name, tilde(cwd))
-	if cmd := map[string]string{"claude": claudeCmd, "codex": "codex", "omp": "omp", "agy": agyCmd}[b.Run]; err == nil && cmd != "" {
+	if cmd := runs[b.Run]; err == nil && cmd != "" {
 		what += " running " + cmd // typed like over SSH, so shell aliases and wrappers work
 		if err = s.z.write(session, pane, cmd); err == nil {
 			err = s.z.keys(session, pane, "Enter")
