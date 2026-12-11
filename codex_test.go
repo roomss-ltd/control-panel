@@ -2,7 +2,9 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -131,5 +133,86 @@ func TestCodexFileChangeShowsItsDiff(t *testing.T) {
 	}
 	if strings.Join(got, "|") != "Write:/w/a.txt|Edit:/w/b.go" {
 		t.Fatalf("tools: %v", got)
+	}
+}
+
+// A newer Codex runs its conversations in one shared daemon: each pane gets the thread its title names, else the
+// first one started in its folder since its Codex started that no other pane has.
+func TestCodexAssignTellsThePanesApart(t *testing.T) {
+	threads := []codexMeta{
+		{id: "a1", cwd: "/w/app", created: 103},
+		{id: "b1", cwd: "/w/app", created: 203},
+		{id: "s1", cwd: "/w/app", created: 150, sub: true}, // a subagent's: never a pane's own
+		{id: "x1", cwd: "/w/other", created: 205},
+		{id: "old", cwd: "/w/app", created: 10}, // resumed
+	}
+	names := map[string]string{"a1": "Fix the build", "f": "Fix", "old": "Plan the release", "s1": "helper"}
+	threads = append(threads, codexMeta{id: "f", cwd: "/w/else", created: 5})
+	cases := []struct {
+		name   string
+		panes  []codexPane
+		expect map[string]string
+	}{
+		{"named and unnamed", []codexPane{{key: "b", cwd: "/w/app", since: 200, title: "⠸ app"}, {key: "a", cwd: "/w/app", since: 100, title: "⠸ Fix the build | app"}},
+			map[string]string{"a": "a1", "b": "b1"}},
+		{"neither named yet: by start", []codexPane{{key: "b", cwd: "/w/app", since: 200}, {key: "a", cwd: "/w/app", since: 100}},
+			map[string]string{"a": "a1", "b": "b1"}},
+		{"a resumed thread, by its name", []codexPane{{key: "a", cwd: "/w/app", since: 300, title: "Plan the release | app"}},
+			map[string]string{"a": "old"}},
+		{"a newer Codex takes nothing older", []codexPane{{key: "c", cwd: "/w/app", since: 250}}, map[string]string{}},
+	}
+	for _, c := range cases {
+		got := codexAssign(c.panes, threads, names)
+		if len(got) != len(c.expect) {
+			t.Errorf("%s: %v", c.name, got)
+		}
+		for k, v := range c.expect {
+			if got[k] != v {
+				t.Errorf("%s: %s got %q, want %q", c.name, k, got[k], v)
+			}
+		}
+	}
+}
+
+// The daemon holds the rollouts open, not the pane's Codex: the pane still gets its own, and its subagents'.
+func TestCodexThreadsFromTheDaemon(t *testing.T) {
+	home, work := t.TempDir(), t.TempDir()
+	tui := exec.Command("sleep", "30") // the pane's Codex: no rollout of its own
+	tui.Dir = work
+	if err := tui.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer tui.Process.Kill()
+	time.Sleep(50 * time.Millisecond)
+	day := filepath.Join(home, ".codex/sessions/2026/12/01")
+	os.MkdirAll(day, 0o700)
+	open := func(id, meta string) *os.File { // held open by this process, the daemon
+		p := filepath.Join(day, "rollout-2026-12-01T10-00-00-"+id+".jsonl")
+		os.WriteFile(p, []byte(`{"timestamp":"2026-12-01T10:00:01Z","type":"session_meta","payload":{`+meta+`}}`+"\n"), 0o600)
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	main, sub := "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a60", "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61"
+	defer open(main, `"id":"`+main+`","cwd":"`+work+`","timestamp":"`+now+`","thread_source":"user"`).Close()
+	defer open(sub, `"id":"`+sub+`","cwd":"`+work+`","timestamp":"`+now+`","thread_source":"subagent"`).Close()
+	os.MkdirAll(filepath.Join(home, ".codex/app-server-daemon"), 0o700)
+	os.WriteFile(filepath.Join(home, ".codex/app-server-daemon/daemon.pid"), []byte(`{"pid":`+strconv.Itoa(os.Getpid())+`}`), 0o600)
+
+	tt := newTermTracker(nil, filepath.Join(home, ".claude/sessions"), newTranscripts(filepath.Join(home, "projects")), &agentsTracker{dir: filepath.Join(home, "status")})
+	panes := map[string]paneInfo{"pane:dev-1:3": {Agent: "codex", AgentPID: tui.Process.Pid}}
+	rs := tt.codexThreads(panes)["pane:dev-1:3"]
+	if len(rs) != 1 || rs[0].id != main {
+		t.Fatalf("the pane's thread: %+v", rs)
+	}
+	// the main thread's copy recorded starting the subagent: its rollout comes too
+	subs := filepath.Join(tt.codex.dir, main, "subagents")
+	os.MkdirAll(subs, 0o700)
+	os.WriteFile(filepath.Join(subs, "agent-"+sub+".meta.json"), []byte(`{}`), 0o600)
+	if rs = tt.codexThreads(panes)["pane:dev-1:3"]; len(rs) != 2 || rs[0].id != main || rs[1].id != sub {
+		t.Fatalf("with its subagent: %+v", rs)
 	}
 }

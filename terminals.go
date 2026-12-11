@@ -301,6 +301,7 @@ type termTracker struct {
 	paused     func(key string) bool // a balancer rule pauses this group
 	compactOf  func(sid string) *AgentCompact
 	codex      codexMirrors
+	codexHome  string // ~/.codex: its app-server daemon's pid file and thread names (codexThreads)
 	omp        codexMirrors
 	agy        codexMirrors
 	agyScreens map[string]agyScreen // agys whose log says they work: their screen, read at most every 5 s (agy.go)
@@ -352,9 +353,10 @@ func (t *termTracker) invalidate(session string) {
 func newTermTracker(z *zellij, claudeDir string, tr *transcripts, fb *agentsTracker) *termTracker {
 	return &termTracker{
 		z: z, claudeDir: claudeDir, tr: tr, fb: fb, cc: ccStatus{dir: statusLineDir(filepath.Dir(filepath.Dir(claudeDir)))},
-		codex: codexMirrors{dir: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".cache/control-panel/codex")},
-		omp:   codexMirrors{dir: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".cache/control-panel/omp"), omp: true},
-		agy:   codexMirrors{dir: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".cache/control-panel/agy"), agy: true},
+		codex:     codexMirrors{dir: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".cache/control-panel/codex")},
+		codexHome: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".codex"),
+		omp:       codexMirrors{dir: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".cache/control-panel/omp"), omp: true},
+		agy:       codexMirrors{dir: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".cache/control-panel/agy"), agy: true},
 		startOf: func(pid int) (procStat, bool) {
 			st, ok := procStartOf(pid)
 			return st, ok && st.State != "Z" && st.State != "X"
@@ -489,9 +491,10 @@ func (t *termTracker) update(now time.Time, live []string, res Resources, keyOf 
 			fallback[paneKey(zs.Name, zs.Panes[i].PaneID)] = &zs.Panes[i]
 		}
 	}
+	codexes := t.codexThreads(res.panes)
 	for k, in := range res.panes {
 		if in.Agent == "codex" && agents[k] == nil {
-			if ag := t.codexAgent(in, fallback[k], now); ag != nil {
+			if ag := t.codexAgent(in, codexes[k], fallback[k], now); ag != nil {
 				agents[k] = ag
 			}
 		}

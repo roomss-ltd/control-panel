@@ -102,7 +102,9 @@ status plugin's files), `skills.go`.
 
 **How it works.** See [ARCHITECTURE.md](ARCHITECTURE.md#agents-status-and-transcripts). Codex has no transcript the
 panel can read directly, so `codex.go` copies its rollout into a Claude-format file as it grows and everything
-downstream treats it as a Claude chat. An omp (the oh-my-pi coding agent) is copied the same way by `omp.go`, from
+downstream treats it as a Claude chat. A newer Codex runs every pane's conversation in one shared daemon: the panel
+tells them apart by the thread name Codex puts in the pane's title, or, before the thread has a name, by folder
+and start time. An omp (the oh-my-pi coding agent) is copied the same way by `omp.go`, from
 the session file it keeps open (`~/.omp/agent/sessions/<folder>/<time>_<id>.jsonl`): its edits come out as Edits
 with their diff, its todo tool as a TodoWrite, its `ask` as an AskUserQuestion (the questions read from its form,
 your answers in its result), and its `task` as one Agent call per subagent. Each subagent's own session file (in a

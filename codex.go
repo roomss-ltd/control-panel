@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -45,15 +47,195 @@ func codexRollouts(pid int) []rollout {
 	return out
 }
 
+// A newer Codex (0.17x) is only the screen: its conversations run in Codex's one app-server daemon, which holds
+// every pane's rollout open. codexThreads tells them apart.
+
+// codexMeta is what a rollout's first line (session_meta) says of its thread: its folder, when it started (unix
+// seconds), and whether a subagent runs it.
+type codexMeta struct {
+	id, cwd string
+	created int64
+	sub     bool
+}
+
+// codexMetaOf reads a rollout's first line; ok is false if it is not a session_meta.
+func codexMetaOf(path string) (m codexMeta, ok bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return m, false
+	}
+	defer f.Close()
+	line, err := bufio.NewReader(f).ReadBytes('\n')
+	var e struct {
+		Type, Timestamp string
+		Payload         struct {
+			ID, Cwd, Timestamp string
+			Thread             string          `json:"thread_source"`
+			Source             json.RawMessage `json:"source"`
+		}
+	}
+	if err != nil || json.Unmarshal(line, &e) != nil || e.Type != "session_meta" {
+		return m, false
+	}
+	p := e.Payload
+	return codexMeta{id: p.ID, cwd: p.Cwd, created: unixOf(cmp.Or(p.Timestamp, e.Timestamp)),
+		sub: p.Thread == "subagent" || bytes.Contains(p.Source, []byte("subagent"))}, true
+}
+
+// meta is codexMetaOf, read once per rollout.
+func (c *codexMirrors) meta(path string) (codexMeta, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if m, ok := c.metas[path]; ok {
+		return m, true
+	}
+	m, ok := codexMetaOf(path)
+	if ok {
+		if c.metas == nil {
+			c.metas = map[string]codexMeta{}
+		}
+		c.metas[path] = m
+	}
+	return m, ok
+}
+
+// codexDaemonPID: the pid of Codex's app-server daemon, from the file it keeps in codexHome (0: none).
+func codexDaemonPID(codexHome string) int {
+	b, _ := os.ReadFile(filepath.Join(codexHome, "app-server-daemon", "daemon.pid"))
+	var d struct{ PID int }
+	json.Unmarshal(b, &d)
+	return d.PID
+}
+
+// codexNames: Codex's thread names by thread id (session_index.jsonl, one line per naming: the last one counts).
+func codexNames(codexHome string) map[string]string {
+	b, _ := os.ReadFile(filepath.Join(codexHome, "session_index.jsonl"))
+	names := map[string]string{}
+	for _, l := range bytes.Split(b, []byte("\n")) {
+		var e struct {
+			ID   string
+			Name string `json:"thread_name"`
+		}
+		if json.Unmarshal(l, &e) == nil && e.ID != "" {
+			names[e.ID] = strings.TrimSpace(e.Name)
+		}
+	}
+	return names
+}
+
+// codexPane is a Codex whose conversation runs in the daemon: its pane, the pane's title, its folder and when it
+// started (unix seconds).
+type codexPane struct {
+	key, title, cwd string
+	since           int64
+}
+
+// codexAssign gives each pane one of the daemon's threads: the one whose name is in the pane's title (Codex titles
+// its pane with it; the longest name that fits wins), else, while the thread has no name yet, the first one started
+// in its folder since its Codex started that no other pane has. Oldest Codex first, so a newer one takes nothing an
+// older one started.
+func codexAssign(panes []codexPane, threads []codexMeta, names map[string]string) map[string]string {
+	pick, taken := map[string]string{}, map[string]bool{}
+	for _, p := range panes {
+		best := ""
+		for _, th := range threads {
+			if n := names[th.id]; !th.sub && n != "" && strings.Contains(p.title, n) && len(n) > len(names[best]) {
+				best = th.id
+			}
+		}
+		if best != "" {
+			pick[p.key], taken[best] = best, true
+		}
+	}
+	sort.Slice(panes, func(i, j int) bool { return panes[i].since < panes[j].since })
+	for _, p := range panes {
+		if pick[p.key] != "" {
+			continue
+		}
+		var best codexMeta
+		for _, th := range threads {
+			// 2 s: the start is read to the second, the thread's to the millisecond
+			if !th.sub && !taken[th.id] && th.cwd == p.cwd && th.created >= p.since-2 && (best.id == "" || th.created < best.created) {
+				best = th
+			}
+		}
+		if best.id != "" {
+			pick[p.key], taken[best.id] = best.id, true
+		}
+	}
+	return pick
+}
+
+// codexThreads: each Codex pane's rollouts, its own first, then its subagents'. An older Codex holds them open
+// itself; a newer one's are found among the daemon's (codexAssign), its subagents being the threads its copy
+// recorded starting.
+func (t *termTracker) codexThreads(panes map[string]paneInfo) map[string][]rollout {
+	out := map[string][]rollout{}
+	var rest []codexPane
+	var btime int64
+	for k, in := range panes {
+		if in.Agent != "codex" {
+			continue
+		}
+		if rs := codexRollouts(in.AgentPID); len(rs) > 0 {
+			out[k] = rs
+			continue
+		}
+		if btime == 0 {
+			stat, _ := os.ReadFile("/proc/stat")
+			btime = parseBtime(stat)
+		}
+		st, _ := t.startOf(in.AgentPID)
+		cwd, _ := os.Readlink("/proc/" + strconv.Itoa(in.AgentPID) + "/cwd")
+		rest = append(rest, codexPane{key: k, cwd: cwd, since: btime + int64(st.Start/clkTck)})
+	}
+	if len(rest) == 0 {
+		return out
+	}
+	daemon := codexRollouts(codexDaemonPID(t.codexHome))
+	if len(daemon) == 0 {
+		return out
+	}
+	for i := range rest {
+		if s, id, ok := splitPaneKey(rest[i].key); ok {
+			for _, p := range t.layouts[s] {
+				if p.ID == id {
+					rest[i].title = p.Title
+				}
+			}
+		}
+	}
+	var threads []codexMeta
+	at := map[string]rollout{}
+	for _, r := range daemon {
+		if m, ok := t.codex.meta(r.path); ok {
+			m.id = r.id
+			threads, at[r.id] = append(threads, m), r
+		}
+	}
+	for k, id := range codexAssign(rest, threads, codexNames(t.codexHome)) {
+		rs := []rollout{at[id]}
+		subs := filepath.Join(t.codex.dir, id, "subagents") // where its copy keeps the subagents it started (item)
+		for _, r := range daemon {
+			if _, err := os.Stat(filepath.Join(subs, "agent-"+r.id+".meta.json")); err == nil {
+				rs = append(rs, r)
+			}
+		}
+		out[k] = rs
+	}
+	return out
+}
+
 // codexMirrors translates Codex rollouts into Claude Code transcripts, so the chat view reads both the same way. With
 // omp set it copies omp session files instead (omp.go), with agy set agy's step logs (agy.go): the same copying,
 // another translation.
 type codexMirrors struct {
-	dir string // where the copies go
-	omp bool   // the sources are omp session files
-	agy bool   // the sources are agy step logs
-	mu  sync.Mutex
-	m   map[string]*codexMirror // by rollout path
+	dir   string // where the copies go
+	omp   bool   // the sources are omp session files
+	agy   bool   // the sources are agy step logs
+	mu    sync.Mutex
+	m     map[string]*codexMirror // by rollout path
+	metas map[string]codexMeta    // Codex rollouts' first lines, by path (meta)
 }
 
 // codexMirror is the copy of one rollout: where it is written, how far it has been read, and the session's cwd, model and effort.
@@ -481,8 +663,7 @@ func codexFailed(out string) bool {
 
 // codexAgent is the tracker's view of the Codex in a pane: its status from the hook plugin's word (and from its
 // rollout: a finished turn is over whatever a missed hook says), its conversation from the copy.
-func (t *termTracker) codexAgent(in paneInfo, fb *Pane, now time.Time) *agentInfo {
-	rs := codexRollouts(in.AgentPID)
+func (t *termTracker) codexAgent(in paneInfo, rs []rollout, fb *Pane, now time.Time) *agentInfo {
 	if len(rs) == 0 {
 		return nil
 	}

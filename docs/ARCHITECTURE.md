@@ -236,7 +236,12 @@ The status of a Claude pane is read from Claude Code's own files, not from scree
   otherwise it infers the window from the model.
 - Codex (`codex.go`): the rollout file `~/.codex/sessions/.../rollout-*-<id>.jsonl` is copied, entry by entry
   as it grows, into a file in Claude Code's transcript format, so the chat, the peek and the agent API read it
-  like any other. Codex status comes from the status plugin's word and from the rollout.
+  like any other. Codex status comes from the status plugin's word and from the rollout. An older Codex keeps its
+  rollouts open itself (found through `/proc/<pid>/fd`). A newer one (0.17x) is only the screen: its conversations
+  run in Codex's one app-server daemon (`~/.codex/app-server-daemon/daemon.pid`), which holds every pane's rollout
+  open. `codexThreads` gives each pane the thread whose name (`~/.codex/session_index.jsonl`) is in the pane's title,
+  where Codex puts it; a thread not yet named goes to the oldest Codex started in its folder before it. A pane's
+  subagents are the daemon's threads its copy recorded starting.
 - omp (`omp.go`): the session file omp keeps open, `~/.omp/agent/sessions/<folder>/<time>_<id>.jsonl` (found
   through `/proc/<pid>/fd`), is copied by the same copier into `~/.cache/control-panel/omp/<id>.jsonl`. An edit
   or a to-do update is written when its result comes, from the result's details (the diff, the whole list). A `task`
