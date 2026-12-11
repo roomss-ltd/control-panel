@@ -57,7 +57,7 @@
     <svg class="i lock" aria-hidden="true"><use href="#i-lock-keyhole"/></svg>
     <h1>Control Panel</h1>
     <p class="muted">Enter your PIN to continue</p>
-    <input id="pin" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" maxlength="32" required aria-label="PIN">
+    <input id="pin" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" data-bwignore="true" data-1p-ignore data-lpignore="true" maxlength="32" required aria-label="PIN">
     <button type="submit" class="btn primary wide">Unlock</button>
     <p id="login-err" class="err" role="alert"></p>
   </form>

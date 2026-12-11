@@ -128,6 +128,7 @@ $('#login-form').addEventListener('submit', async (e) => {
   try {
     const r = await api('/api/login', { pin: $('#pin').value });
     if (r.status === 200) {
+      $('#pin').value = ''; // left filled in the hidden form, a password manager offers "Save login" at every later Enter
       if (r.home) window.cpHome = r.home; // as the boot's /api/me sets it, which answered 401 before this login
       return startApp();
     }
