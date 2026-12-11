@@ -220,6 +220,8 @@ func paneState(p zPane, in paneInfo, ag *agentInfo, fb *Pane, probe *Prompt, now
 			state, detail = "waiting", ag.tail.title
 			if ag.tail.doing == "Interrupted" { // the owner stopped its turn: nothing finished to report
 				state, detail = "ready", "Interrupted"
+			} else if ag.kind == "agy" && ag.tail.final && ag.tail.doing != "" { // an agy turn its service refused: its error
+				detail = ag.tail.doing
 			} else if (ag.kind == "omp" || ag.kind == "agy") && ag.path == "" { // an omp or agy before your first message: nothing said yet
 				state, detail = "ready", "New conversation"
 			}

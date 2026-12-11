@@ -75,6 +75,9 @@ func TestPaneStateTruthOverStaleSignals(t *testing.T) {
 		{"claude probe beats a stale hook", in, nil, &Pane{Activity: "Thinking"}, &Prompt{Q: "Trust?"}, "asking", "Needs your answer"},
 		{"claude, no prompt on screen: hook fallback", in, nil, &Pane{Activity: "Thinking", Detail: "Bash"}, nil, "working", "Bash"},
 		{"codex: hook first", paneInfo{Root: 11, Agent: "codex"}, nil, &Pane{Activity: "Thinking", Detail: "x"}, &Prompt{Q: "?"}, "working", "x"},
+		{"agy turn its service refused: its error, not the title", paneInfo{Root: 11, Agent: "agy"},
+			&agentInfo{kind: "agy", path: "x", cp: claudeProc{Status: "idle"}, tail: tailInfo{doing: "Service refused.", final: true, title: "a title"}},
+			nil, nil, "waiting", "Service refused."},
 	}
 	for _, c := range cases {
 		if _, state, det, _ := paneState(zPane{}, c.in, c.ag, c.fb, c.probe, now, 0); state != c.state || det != c.det {
