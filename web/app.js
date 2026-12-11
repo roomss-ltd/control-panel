@@ -2581,11 +2581,11 @@ function shortPath(p, max = 56) {
   if (parts.join('/').length <= max || parts.length <= 4) return parts.join('/');
   return [...parts.slice(0, 3), '…', parts[parts.length - 1]].join('/');
 }
-// the header's second line: zellij session · the folder on the VM it works in · its branch
+// the header's second line: the agent CLI that runs there · zellij session · the folder on the VM it works in · its branch
 function whereChips(s, p) {
-  const g = p.git;
+  const g = p.git, cli = cliName(p);
   const dir = g?.root || p.agent?.cwd || '';
-  return `<span class="dr-where" title="zellij session">${esc(s.name)}</span>` +
+  return (cli ? `<span class="dr-where" title="What runs in this pane"><b>${esc(cli)}</b></span>` : '') + `<span class="dr-where" title="zellij session">${esc(s.name)}</span>` +
     (dir ? `<span class="gchip gdir" title="${esc(tilde(dir))}${g?.worktree ? ' (a git worktree)' : ''}">${IC.tree}<span class="gpath"><span dir="ltr">${esc(shortPath(dir))}</span></span>${g?.worktree ? '<em>worktree</em>' : ''}</span>` : '') +
     (g?.branch ? `<span class="gchip gbr" title="Branch">${IC.branch}<span class="gbr-t">${esc(g.branch)}${g.detached ? ' (detached)' : ''}</span></span>` : '');
 }

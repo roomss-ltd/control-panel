@@ -500,6 +500,10 @@ function ddMatch(labels, q, cur) {
 const isAgentKind = (k) => k === 'claude' || k === 'codex' || k === 'omp' || k === 'agy';
 // termKind: an agent (Claude, Codex, omp, agy), a service (a command running in the pane), or a shell at its prompt.
 const termKind = (p) => (p.agent || isAgentKind(p.kind) ? 'agent' : p.kind === 'cmd' || p.fg || p.state === 'running' ? 'service' : 'shell');
+// cliName: which agent CLI runs in a pane, for the rows, the peek and the chat's header: an agent the panel follows by
+// its kind, else one it only starts (Devin) by its command. '' for anything else.
+const CLI_NAMES = { claude: 'Claude', codex: 'Codex', omp: 'omp', agy: 'agy', devin: 'Devin' };
+const cliName = (p) => CLI_NAMES[p.kind] || CLI_NAMES[String(p.proc || '').split(' ')[0].split('/').pop()] || '';
 const BLOCK_RE = /\b(can'?t|cannot|won'?t|unable to)\b[^.]*\buntil you\b|\bblocked\b|\bneeds? you to\b|\brequires? you\b|\bonly you can\b/i;
 const ASK_RE = /\?|\b(should I|want me to|shall I|let me know|your call|do you want|which one|approve|confirm)\b/i;
 // askOf: what an agent that stopped needs from you, in its own words: the clause of its last reply that blocks on
@@ -585,4 +589,4 @@ function termPurpose(panes) {
   return ['', ''];
 }
 
-if (typeof module === 'object') module.exports = { keepOrder, ansiSegments, md, mdInline, esc, PALETTE, keyBytes, ctrlChar, b64utf8, splitUploads, hl, splitTurns, scrolledOff, pendingQueue, termLineKind, mainDir, EFF, effCenter, effPlateau, effShellGeom, effShellPath, clampN, easeOut3, stillPending, fitScreen, groupNotes, ddMatch, sessionSlug, isAgentKind, termKind, askOf, termState, ORB_STATES, orbHTML, termPurpose, normPath };
+if (typeof module === 'object') module.exports = { keepOrder, ansiSegments, md, mdInline, esc, PALETTE, keyBytes, ctrlChar, b64utf8, splitUploads, hl, splitTurns, scrolledOff, pendingQueue, termLineKind, mainDir, EFF, effCenter, effPlateau, effShellGeom, effShellPath, clampN, easeOut3, stillPending, fitScreen, groupNotes, ddMatch, sessionSlug, isAgentKind, termKind, cliName, askOf, termState, ORB_STATES, orbHTML, termPurpose, normPath };

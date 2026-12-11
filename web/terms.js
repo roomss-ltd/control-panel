@@ -211,13 +211,13 @@ const ring = (a, x) => { const c = a?.ctx; if (!c?.used) return ''; const pct = 
   return `<span class="ctx-m" title="Context ${fmtTok(c.used)} of ${fmtTok(c.window)}"><svg class="ring" viewBox="0 0 20 20" aria-hidden="true"><circle class="bg" cx="10" cy="10" r="7.5" pathLength="100"/><circle class="fg" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="${pct} 100"/></svg>${pct}%</span>`; };
 function termRow(x, idx = 0) { // idx: its number on the tab's map (a tab of several panes)
   const p = x.p, a = p.agent, subs = a?.subagents || [], open = S.subsOpen.has(x.key) && subs.length > 0, d = termDetail(x);
-  const kindTxt = x.kind === 'agent' ? p.kind : x.kind === 'service' ? procName(p.proc) || p.kind : 'shell';
+  const cli = cliName(p), kindTxt = cli || (x.kind === 'agent' ? p.kind : x.kind === 'service' ? procName(p.proc) || p.kind : 'shell');
   const prs = (a?.prs || []).slice(0, 2).map((n) => `<span class="prn">#${n}</span>`).join('') + ((a?.prs || []).length > 2 ? `<span class="prn">+${a.prs.length - 2}</span>` : '');
   const alerts = x.kind === 'service' ? (p.errs ? `<span class="alert bad">${ic('alert-triangle')}${plural(p.errs, 'error')}</span>` : '') + (p.warns ? `<span class="alert warn">${ic('alert-triangle')}${plural(p.warns, 'warning')}</span>` : '') : '';
   const ren = x.one && renaming(x.s.name, x.tb.id);
   let h = `<div class="trow s-${x.st}${TV.peek === x.key ? ' sel' : ''}" role="button" tabindex="0" data-k="p:${esc(x.key)}" data-open="${esc(x.key)}" draggable="${!ren}" data-tdrag="pane">` +
     `${orb(x.st, 22)}<div class="t"><span class="nm">${idx ? `<span class="pidx o-${x.st}" title="Tile ${idx} on the tab's map">${idx}</span>` : ''}${x.one ? `<span class="tab">#${x.tb.pos + 1}</span>` : ''}${ren ? renIn(x.tb.name, 'tab ' + x.tb.name) : esc(x.name)}</span>${x.one && !ren ? renBtn(x.s.name, x.tb.id, 'tab ' + x.tb.name) : ''}<span class="tx">` +
-    `<span class="kind ${x.kind}">${ic(TKINDS[x.kind][1])}${esc(kindTxt)}</span>${p.git?.branch ? `<span class="brc">${IC.branch}${esc(p.git.branch)}</span>` : ''}` +
+    `<span class="kind ${x.kind}" title="${cli ? esc(cli) + ' runs here' : ''}">${ic(cli ? 'sparkle' : TKINDS[x.kind][1])}${esc(kindTxt)}</span>${p.git?.branch ? `<span class="brc">${IC.branch}${esc(p.git.branch)}</span>` : ''}` +
     (a && (a.add || a.del) ? `<span class="nq-ln" title="Lines it wrote and removed with its edit tools (and its subagents'), live"><b>+${a.add || 0}</b><s>−${a.del || 0}</s></span>` : '') +
     `${(p.ports || []).map((n) => `<span class="port">:${n}</span>`).join('')}${prs}</span></div>` +
     `<div class="act"><span class="chips">${alerts}${x.kind === 'agent' ? compactBtn(a, x.s.name, p.id, 'sm') : ''}${ring(a, x)}<span class="use">${p.n ? `${fmtPct(p.cpu)} · ${fmtB(p.rss)}` : ''}</span>` +
@@ -341,7 +341,7 @@ function renderPeek() {
     body += `<section class="pk-sec"><h3>On screen</h3><pre class="logs">${!PK.screen ? 'Reading…' : ls.length ? ls.map((l) => `<span class="${cls(l)}">${esc(l)}</span>`).join('\n') : 'Nothing on screen.'}</pre></section>` +
       `<div class="pk-acts">${p.fg ? `<button class="btn" type="button" data-tstop="${esc(x.key)}">${ic('stop-f')}Stop ${esc(procName(p.proc))}…</button>` : ''}<button class="btn" type="button" data-tscreen="${esc(x.key)}">${ic('terminal-square')}Terminal</button></div>`;
   }
-  const head = `<div class="pk-h"><span class="pk-ic k-${x.kind}">${ic(TKINDS[x.kind][1])}</span><div class="tt"><h2>${esc(x.name)}</h2><div class="crumb">${esc(x.s.name)} · #${x.tb.pos + 1} · ${stLabel(x.st)}</div></div>${orb(x.st, 28)}` +
+  const head = `<div class="pk-h"><span class="pk-ic k-${x.kind}">${ic(TKINDS[x.kind][1])}</span><div class="tt"><h2>${esc(x.name)}</h2><div class="crumb">${cliName(p) ? `<b>${esc(cliName(p))}</b> · ` : ''}${esc(x.s.name)} · #${x.tb.pos + 1} · ${stLabel(x.st)}</div></div>${orb(x.st, 28)}` +
     `<button class="icon-btn sm ghost" type="button" data-${chat ? 'tchat' : 'tscreen'}="${esc(x.key)}" aria-label="Open it full" title="Open ${chat ? 'the chat' : 'the terminal'}">${ic('maximize')}</button>` +
     `<button class="icon-btn sm ghost" type="button" data-menu="tpane" data-session="${esc(x.s.name)}" data-pane="${p.id}" aria-label="More" aria-haspopup="menu">${DOTS}</button>` +
     `<button class="icon-btn sm ghost" type="button" data-tclose aria-label="Close" title="Close (Esc)">${IC.x}</button></div>`;
