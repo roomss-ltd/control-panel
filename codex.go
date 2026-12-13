@@ -662,10 +662,16 @@ func codexFailed(out string) bool {
 }
 
 // codexAgent is the tracker's view of the Codex in a pane: its status from the hook plugin's word (and from its
-// rollout: a finished turn is over whatever a missed hook says), its conversation from the copy.
+// rollout: a finished turn is over whatever a missed hook says), its conversation from the copy. Codex writes its
+// rollout with your first message, so a new Codex is an agent with no conversation yet: its chat opens empty, ready
+// for that message.
 func (t *termTracker) codexAgent(in paneInfo, rs []rollout, fb *Pane, now time.Time) *agentInfo {
 	if len(rs) == 0 {
-		return nil
+		cp := claudeProc{PID: in.AgentPID, Cwd: in.Cwd, Status: "idle"}
+		if st, ok := t.startOf(in.AgentPID); ok {
+			cp.State = st.State
+		}
+		return &agentInfo{cp: cp, kind: "codex"}
 	}
 	id := rs[0].id
 	m := t.codex.sync(rs[0].path, filepath.Join(t.codex.dir, id+".jsonl"))

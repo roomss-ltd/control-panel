@@ -216,3 +216,14 @@ func TestCodexThreadsFromTheDaemon(t *testing.T) {
 		t.Fatalf("with its subagent: %+v", rs)
 	}
 }
+
+// Codex writes its rollout with your first message: until then it is an agent with no conversation yet, whose chat
+// opens empty, ready for that message (as a new Claude's, omp's or agy's).
+func TestANewCodexHasAnEmptyChat(t *testing.T) {
+	home := t.TempDir()
+	tt := newTermTracker(nil, filepath.Join(home, ".claude/sessions"), newTranscripts(filepath.Join(home, "projects")), &agentsTracker{dir: filepath.Join(home, "status")})
+	ag := tt.codexAgent(paneInfo{Agent: "codex", AgentPID: os.Getpid(), Cwd: "/w/app"}, nil, nil, time.Now())
+	if ag == nil || ag.kind != "codex" || ag.cp.PID != os.Getpid() || ag.path != "" || ag.cp.Status != "idle" {
+		t.Fatalf("a new Codex: %+v", ag)
+	}
+}
