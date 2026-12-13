@@ -329,11 +329,11 @@ type cxPayload struct {
 	Content json.RawMessage `json:"content"`
 	Summary json.RawMessage `json:"summary"` // reasoning: [{text}]; turn_context: a word
 	Effort  string          `json:"effort"`
-	Collab  struct {
-		Settings struct {
-			Effort string `json:"reasoning_effort"`
-		} `json:"settings"`
-	} `json:"collaboration_mode"`
+	Collab  *cxCollab       `json:"collaboration_mode"` // absent from a newer Codex's turn_context
+	Thread  struct {        // thread_settings_applied: a newer Codex's model and level, as set
+		Model  string
+		Collab *cxCollab `json:"collaboration_mode"`
+	} `json:"thread_settings"`
 	Name      string                 `json:"name"`
 	Arguments string                 `json:"arguments"`
 	Input     string                 `json:"input"`
@@ -347,6 +347,13 @@ type cxPayload struct {
 		} `json:"last_token_usage"`
 		Window int64 `json:"model_context_window"`
 	} `json:"info"`
+}
+
+// cxCollab is Codex's collaboration mode, whose settings carry the reasoning level (null: the model's default).
+type cxCollab struct {
+	Settings struct {
+		Effort string `json:"reasoning_effort"`
+	} `json:"settings"`
 }
 
 // obj is a JSON object.
@@ -380,8 +387,11 @@ func (m *codexMirror) translate(l []byte) []obj {
 		if p.Model != "" {
 			m.model = p.Model
 		}
-		if e.Type == "turn_context" {
-			m.effort = cmp.Or(p.Effort, p.Collab.Settings.Effort) // none: the model's default, which the rollout doesn't say
+		if e.Type == "turn_context" && (p.Effort != "" || p.Collab != nil) { // none: the model's default, which the rollout doesn't say
+			m.effort = p.Effort
+			if p.Collab != nil {
+				m.effort = cmp.Or(p.Effort, p.Collab.Settings.Effort)
+			}
 		}
 	case "compacted":
 		return []obj{{"type": "system", "subtype": "compact_boundary", "timestamp": e.Timestamp, "content": "Compacted"}}
@@ -389,6 +399,11 @@ func (m *codexMirror) translate(l []byte) []obj {
 		switch p.Type {
 		case "task_started", "turn_started":
 			m.turnAt = t
+		case "thread_settings_applied": // a newer Codex's model and level: its turn_context says no level
+			m.model = cmp.Or(p.Thread.Model, m.model)
+			if p.Thread.Collab != nil {
+				m.effort = p.Thread.Collab.Settings.Effort
+			}
 		case "task_complete", "turn_complete":
 			out := []obj{entry("assistant", obj{"model": "<synthetic>", "content": []obj{}, "stop_reason": "end_turn"})}
 			if m.turnAt > 0 && t >= m.turnAt {
@@ -740,6 +755,42 @@ func codexRow(rows []string, want string) int {
 var codexLevel = map[string][2]string{"low": {"Low"}, "medium": {"Medium"}, "high": {"High"}, "xhigh": {"Extra high"},
 	"max": {"More reasoning", "Max"}, "ultra": {"More reasoning", "Ultra"}}
 
+// codexModels lists the models Codex's own picker lists, for the chat's model menu (codexModelList).
+func (s *server) codexModels(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"models": codexModelList(filepath.Join(s.cfg.home, ".codex", "models_cache.json"))})
+}
+
+// codexModelList reads Codex's model cache (it refreshes it itself): the models it lists, hidden ones left out, in
+// its order, each with its name, description, the levels the panel can pick (codexLevel) and its default level.
+func codexModelList(path string) []obj {
+	b, _ := os.ReadFile(path)
+	var c struct {
+		Models []struct {
+			Slug, Description, Visibility string
+			Name                          string `json:"display_name"`
+			Priority                      int
+			Default                       string                    `json:"default_reasoning_level"`
+			Levels                        []struct{ Effort string } `json:"supported_reasoning_levels"`
+		}
+	}
+	json.Unmarshal(b, &c)
+	sort.SliceStable(c.Models, func(i, j int) bool { return c.Models[i].Priority < c.Models[j].Priority })
+	out := []obj{}
+	for _, m := range c.Models {
+		if m.Visibility != "list" || m.Slug == "" {
+			continue
+		}
+		lv := []string{}
+		for _, l := range m.Levels {
+			if _, ok := codexLevel[l.Effort]; ok {
+				lv = append(lv, l.Effort)
+			}
+		}
+		out = append(out, obj{"id": m.Slug, "name": cmp.Or(m.Name, m.Slug), "desc": m.Description, "efforts": lv, "def": m.Default})
+	}
+	return out
+}
+
 // codexModel switches a Codex pane to the named model and effort by driving its picker menu.
 func (s *server) codexModel(w http.ResponseWriter, r *http.Request) {
 	var b struct {
@@ -764,13 +815,33 @@ func (s *server) codexModel(w http.ResponseWriter, r *http.Request) {
 	what := fmt.Sprintf("%s:%d codex model %s %s", b.Session, b.Pane, b.Model, b.Effort)
 	err := s.codexPick(b.Session, b.Pane, b.Model, lv)
 	if err != nil {
-		s.z.keys(b.Session, b.Pane, "Esc", "Esc", "Esc") // leave no menu open
+		s.codexUnpick(b.Session, b.Pane)
 		s.audit.add("input-fail", what+": "+err.Error(), clientIP(r))
 		writeJSON(w, 502, map[string]any{"error": err.Error()})
 		return
 	}
 	s.audit.add("input", what, clientIP(r))
 	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// codexSettle is how long codexPick waits between typing /model and its Enter: Codex takes keys typed in a rush, and
+// an Enter right after them, as a paste (0.177: the Enter was lost every time at once, never after 400 ms).
+var codexSettle = 400 * time.Millisecond
+
+// codexUnpick leaves a pane as a failed codexPick found it: no menu open, and no /model left typed in its box. Never
+// Ctrl-C: on an empty box it quits Codex.
+func (s *server) codexUnpick(session string, pane int) {
+	s.z.keys(session, pane, "Esc", "Esc", "Esc")
+	sc, _ := s.z.dump(session, pane)
+	box := ""
+	for _, l := range strings.Split(sc, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "›") {
+			box = strings.TrimSpace(l) // the last one: its input box
+		}
+	}
+	if box == "› /model" {
+		s.z.keys(session, pane, "Backspace", "Backspace", "Backspace", "Backspace", "Backspace", "Backspace")
+	}
 }
 
 // codexPick walks Codex's model menus to model and lv, failing if a menu is already open.
@@ -808,6 +879,7 @@ func (s *server) codexPick(session string, pane int, model string, lv [2]string)
 	if err := s.z.write(session, pane, "/model"); err != nil {
 		return err
 	}
+	time.Sleep(codexSettle)
 	if err := enter(0); err != nil {
 		return err
 	}

@@ -2009,10 +2009,20 @@ for (const q of $$('#drawer .rl-q input')) {
 const MODELS = [['claude-opus-5-5', 'Opus 5.5', 'Complex work, everyday tasks'], ['claude-fable-5-2', 'Fable 5.2', 'The toughest challenges'],
   ['claude-sonnet-5-5', 'Sonnet 5.5', 'Efficient for simpler tasks'], ['claude-haiku-5-5', 'Haiku 5.5', 'Fastest, for quick answers']];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-// a Codex pane: Codex's models and levels, set through its /model picker (the panel drives it: /api/pane/codexmodel)
-const CODEX_MODELS = [['gpt-6-astra', 'GPT-6-Astra', 'Frontier agentic coding'], ['gpt-6-sol', 'GPT-6-Sol', 'Deep reasoning'],
-  ['gpt-6-luna', 'GPT-6-Luna', 'Fast and light'], ['gpt-5.6-sol', 'GPT-5.6-Sol', ''], ['gpt-5.6-terra', 'GPT-5.6-Terra', ''], ['gpt-5.6-luna', 'GPT-5.6-Luna', '']];
+// a Codex pane: the models Codex's own picker lists, from its cache (/api/codex/models, read once a page):
+// [id, name, description, levels, default level]; set through that picker (the panel drives it: /api/pane/codexmodel)
+let CODEX_MODELS = [], codexListAsked = false;
 const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+const codexOf = (id) => CODEX_MODELS.find(([m]) => m === id);
+function loadCodexModels() {
+  if (codexListAsked) return;
+  codexListAsked = true;
+  api('/api/codex/models').then((r) => {
+    if (!r.models?.length) return void (codexListAsked = false); // ask again next time
+    CODEX_MODELS = r.models.map((m) => [m.id, m.name, m.desc || '', m.efforts?.length ? m.efforts : CODEX_EFFORTS, m.def || '']);
+    if (isCodex()) renderModel(findPane(D.session, D.pane)?.p);
+  });
+}
 const isCodex = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'codex';
 // an omp pane: Claude's models through omp's own /model (as provider/id) and /effort, sent like a message
 const isOmp = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'omp';
@@ -2029,7 +2039,7 @@ const AGYSET = new Map();
 const queuesItself = () => isCodex() || isOmp() || isAgy();
 const agentWord = () => (isCodex() ? 'Codex' : isOmp() ? 'omp' : isAgy() ? 'agy' : 'Claude');
 const modelsOf = () => (isCodex() ? CODEX_MODELS : isAgy() ? AGY_MODELS : MODELS);
-const effortsOf = () => (isCodex() ? CODEX_EFFORTS : isAgy() ? AGY_EFFORTS : EFFORTS);
+const effortsOf = () => (isCodex() ? codexOf(currentModel()?.id)?.[3] || CODEX_EFFORTS : isAgy() ? AGY_EFFORTS : EFFORTS); // a Codex model's own levels
 const modelName = (id) => ((isAgy() ? AGY_MODELS : []).concat(MODELS, CODEX_MODELS).find(([m]) => m === id) || [0, String(id || '').replace(/^claude-/, '').replace(/-(\d+)-(\d+)(-\d{8})?$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase())])[1];
 // /model's own answer ("Set model to `Haiku 5.5` and saved …") applies at once; the next reply only confirms it
 function currentModel() {
@@ -2041,7 +2051,7 @@ function currentModel() {
   const id = (name) => MODELS.find(([, n]) => n === name)?.[0] || name;
   for (let i = D.items.length - 1; i >= 0; i--) {
     const it = D.items[i];
-    if (it.k === 'model') return { id: set ? id(set) : it.text, effort: it.name };
+    if (it.k === 'model') return { id: set ? id(set) : it.text, effort: it.name || (isCodex() ? codexOf(it.text)?.[4] : '') }; // Codex records no level until you pick one: the model's default
     if (!set && it.k === 'note') set = /^Set model to `?([^`]+?)`?(?: and saved\b[\s\S]*)?$/.exec(it.text)?.[1] || null;
   }
   return set && { id: id(set) };
@@ -2392,6 +2402,7 @@ function foldPR(fold) {
 $('#dr-pr').addEventListener('click', (e) => { const b = e.target.closest('[data-prfold]'); if (b) foldPR(b.dataset.prfold === '1'); });
 document.addEventListener('click', (e) => { if ($('#dr-pr .prc-card') && !e.composedPath().includes($('#dr-pr'))) foldPR(true); }); // a tap outside closes it (the path as it was: the tap that opened it re-rendered its target away)
 function renderModel(p) {
+  if (isCodex()) loadCodexModels();
   const btn = $('#dr-model');
   btn.hidden = !p?.agent;
   const m = currentModel();
@@ -2548,10 +2559,15 @@ function toggleModels(force) {
 }
 async function setModel(id, effort) {
   toggleModels(false);
-  if (isCodex()) {
-    const m = currentModel();
-    const name = modelName(id || m?.id || 'gpt-6-astra');
-    const lv = effort || m?.effort || 'medium';
+  if (isCodex()) { // a model keeps the level you had if it offers it, else takes its default
+    const m = currentModel(), want = codexOf(id || m?.id);
+    if (!id && !m) return toast("Pick a model first: the panel learns Codex's model from its first reply", true);
+    const name = want?.[1] || modelName(id || m?.id);
+    let lv = effort || m?.effort || want?.[4] || 'medium';
+    if (want && !want[3].includes(lv)) {
+      if (effort) return toast(`${name} has no ${EFF_NAMES[lv] || lv} level`, true);
+      lv = want[4] || want[3][0];
+    }
     const r = await api('/api/pane/codexmodel', { session: D.session, pane: D.pane, model: name, effort: lv });
     toast(r.error ? `Codex didn't switch: ${r.error}` : `Codex is on ${name} · ${EFF_NAMES[lv] || lv} for this session`, !!r.error);
     return;

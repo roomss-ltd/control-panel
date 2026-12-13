@@ -144,8 +144,10 @@ arrows and Enter for a choice, Space for ticks, Ctrl-u and the words for text, T
 The chat's header has a **model menu** (`MODELS` and `renderModels` in `web/app.js`): the model pill opens a list
 of models and an effort slider. For a Claude it lists Opus 5.5, Fable 5.2, Sonnet 5.5 and Haiku 5.5, with effort
 from low to max; a pick is sent to the pane as Claude Code's own `/model <id>` or `/effort <level>`, like a typed
-message, so a switch asked for mid-turn applies when the turn ends. For a Codex it lists Codex's models and levels,
-and the panel drives Codex's own picker (`POST /api/pane/codexmodel`). For an omp it lists the Claude models and
+message, so a switch asked for mid-turn applies when the turn ends. For a Codex it lists the models Codex's own picker
+lists, read from Codex's cache (`~/.codex/models_cache.json`, `GET /api/codex/models`), each with the levels it
+offers and its default (the level shown until you pick one: Codex records none), and the panel drives Codex's own
+picker (`POST /api/pane/codexmodel`), choosing for this session only. Codex's "Persistent" level is not offered. For an omp it lists the Claude models and
 sends omp's own `/model anthropic/<id>` or `/effort <level>`; the context ring and the panel's compactor are left to
 omp, which compacts itself.
 
