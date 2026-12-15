@@ -113,7 +113,7 @@ type agentInfo struct {
 	subs   []Subagent
 	wfs    []Workflow
 	shells []Shell
-	kind   string // "codex" for a Codex, "omp" for an omp, "agy" for an agy (their conversations copied into a transcript); "" for Claude
+	kind   string // "codex" for a Codex, "omp" for an omp, "agy" for an agy, "devin" for a Devin (their conversations copied into a transcript); "" for Claude
 	window int64  // its context window, when its agent says
 	hook   hkView // what its Claude Code hook events say (hookstate.go)
 }
@@ -132,7 +132,7 @@ func fbActivity(fb *Pane) string {
 }
 
 // agentKinds are the agents the panel follows in a pane, by process name; each is also the pane's kind.
-var agentKinds = map[string]bool{"claude": true, "codex": true, "omp": true, "agy": true}
+var agentKinds = map[string]bool{"claude": true, "codex": true, "omp": true, "agy": true, "devin": true}
 
 // shellComms are the process names that count as a plain shell.
 var shellComms = map[string]bool{"zsh": true, "bash": true, "sh": true, "fish": true, "dash": true}
@@ -222,7 +222,7 @@ func paneState(p zPane, in paneInfo, ag *agentInfo, fb *Pane, probe *Prompt, now
 				state, detail = "ready", "Interrupted"
 			} else if ag.kind == "agy" && ag.tail.final && ag.tail.doing != "" { // an agy turn its service refused: its error
 				detail = ag.tail.doing
-			} else if (ag.kind == "omp" || ag.kind == "agy") && ag.path == "" { // an omp or agy before your first message: nothing said yet
+			} else if (ag.kind == "omp" || ag.kind == "agy" || ag.kind == "devin") && ag.path == "" { // an omp, agy or Devin before your first message: nothing said yet
 				state, detail = "ready", "New conversation"
 			}
 		case "shell": // the turn is over but a background command it started still runs; Claude resumes when it ends
@@ -305,6 +305,7 @@ type termTracker struct {
 	omp        codexMirrors
 	agy        codexMirrors
 	agyScreens map[string]agyScreen // agys whose log says they work: their screen, read at most every 5 s (agy.go)
+	devin      devinMirrors         // copies of the Devin sessions panes show (devin.go)
 
 	layouts   map[string][]zPane
 	layoutAt  map[string]time.Time
@@ -357,6 +358,7 @@ func newTermTracker(z *zellij, claudeDir string, tr *transcripts, fb *agentsTrac
 		codexHome: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".codex"),
 		omp:       codexMirrors{dir: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".cache/control-panel/omp"), omp: true},
 		agy:       codexMirrors{dir: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".cache/control-panel/agy"), agy: true},
+		devin:     devinMirrors{dir: filepath.Join(filepath.Dir(filepath.Dir(claudeDir)), ".cache/control-panel/devin")},
 		startOf: func(pid int) (procStat, bool) {
 			st, ok := procStartOf(pid)
 			return st, ok && st.State != "Z" && st.State != "X"
@@ -505,6 +507,9 @@ func (t *termTracker) update(now time.Time, live []string, res Resources, keyOf 
 		}
 		if in.Agent == "agy" && agents[k] == nil {
 			agents[k] = t.agyAgent(k, in, now)
+		}
+		if in.Agent == "devin" && agents[k] == nil {
+			agents[k] = t.devinAgent(in, now)
 		}
 	}
 

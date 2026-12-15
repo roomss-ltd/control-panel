@@ -103,8 +103,7 @@ Before you leave it running, read these four things:
    its pane once its turn ends. Start with `-compact-sessions '<regexp>'` to restrict it, or switch it off in
    the page.
 3. **"New session → Claude Multi" types the value of `CP_CLAUDE_CMD`** (default `claude`) into the new shell, and
-   "Codex" types `codex`, "omp" types `omp`, "agy" types the value of `CP_AGY_CMD` (default `agy`), "Devin" the value of `CP_DEVIN_CMD` (default `devin`; a
-   terminal, no chat). The label is for a box whose `CP_CLAUDE_CMD` starts a multi-agent launcher; with the
+   "Codex" types `codex`, "omp" types `omp`, "agy" types the value of `CP_AGY_CMD` (default `agy`), "Devin" the value of `CP_DEVIN_CMD` (default `devin`). The label is for a box whose `CP_CLAUDE_CMD` starts a multi-agent launcher; with the
    default it starts a plain Claude Code. To run agents without permission prompts (the panel already surfaces on-screen
    questions), put `export CP_CLAUDE_CMD="claude --dangerously-skip-permissions"` in `panel.env`; without it,
    Claude asks for permissions as normal. See [HOSTING.md](docs/HOSTING.md#3-the-agent-launchers).

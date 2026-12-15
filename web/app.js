@@ -2035,9 +2035,11 @@ const AGY_MODELS = [['gemini-4-neon', 'Gemini 4 Neon', 'Low to Extra High', ['lo
   ['claude-opus-5-5', 'Claude Opus 5.5', 'Low to High', ['low', 'medium', 'high']], ['claude-sonnet-5-5', 'Claude Sonnet 5.5', 'Low to High', ['low', 'medium', 'high']]];
 const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 const AGYSET = new Map();
-// Codex, omp and agy queue a message sent mid-turn themselves (the panel pastes it at once) and can't give it back
-const queuesItself = () => isCodex() || isOmp() || isAgy();
-const agentWord = () => (isCodex() ? 'Codex' : isOmp() ? 'omp' : isAgy() ? 'agy' : 'Claude');
+// a Devin pane: its chat is read from Devin's session store (devin.go); its model is set in Devin itself (/model)
+const isDevin = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'devin';
+// Codex, omp, agy and Devin queue a message sent mid-turn themselves (the panel pastes it at once) and can't give it back
+const queuesItself = () => isCodex() || isOmp() || isAgy() || isDevin();
+const agentWord = () => (isCodex() ? 'Codex' : isOmp() ? 'omp' : isAgy() ? 'agy' : isDevin() ? 'Devin' : 'Claude');
 const modelsOf = () => (isCodex() ? CODEX_MODELS : isAgy() ? AGY_MODELS : MODELS);
 const effortsOf = () => (isCodex() ? codexOf(currentModel()?.id)?.[3] || CODEX_EFFORTS : isAgy() ? AGY_EFFORTS : EFFORTS); // a Codex model's own levels
 const modelName = (id) => ((isAgy() ? AGY_MODELS : []).concat(MODELS, CODEX_MODELS).find(([m]) => m === id) || [0, String(id || '').replace(/^claude-/, '').replace(/-(\d+)-(\d+)(-\d{8})?$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase())])[1];
@@ -2102,7 +2104,7 @@ function compactBtn(a, session, pane, cls = '') {
   return `<button type="button" class="cmp ${cls}" data-compact="${esc(session)}|${pane}" title="Context ${pct}% full: summarize the conversation to free it up${by}">${ic('layers-alt')}<span>Compact</span></button>`;
 }
 function renderCompact(p) {
-  const el = $('#dr-compact'), h = p?.agent && p.kind !== 'codex' && p.kind !== 'omp' ? compactBtn(p.agent, D.session, D.pane) : ''; // Codex and omp compact themselves (/compact)
+  const el = $('#dr-compact'), h = p?.agent && p.kind !== 'codex' && p.kind !== 'omp' && p.kind !== 'devin' ? compactBtn(p.agent, D.session, D.pane) : ''; // Codex, omp and Devin compact themselves
   setHidden(el, !h);
   if (el._h !== h) { el.innerHTML = h; el._h = h; }
   if (!$('#cpop').hidden) cpopHead();
@@ -2404,7 +2406,7 @@ document.addEventListener('click', (e) => { if ($('#dr-pr .prc-card') && !e.comp
 function renderModel(p) {
   if (isCodex()) loadCodexModels();
   const btn = $('#dr-model');
-  btn.hidden = !p?.agent;
+  btn.hidden = !p?.agent || isDevin(); // Devin's models are its own, picked in Devin
   const m = currentModel();
   const lvl = effortsOf().indexOf(m?.effort);
   setAttr($('#dr-text'), 'placeholder', `Message ${agentWord()}, or / for commands`);
@@ -3085,7 +3087,7 @@ function updateCmds() {
   const m = v.match(/^\/([\w:.-]*)$/);
   if (C.shut !== null && C.shut !== v) C.shut = null; // Esc closes the list until the text changes
   const q = (m?.[1] || '').toLowerCase();
-  const own = isCodex() ? ['codex', CODEX_CMDS] : isOmp() ? ['omp', OMP_CMDS] : isAgy() ? ['agy', AGY_CMDS] : null; // Codex, omp and agy have their own commands; only agy has Claude's skills too (agy.go links them)
+  const own = isCodex() ? ['codex', CODEX_CMDS] : isOmp() ? ['omp', OMP_CMDS] : isAgy() ? ['agy', AGY_CMDS] : isDevin() ? ['devin', []] : null; // Codex, omp, agy and Devin have their own commands (Devin's aren't listed); only agy has Claude's skills too (agy.go links them)
   const all = (own && !isAgy() ? [] : D.skills || []).map((s) => [s.cmd, s.desc, s.src]).concat((own ? own[1] : CMDS).map(([n, d]) => [n, d, own ? own[0] : 'builtin']));
   const hit = (x) => x[0].slice(1).toLowerCase().includes(q) || x[0].toLowerCase().split(':').pop().startsWith(q);
   C.list = m && C.shut === null && D.mode === 'chat'

@@ -44,7 +44,7 @@ var allowedKeys = map[string]bool{
 // Set CP_CLAUDE_CMD to use a wrapper or alias, e.g. "claude --dangerously-skip-permissions".
 var claudeCmd = cmp.Or(os.Getenv("CP_CLAUDE_CMD"), "claude")
 
-// devinCmd starts the Devin CLI in a new pane (CP_DEVIN_CMD). The panel only starts it: it reads no chat from Devin.
+// devinCmd starts the Devin CLI in a new pane (CP_DEVIN_CMD), and with --resume reopens a session (devin.go reads its chat).
 var devinCmd = cmp.Or(os.Getenv("CP_DEVIN_CMD"), "devin")
 
 func paneParams(r *http.Request) (string, int, error) {
@@ -464,8 +464,8 @@ func (s *server) paneInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tp, _ := s.term.pane(b.Session, b.Pane)
-	claude := tp.Kind != "codex" && tp.Kind != "omp" && tp.Kind != "agy" && (tp.Agent != nil || tp.Kind == "claude") // Codex, omp and agy take a paste and Enter
-	if b.Text != "" && b.Enter {                                                                                     // a message is never pasted on top of what Claude Code's box still holds (sent as one)
+	claude := tp.Kind != "codex" && tp.Kind != "omp" && tp.Kind != "agy" && tp.Kind != "devin" && (tp.Agent != nil || tp.Kind == "claude") // Codex, omp, agy and Devin take a paste and Enter
+	if b.Text != "" && b.Enter {                                                                                                           // a message is never pasted on top of what Claude Code's box still holds (sent as one)
 		if claude && tp.Agent != nil && tp.Agent.path != "" { // a shell has no box to check
 			screen, _ := s.z.dumpANSI(b.Session, b.Pane) // a prompt it suggests is drawn dim: not held against you
 			if box := typedBox(screen); box != "" && restored(box, recentSent(tp.Agent.path)) {
@@ -1195,6 +1195,8 @@ func (s *server) termMove(w http.ResponseWriter, r *http.Request) {
 			cmd = "omp --resume " + p.Agent.sid
 		case "agy":
 			cmd = agyCmd + " --conversation " + p.Agent.sid
+		case "devin":
+			cmd = devinCmd + " --resume " + p.Agent.sid
 		}
 	}
 	if fi, err := os.Stat(cwd); cwd == "" || err != nil || !fi.IsDir() {

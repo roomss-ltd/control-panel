@@ -27,7 +27,7 @@ Files are grouped by a name prefix; find the cluster, then the file.
 | `ci.go`, `ci_progress.go`, `ci_remote.go`, `ci_aws.go` | the CI page: `ci.json` settings, GitHub's runners, queue and finished runs (budgeted, ETags), and the AWS runner hosts through the `aws` CLI |
 | `zellij.go`, `terminals.go`, `panes.go`, `fit.go`, `unqueue.go`, `dirs.go`, `vnc.go` | zellij CLI wrapper and prompt parsing; the Terminals model; pane HTTP handlers; tab sizing; cancelling queued messages; start-folder list; terminal-as-VNC |
 | `hookstate.go` | each agent's state from Claude Code's hook events: the hook script, its registration in `~/.claude/settings.json`, the event logs and `hkReduce` |
-| `claude.go`, `codex.go`, `omp.go`, `agy.go`, `transcript.go`, `agents.go`, `artifacts.go`, `skills.go`, `compact.go`, `pr.go`, `ship.go`, `git.go` | agents as the panel sees them, and what they produce |
+| `claude.go`, `codex.go`, `omp.go`, `agy.go`, `devin.go` (with `sqlite.go`, a read-only SQLite reader), `transcript.go`, `agents.go`, `artifacts.go`, `skills.go`, `compact.go`, `pr.go`, `ship.go`, `git.go` | agents as the panel sees them, and what they produce |
 | `browser.go`, `browserpatch.go`, `browserports.go`, `browserdevtools.go`, `browservnc.go`, `cdp.go`, `ws.go` | the owner's Chromium, its stream, localhost list and Run, DevTools, CDP client, websockets |
 | `browseragents.go`, `browsertrails.go`, `browsercalls.go` | agents' browsers: registry, the `vm_browser` wrapper, recordings, captured API calls |
 | `fs.go`, `fsindex.go`, `fsthumb.go`, `fsxlsx.go` | Files: routes, the name index, thumbnails, in-place xlsx patching |

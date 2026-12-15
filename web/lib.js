@@ -496,8 +496,8 @@ function ddMatch(labels, q, cur) {
 }
 
 // ---------- the Terminals page: what each pane is, its state in one word, what a stopped agent needs ----------
-// isAgentKind: a pane kind that names an agent the panel follows (Claude, Codex, omp, agy).
-const isAgentKind = (k) => k === 'claude' || k === 'codex' || k === 'omp' || k === 'agy';
+// isAgentKind: a pane kind that names an agent the panel follows (Claude, Codex, omp, agy, Devin).
+const isAgentKind = (k) => k === 'claude' || k === 'codex' || k === 'omp' || k === 'agy' || k === 'devin';
 // termKind: an agent (Claude, Codex, omp, agy), a service (a command running in the pane), or a shell at its prompt.
 const termKind = (p) => (p.agent || isAgentKind(p.kind) ? 'agent' : p.kind === 'cmd' || p.fg || p.state === 'running' ? 'service' : 'shell');
 // cliName: which agent CLI runs in a pane, for the rows, the peek and the chat's header: an agent the panel follows by

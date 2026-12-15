@@ -31,7 +31,7 @@ type claudeProc struct {
 // claudeFileRe matches Claude's <pid>.json session files; sessionIDRe is what a transcript id looks like.
 var (
 	claudeFileRe = regexp.MustCompile(`^(\d+)\.json$`)
-	sessionIDRe  = regexp.MustCompile(`^[0-9a-f-]{8,64}$`)
+	sessionIDRe  = regexp.MustCompile(`^[0-9a-z-]{8,64}$`) // a UUID (Claude, Codex, agy, omp) or Devin's words ("rapid-catmint"): never a path
 )
 
 // readClaudeSessions lists live interactive Claude processes. A file counts only while its pid is
