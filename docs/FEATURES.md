@@ -97,7 +97,7 @@ its window is), cost, model, subagents and background shells it started, the PRs
 `~/.claude/settings.json`, the event logs and the state they give), `claude.go` (Claude Code's session files and
 status-line numbers), `transcript.go` (transcripts to chat
 items, subagents, "what is it doing", "is the turn over"), `codex.go` (Codex rollouts), `omp.go` (omp session files), `agy.go` (agy step logs), `tokens.go` (token use
-by hour from all transcripts, kept incrementally in `tokens.json`), `artifacts.go`, `agents.go` (the optional
+by hour from every harness's record of it, kept incrementally in `tokens.json`), `artifacts.go`, `agents.go` (the optional
 status plugin's files), `skills.go`.
 
 **How it works.** See [ARCHITECTURE.md](ARCHITECTURE.md#agents-status-and-transcripts). Codex has no transcript the
@@ -383,7 +383,10 @@ CPU or RAM caps. What does work: the cores a group may run on (affinity, reversi
 key, saved in `~/.config/control-panel/limits.json`, and re-applied every 10 seconds so new processes in the group
 get them too. Kills ask SIGTERM first and SIGKILL after 5 s, only for the
 same process (matched by start time); see the guards in [ARCHITECTURE.md](ARCHITECTURE.md#concurrency-and-safety-habits).
-The sidebar's token and agent counters come from `tokens.go`.
+The sidebar's token and agent counters come from `tokens.go`. The token count is every agent's, each read from its
+harness's own record: Claude's transcripts, Codex's rollouts (each request's count, once even when Codex repeats it),
+agy's step logs, omp's session files and Devin's session database (a reply Devin saves twice, once); input, output and
+the prompt cache's reads and writes all count.
 
 **Needs.** Linux with `/proc`. The pressure and per-process IO figures need a kernel that exposes them.
 

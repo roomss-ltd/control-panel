@@ -28,8 +28,8 @@ S, CWD = "brisk-otter", "/home/u/repo"
 
 
 def msg(role, content="", source="", calls=None, call_id=None, user=None, thinking=None, metrics=None, finish=None,
-        ok=True, exit_code=None, op="unknown"):
-    m = {"message_id": "m", "role": role, "content": content,
+        ok=True, exit_code=None, op="unknown", mid=None):
+    m = {"message_id": mid, "role": role, "content": content,
          "metadata": {"is_user_input": user, "finish_reason": finish, "metrics": metrics,
                       "created_at": "", "telemetry": {"source": source or role, "operation": op}}}
     if calls:
@@ -48,6 +48,7 @@ def msg(role, content="", source="", calls=None, call_id=None, user=None, thinki
 
 def node(n, parent, m, summarized_from=None, other=False):
     m["metadata"]["created_at"] = "2026-12-12T10:%02d:%02dZ" % (n // 60, n % 60)
+    m["message_id"] = m["message_id"] or "m%d" % n
     md = json.dumps({"summarized_from": summarized_from}) if summarized_from is not None else None
     con.execute("insert into message_nodes (session_id, node_id, parent_node_id, chat_message, created_at, metadata)"
                 " values (?,?,?,?,?,?)", ("quiet-heron" if other else S, n, parent, json.dumps(m), T0 + n, md))
@@ -73,11 +74,11 @@ node(0, None, msg("system", "You are Devin.", "sysprompt", op="normal"))
 node(1, 0, msg("system", "<rules/>", "rules"))
 node(2, 1, msg("user", "Fix the login bug", "user", user=True))
 ls = [("exec:0#a", "exec", {"command": "ls"})]
-node(3, 2, msg("assistant", "", "assistant", calls=ls))  # Devin saves each reply twice: this one is off the chain
+metrics4 = {"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 11900, "context_input_tokens": 12000}
+node(3, 2, msg("assistant", "", "assistant", calls=ls, metrics=metrics4, mid="m4"))  # Devin saves each reply twice: this one is off the chain
 filler(40)
 node(4, 2, msg("assistant", "Looking around.", "assistant", calls=ls, thinking="Where is the login code?",
-               metrics={"input_tokens": 100, "output_tokens": 20, "cache_read_tokens": 11900,
-                        "context_input_tokens": 12000}))
+               metrics=metrics4, mid="m4"))
 node(5, 4, msg("tool", "login.go\nmain.go", "tool_result", call_id="exec:0#a", exit_code=0))
 long_new = "func login() error {\n" + "\treturn nil // ok\n" * 200 + "}\n"  # spills onto overflow pages
 node(6, 5, msg("assistant", "", "assistant", calls=[("read:1#b", "read", {"file_path": CWD + "/login.go"}),
