@@ -211,6 +211,8 @@ func paneState(p zPane, in paneInfo, ag *agentInfo, fb *Pane, probe *Prompt, now
 			if quiet := now.Unix() - last; quiet >= stallAfter && in.CPU < 2 {
 				state, detail = "stalled", "No activity for "+fmtDur(quiet)
 			}
+		case "compacting": // a Devin summarizing its conversation (devin.go)
+			state, detail = "compacting", "Compacting…"
 		case "waiting":
 			state, detail = "asking", ag.cp.WaitingFor
 			if detail == "" {

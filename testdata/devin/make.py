@@ -43,6 +43,8 @@ def msg(role, content="", source="", calls=None, call_id=None, user=None, thinki
         m["metadata"]["extensions"] = ext
     if thinking:
         m["thinking"] = {"thinking": thinking, "signature": "", "signature_type": ""}
+    if role == "assistant":  # written by swe-2-1-xhigh; the owner has since picked swe-2-high with /model
+        m["metadata"]["generation_model"] = "swe-2-1-xhigh"
     return m
 
 

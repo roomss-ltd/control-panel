@@ -144,9 +144,13 @@ at a compaction carries on from the message the summary covers, keeping the conv
 take Claude Code's own arguments under names of their own: exec, read, edit, write, grep, find_file_by_name,
 todo_write, ask_user_question and run_subagent come out as Bash, Read, Edit, Write, Grep, Glob, TodoWrite,
 AskUserQuestion and Task. Its state comes from the copy as an omp's does, and its title is Devin's own. A message is
-pasted with Enter, and Devin queues one sent mid-turn itself. Its model is picked in Devin (`/model`), so the chat has
-no model pill; Devin compacts itself. Its dialogs are answered in its terminal, and a Devin run with
-`--process-model daemon` (the agent outside the pane) shows no conversation.
+pasted with Enter, and Devin queues one sent mid-turn itself. The chat's model pill shows the model the session is on
+(the one `/model` set, at once) and lists the families `devin models` gives (`GET /api/devin/models`, read at most
+every half hour): Devin's first 15 and the one in use, each at the efforts it has; a pick types Devin's own
+`/model <family>-<effort>`, between turns. The context ring's size is the model's own window as Devin lists it (262K
+for SWE, 1M for Claude). Devin compacts itself: while it summarizes (a thread that starts "You are a Summarizer", until
+its summary) the pane shows Compacting, and the chat marks where the compaction falls. Its dialogs are answered in its
+terminal, and a Devin run with `--process-model daemon` (the agent outside the pane) shows no conversation.
 
 omp's **ask dialog** is read off its screen (`ompPrompt` in `omp.go`) into the same question card a Claude's
 dialog gets: the question in focus with its choices (a radio's chosen answer preselected, a checkbox question's

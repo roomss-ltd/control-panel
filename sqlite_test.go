@@ -82,7 +82,7 @@ func TestSQLiteFollowsOverflowPagesAndFindsARowByID(t *testing.T) {
 		t.Fatalf("get 167: %v %v", r, err)
 	}
 	msg, _ := r.Cols[4].(string)
-	if r.Cols[1] != "brisk-otter" || r.Cols[2] != int64(6) || len(msg) != 4555 || !strings.HasSuffix(msg, "}") {
+	if r.Cols[1] != "brisk-otter" || r.Cols[2] != int64(6) || len(msg) != 4592 || !strings.HasSuffix(msg, "}") {
 		t.Fatalf("row 167: session %v node %v, message %d bytes ending %q", r.Cols[1], r.Cols[2], len(msg), msg[max(0, len(msg)-10):])
 	}
 	if r, err := f.get(root, 9999); r != nil || err != nil {

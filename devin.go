@@ -2,10 +2,14 @@ package main
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
+	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +26,12 @@ import (
 // other. The panel finds a pane's session from the lock Devin holds open while it is in one
 // (session_locks/<session>.lock beside the database); with --process-model daemon the agent runs outside the pane
 // and the pane shows no conversation.
+//
+// A compaction runs as a thread of its own: a root that starts "You are a Summarizer", handed the conversation; its
+// reply (the summary) names the message it summarized up to, and the next message of the main conversation is the
+// compaction. While that thread has begun and the main conversation hasn't moved since, the pane shows Compacting.
+// Devin's models are what `devin models` lists (devinModelList): the chat's model menu offers each family at the
+// efforts it has, set with Devin's own /model <id>, and the context ring's size is the model's own.
 
 // devinLockRe matches the lock a Devin holds on the session it is in, and captures the session's id.
 var devinLockRe = regexp.MustCompile(`/devin/cli/session_locks/([A-Za-z0-9_.-]+)\.lock$`)
@@ -86,6 +96,29 @@ type devinMirror struct {
 	model   string
 	used    int64 // the latest request's context, in tokens
 	turnAt  int64 // when the turn under way started
+	sumRow  int64 // the row of a summarizer thread begun and not yet answered (a compaction under way), else 0
+	sumAt   int64 // when it began (unix seconds)
+	headRow int64 // the row of the main conversation's newest message
+}
+
+// devinSumRe marks the root of the thread Devin summarizes the conversation in when it compacts.
+var devinSumRe = regexp.MustCompile(`You are a Summarizer`)
+
+// seen keeps track of a compaction from the rows as they are read: a summarizer's root starts one, a summary (or the
+// compaction, both naming summarized_from) ends it.
+func (m *devinMirror) seen(dn devinNode, msg string, at int64) {
+	switch {
+	case dn.from >= 0:
+		m.sumRow = 0
+	case dn.parent < 0 && devinSumRe.MatchString(msg):
+		m.sumRow, m.sumAt = dn.row, at
+	}
+}
+
+// compacting: a summarizer thread began after the main conversation's newest message, not long ago (one that never
+// answers, after Devin was stopped, isn't shown for ever).
+func (m devinMirror) compacting(now time.Time) bool {
+	return m.sumRow > m.headRow && now.Unix()-m.sumAt < 20*60
 }
 
 // sync brings the copy of session id up to date with the database and returns its state.
@@ -135,6 +168,11 @@ func (m *devinMirror) copy(db, id string) error {
 			}
 		}
 		m.nodes[n] = dn
+		if dn.parent < 0 || dn.from >= 0 {
+			msg, _ := r.Cols[4].(string)
+			at, _ := r.Cols[5].(int64)
+			m.seen(dn, msg, at)
+		}
 		return true
 	})
 	if err != nil {
@@ -145,19 +183,23 @@ func (m *devinMirror) copy(db, id string) error {
 	if err != nil {
 		return err
 	}
-	head, title := int64(-1), ""
+	head, title, model := int64(-1), "", ""
 	f.scan(sessions, 0, func(r sqliteRow) bool {
 		if len(r.Cols) < 9 || r.Cols[0] != id {
 			return true
 		}
 		m.cwd, _ = r.Cols[1].(string)
-		m.model, _ = r.Cols[3].(string)
+		model, _ = r.Cols[3].(string) // the one /model set: it applies at once, before any reply names it
+		m.model = cmp.Or(model, m.model)
 		title, _ = r.Cols[7].(string)
 		if h, ok := r.Cols[8].(int64); ok {
 			head = h
 		}
 		return false
 	})
+	if n, ok := m.nodes[head]; ok {
+		m.headRow = n.row
+	}
 	if head < 0 || (head == m.head && title == m.title && m.written) {
 		return nil
 	}
@@ -180,6 +222,7 @@ func (m *devinMirror) copy(db, id string) error {
 			add(e)
 		}
 	}
+	m.model = cmp.Or(model, m.model) // a reply names the model it was written by: the session's own choice stands
 	if title != "" && title != m.title {
 		add(obj{"type": "ai-title", "aiTitle": trunc(title, 80)})
 	}
@@ -430,10 +473,12 @@ func (t *termTracker) devinAgent(in paneInfo, now time.Time) *agentInfo {
 	t.tr.paths[id] = m.out
 	t.tr.mu.Unlock()
 	cp.SessionID, cp.Cwd = id, cmp.Or(m.cwd, cp.Cwd)
-	ag := &agentInfo{cp: cp, kind: "devin", window: contextWindow(m.model, m.used)}
+	ag := &agentInfo{cp: cp, kind: "devin", window: cmp.Or(devinModels.window(m.model), contextWindow(m.model, m.used))}
 	ag.tail, ag.path = t.tr.tail(id)
 	ag.tail.ctx, ag.tail.model = m.used, m.model
 	switch {
+	case m.compacting(now):
+		ag.cp.Status = "compacting"
 	case ag.tail.final:
 	case strings.HasPrefix(ag.tail.doing, "AskUserQuestion:"):
 		ag.cp.Status, ag.cp.WaitingFor = "waiting", "Needs your answer"
@@ -442,4 +487,146 @@ func (t *termTracker) devinAgent(in paneInfo, now time.Time) *agentInfo {
 	}
 	ag.cp.Since = ag.tail.mtime.Unix()
 	return ag
+}
+
+// devinModelList is what `devin models` lists, read at most every half hour: the families for the chat's model menu
+// and each model's context window. Devin names a model <family>-<effort>[-<variant>] (swe-2-1-xhigh,
+// claude-opus-5-5-high-fast); the menu offers each family's plain models (no fast, priority or lightning variant) at
+// the efforts it has.
+type devinModelList struct {
+	mu   sync.Mutex
+	at   time.Time
+	busy bool
+	fams []obj            // id (the family's model without its effort), name, desc, efforts (ordered), def
+	win  map[string]int64 // each model's context window, by its id
+}
+
+var devinModels devinModelList
+
+var (
+	devinFamRe   = regexp.MustCompile(`^(\S.*) \(([a-z0-9][a-z0-9.-]*)\)$`)
+	devinModelRe = regexp.MustCompile(`^\s+([a-z0-9][a-z0-9.-]*)\s{2,}(.+?)\s{2,}\[(.*)\]\s*$`)
+	devinCtxRe   = regexp.MustCompile(`([0-9.]+)([KM]) context`)
+	devinEfforts = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
+	devinVariant = map[string]bool{"fast": true, "priority": true, "lightning": true}
+)
+
+// parseDevinModels reads `devin models`: a family's line ("SWE-2.1 (swe-2.1)"), then its models, one a line
+// ("  swe-2-1-high  SWE-2.1 High  [262K context, Free]").
+func parseDevinModels(out string) ([]obj, map[string]int64) {
+	type fam struct {
+		name, base, desc string
+		plain            bool
+		eff              map[string]bool
+	}
+	var fams []*fam
+	win := map[string]int64{}
+	for _, line := range strings.Split(out, "\n") {
+		if m := devinFamRe.FindStringSubmatch(line); m != nil {
+			fams = append(fams, &fam{name: m[1], eff: map[string]bool{}})
+			continue
+		}
+		m := devinModelRe.FindStringSubmatch(line)
+		if m == nil || len(fams) == 0 {
+			continue
+		}
+		id, bracket, f := m[1], m[3], fams[len(fams)-1]
+		if c := devinCtxRe.FindStringSubmatch(bracket); c != nil {
+			n, _ := strconv.ParseFloat(c[1], 64)
+			win[id] = int64(n * map[string]float64{"K": 1e3, "M": 1e6}[c[2]])
+		}
+		parts := strings.Split(id, "-")
+		if devinVariant[parts[len(parts)-1]] {
+			continue
+		}
+		base, eff := id, ""
+		if last := parts[len(parts)-1]; slices.Contains(devinEfforts, last) {
+			base, eff = strings.Join(parts[:len(parts)-1], "-"), last
+		}
+		if f.base == "" {
+			f.base, f.desc = base, strings.ReplaceAll(bracket, ", ", " · ")
+		}
+		if base != f.base {
+			continue
+		}
+		if eff == "" {
+			f.plain = true
+		} else {
+			f.eff[eff] = true
+		}
+	}
+	out2 := []obj{}
+	for _, f := range fams {
+		if f.base == "" {
+			continue
+		}
+		effs := []string{}
+		for _, e := range devinEfforts {
+			if f.eff[e] {
+				effs = append(effs, e)
+			}
+		}
+		def := "" // the family's plain model; without one, High (or the middle level it has)
+		if !f.plain && len(effs) > 0 {
+			def = effs[len(effs)/2]
+			if f.eff["high"] {
+				def = "high"
+			}
+		}
+		out2 = append(out2, obj{"id": f.base, "name": f.name, "desc": f.desc, "efforts": effs, "def": def})
+	}
+	return out2, win
+}
+
+// load runs `devin models` when the list is older than half an hour (once at a time); wait: until it is read.
+func (l *devinModelList) load(wait bool) {
+	l.mu.Lock()
+	if l.busy || time.Since(l.at) < 30*time.Minute {
+		l.mu.Unlock()
+		return
+	}
+	l.busy = true
+	l.mu.Unlock()
+	run := func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, devinCmd, "models").Output()
+		fams, win := parseDevinModels(string(out))
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.busy = false
+		if err == nil && len(fams) > 0 {
+			l.fams, l.win, l.at = fams, win, time.Now()
+		} else {
+			l.at = time.Now().Add(-25 * time.Minute) // a failed read is tried again in five minutes
+		}
+	}
+	if wait {
+		run()
+	} else {
+		go run()
+	}
+}
+
+// window is a model's context window as Devin lists it, 0 if it isn't known (yet: the list is read in the background).
+func (l *devinModelList) window(id string) int64 {
+	if id == "" {
+		return 0
+	}
+	l.load(false)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.win[id]
+}
+
+// devinModelsGet serves GET /api/devin/models: the families for the chat's model menu.
+func (s *server) devinModelsGet(w http.ResponseWriter, r *http.Request) {
+	devinModels.load(true)
+	devinModels.mu.Lock()
+	fams := devinModels.fams
+	devinModels.mu.Unlock()
+	if fams == nil {
+		fams = []obj{}
+	}
+	writeJSON(w, 200, map[string]any{"models": fams})
 }

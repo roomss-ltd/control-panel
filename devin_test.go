@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -122,5 +123,79 @@ func TestADevinInAPaneShowsItsChat(t *testing.T) {
 	}
 	if ag.cp.Status != "waiting" || ag.tail.title != "Fix the login bug and add a test" || ag.tail.ctx != 15000 {
 		t.Fatalf("status %q, title %q, context %d", ag.cp.Status, ag.tail.title, ag.tail.ctx)
+	}
+}
+
+// `devin models` as the menu reads it: each family's plain models at the efforts it has (no fast, priority or
+// lightning variant), its default, and every model's context window.
+func TestDevinModelsListFamiliesAtTheirEfforts(t *testing.T) {
+	out := `Available models (4 families)
+
+Adaptive (adaptive)
+  adaptive  Adaptive  [$0.5 / 1M Input · $0.1 / 1M Cached input · $2 / 1M Output]
+
+SWE-2.1 (swe-2.1)
+  swe-2-1-medium           SWE-2.1 Medium           [262K context, Free]
+  swe-2-1                  SWE-2.1                  [262K context, Free]
+  swe-2-1-high             SWE-2.1 High             [262K context, Free]
+  swe-2-1-xhigh-lightning  SWE-2.1 Ultrafast XHigh  [262K context, $5 / 1M Input]
+
+SWE-2 (swe-2)
+  aliases: swe
+  swe-2-high  SWE-2 High  [262K context, Free]
+  swe-2-max   SWE-2 Max   [262K context, Free]
+
+GPT-6 Sol (gpt-6-sol)
+  gpt-6-sol-none  GPT-6 Sol No Thinking   [1.05M context, $2 / 1M Input]
+  gpt-6-sol-low   GPT-6 Sol Low Thinking  [1.05M context, $2 / 1M Input]
+
+Pass a family slug, alias, or model UID to ` + "`--model`" + ` (e.g. ` + "`--model opus`" + `)
+`
+	fams, win := parseDevinModels(out)
+	var got []string
+	for _, f := range fams {
+		got = append(got, fmt.Sprintf("%s|%s|%v|%s", f["id"], f["name"], f["efforts"], f["def"]))
+	}
+	want := []string{"adaptive|Adaptive|[]|", "swe-2-1|SWE-2.1|[medium high]|", "swe-2|SWE-2|[high max]|high", "gpt-6-sol|GPT-6 Sol|[none low]|low"}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("families:\n got %v\nwant %v", got, want)
+	}
+	if win["swe-2-1-high"] != 262000 || win["swe-2-1-xhigh-lightning"] != 262000 || win["gpt-6-sol-none"] != 1050000 || win["adaptive"] != 0 {
+		t.Fatalf("windows: %v", win)
+	}
+	if fams[1]["desc"] != "262K context · Free" {
+		t.Fatalf("desc %q", fams[1]["desc"])
+	}
+}
+
+// A compaction is a summarizer's thread of its own: from its root until its summary, while the main conversation
+// waits, the pane shows Compacting; not after the summary, nor once the conversation has moved on, nor for ever.
+func TestADevinShowsCompactingWhileItSummarizes(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	m := devinMirror{headRow: 40}
+	m.seen(devinNode{row: 41, parent: -1, from: -1}, `{"role":"system","content":"\n   You are a Summarizer that summarizes conversation history"}`, now.Unix()-60)
+	if !m.compacting(now) {
+		t.Fatal("a summarizer began after the newest message: compacting")
+	}
+	if m.compacting(now.Add(20 * time.Minute)) {
+		t.Fatal("twenty minutes on, with no summary: not shown any more")
+	}
+	m.seen(devinNode{row: 42, parent: -1, from: -1}, `{"role":"user","content":"a subagent's task"}`, now.Unix())
+	if !m.compacting(now) {
+		t.Fatal("another thread's root doesn't end it")
+	}
+	if m.headRow = 43; m.compacting(now) {
+		t.Fatal("the conversation moved on: the summarizer was given up")
+	}
+	m.headRow = 40
+	m.seen(devinNode{row: 44, parent: 43, from: 39}, `{"role":"assistant","content":"<summary>…</summary>"}`, now.Unix())
+	if m.compacting(now) {
+		t.Fatal("the summary came: compacted")
+	}
+
+	db := devinStore(t, true) // the made-up session compacted (its summarizer, nodes 16-17, then the compaction)
+	c := devinMirrors{dir: t.TempDir()}
+	if c.sync(db, "brisk-otter").compacting(now) {
+		t.Fatal("a compaction that finished isn't under way")
 	}
 }

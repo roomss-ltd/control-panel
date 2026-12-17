@@ -2035,16 +2035,47 @@ const AGY_MODELS = [['gemini-4-neon', 'Gemini 4 Neon', 'Low to Extra High', ['lo
   ['claude-opus-5-5', 'Claude Opus 5.5', 'Low to High', ['low', 'medium', 'high']], ['claude-sonnet-5-5', 'Claude Sonnet 5.5', 'Low to High', ['low', 'medium', 'high']]];
 const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
 const AGYSET = new Map();
-// a Devin pane: its chat is read from Devin's session store (devin.go); its model is set in Devin itself (/model)
+// a Devin pane: its chat is read from Devin's session store (devin.go). Its models are the families `devin models`
+// lists (/api/devin/models, read once a page): [id, name, description, levels, default level]; a model is
+// <family>-<effort> (or the family's own), set with Devin's /model between turns. The menu offers Devin's first 15
+// families (its own order: the newest first) and the one in use.
 const isDevin = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'devin';
+let DEVIN_MODELS = [], devinListAsked = false;
+const NO_EFFORTS = [];
+const devinOf = (id) => DEVIN_MODELS.find(([m]) => m === id);
+function loadDevinModels() {
+  if (devinListAsked) return;
+  devinListAsked = true;
+  api('/api/devin/models').then((r) => {
+    if (!r.models?.length) return void (devinListAsked = false); // ask again next time
+    DEVIN_MODELS = r.models.map((m) => [m.id, m.name, m.desc || '', m.efforts || NO_EFFORTS, m.def || '']);
+    if (isDevin()) renderModel(findPane(D.session, D.pane)?.p);
+  });
+}
+// the model Devin's session is on (devin.go: what /model set), as its family and effort
+function devinModel() {
+  const uid = findPane(D.session, D.pane)?.p.agent?.model || '';
+  if (!uid) return null;
+  for (const [id, , , effs] of DEVIN_MODELS) {
+    if (uid === id) return { id, effort: '' };
+    const lv = uid.startsWith(id + '-') && uid.slice(id.length + 1);
+    if (lv && effs.includes(lv)) return { id, effort: lv };
+  }
+  return { id: uid, effort: '' }; // a variant (fast, priority) or a family the list doesn't have
+}
+function devinShown() {
+  const top = DEVIN_MODELS.slice(0, 15), cur = devinOf(devinModel()?.id);
+  return cur && !top.includes(cur) ? top.concat([cur]) : top;
+}
 // Codex, omp, agy and Devin queue a message sent mid-turn themselves (the panel pastes it at once) and can't give it back
 const queuesItself = () => isCodex() || isOmp() || isAgy() || isDevin();
 const agentWord = () => (isCodex() ? 'Codex' : isOmp() ? 'omp' : isAgy() ? 'agy' : isDevin() ? 'Devin' : 'Claude');
-const modelsOf = () => (isCodex() ? CODEX_MODELS : isAgy() ? AGY_MODELS : MODELS);
-const effortsOf = () => (isCodex() ? codexOf(currentModel()?.id)?.[3] || CODEX_EFFORTS : isAgy() ? AGY_EFFORTS : EFFORTS); // a Codex model's own levels
-const modelName = (id) => ((isAgy() ? AGY_MODELS : []).concat(MODELS, CODEX_MODELS).find(([m]) => m === id) || [0, String(id || '').replace(/^claude-/, '').replace(/-(\d+)-(\d+)(-\d{8})?$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase())])[1];
+const modelsOf = () => (isCodex() ? CODEX_MODELS : isAgy() ? AGY_MODELS : isDevin() ? devinShown() : MODELS);
+const effortsOf = () => (isCodex() ? codexOf(currentModel()?.id)?.[3] || CODEX_EFFORTS : isAgy() ? AGY_EFFORTS : isDevin() ? devinOf(currentModel()?.id)?.[3] || NO_EFFORTS : EFFORTS); // a Codex or Devin model's own levels
+const modelName = (id) => ((isAgy() ? AGY_MODELS : isDevin() ? DEVIN_MODELS : []).concat(MODELS, CODEX_MODELS).find(([m]) => m === id) || [0, String(id || '').replace(/^claude-/, '').replace(/-(\d+)-(\d+)(-\d{8})?$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase())])[1];
 // /model's own answer ("Set model to `Haiku 5.5` and saved …") applies at once; the next reply only confirms it
 function currentModel() {
+  if (isDevin()) return devinModel();
   if (isAgy()) {
     const last = D.items.findLast((it) => it.k === 'model')?.text || '', set = AGYSET.get(D.key);
     return set && set.was === last ? set : last ? agyModel(last) : null;
@@ -2406,7 +2437,8 @@ document.addEventListener('click', (e) => { if ($('#dr-pr .prc-card') && !e.comp
 function renderModel(p) {
   if (isCodex()) loadCodexModels();
   const btn = $('#dr-model');
-  btn.hidden = !p?.agent || isDevin(); // Devin's models are its own, picked in Devin
+  if (isDevin()) loadDevinModels();
+  btn.hidden = !p?.agent;
   const m = currentModel();
   const lvl = effortsOf().indexOf(m?.effort);
   setAttr($('#dr-text'), 'placeholder', `Message ${agentWord()}, or / for commands`);
@@ -2418,7 +2450,7 @@ function renderModel(p) {
 // a small menu: four models, then effort as the owner's slider (drag, click or arrow keys; the level goes
 // to Claude as /effort when you let go). The model list re-renders with the drawer; the slider is built once
 // and only told the level, so a live update never interrupts a drag.
-const EFF_NAMES = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max', ultra: 'Ultra' };
+const EFF_NAMES = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max', ultra: 'Ultra' };
 let effUI = null;
 function renderModels() {
   const m = currentModel();
@@ -2434,6 +2466,7 @@ function renderModels() {
   $('.mp-list', box).innerHTML = modelsOf().map(([id, name, d]) =>
     `<button type="button" class="mp-o${m?.id === id ? ' on' : ''}" data-setmodel="${id}" title="${esc(d)}"><span>${esc(name)}</span>${m?.id === id ? ic('check') : ''}</button>`).join('');
   effUI.set(m?.effort || (isCodex() ? 'medium' : undefined), m ? modelName(m.id) : ''); // Codex records no level until you pick one: its default
+  $('.mp-eff', box).hidden = !effortsOf().length; // a Devin family with no levels (Adaptive)
   $('.mp-n', box).hidden = !agentBusy();
 }
 // The reasoning-effort slider: a pill with a raised shoulder that names the level while you drag (geometry in lib.js).
@@ -2577,6 +2610,19 @@ async function setModel(id, effort) {
   if (isOmp()) {
     const text = id ? `/model anthropic/${id}` : `/effort ${effort}`;
     if (await sendInput({ text, enter: true })) toast(id ? `omp is switching to ${modelName(id)}` : `omp's effort is now ${EFF_NAMES[effort] || effort}`);
+    return;
+  }
+  if (isDevin()) { // one /model for both: the family at the level you had if it offers it, else at its default
+    if (agentBusy()) return toast("Devin switches between turns: try again when it's done", true);
+    const m = currentModel(), fam = devinOf(id || m?.id);
+    if (!fam) return toast(`Pick one of the models first: Devin is on ${m?.id || 'a model'} the panel doesn't list`, true);
+    let lv = effort ?? (id ? m?.effort || fam[4] : m?.effort) ?? '';
+    if (lv && !fam[3].includes(lv)) {
+      if (effort) return toast(`${fam[1]} has no ${EFF_NAMES[lv] || lv} level`, true);
+      lv = fam[4];
+    }
+    const uid = lv ? `${fam[0]}-${lv}` : fam[0];
+    if (await sendInput({ text: `/model ${uid}`, enter: true })) toast(`Devin is on ${fam[1]}${lv ? ' · ' + (EFF_NAMES[lv] || lv) : ''}`);
     return;
   }
   if (isAgy()) { // one /model for both: the family with the effort it offers (a family without it takes High)
