@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"errors"
@@ -45,11 +47,195 @@ func codexRollouts(pid int) []rollout {
 	return out
 }
 
-// codexMirrors translates Codex rollouts into Claude Code transcripts, so the chat view reads both the same way.
+// A newer Codex (0.17x) is only the screen: its conversations run in Codex's one app-server daemon, which holds
+// every pane's rollout open. codexThreads tells them apart.
+
+// codexMeta is what a rollout's first line (session_meta) says of its thread: its folder, when it started (unix
+// seconds), and whether a subagent runs it.
+type codexMeta struct {
+	id, cwd string
+	created int64
+	sub     bool
+}
+
+// codexMetaOf reads a rollout's first line; ok is false if it is not a session_meta.
+func codexMetaOf(path string) (m codexMeta, ok bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return m, false
+	}
+	defer f.Close()
+	line, err := bufio.NewReader(f).ReadBytes('\n')
+	var e struct {
+		Type, Timestamp string
+		Payload         struct {
+			ID, Cwd, Timestamp string
+			Thread             string          `json:"thread_source"`
+			Source             json.RawMessage `json:"source"`
+		}
+	}
+	if err != nil || json.Unmarshal(line, &e) != nil || e.Type != "session_meta" {
+		return m, false
+	}
+	p := e.Payload
+	return codexMeta{id: p.ID, cwd: p.Cwd, created: unixOf(cmp.Or(p.Timestamp, e.Timestamp)),
+		sub: p.Thread == "subagent" || bytes.Contains(p.Source, []byte("subagent"))}, true
+}
+
+// meta is codexMetaOf, read once per rollout.
+func (c *codexMirrors) meta(path string) (codexMeta, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if m, ok := c.metas[path]; ok {
+		return m, true
+	}
+	m, ok := codexMetaOf(path)
+	if ok {
+		if c.metas == nil {
+			c.metas = map[string]codexMeta{}
+		}
+		c.metas[path] = m
+	}
+	return m, ok
+}
+
+// codexDaemonPID: the pid of Codex's app-server daemon, from the file it keeps in codexHome (0: none).
+func codexDaemonPID(codexHome string) int {
+	b, _ := os.ReadFile(filepath.Join(codexHome, "app-server-daemon", "daemon.pid"))
+	var d struct{ PID int }
+	json.Unmarshal(b, &d)
+	return d.PID
+}
+
+// codexNames: Codex's thread names by thread id (session_index.jsonl, one line per naming: the last one counts).
+func codexNames(codexHome string) map[string]string {
+	b, _ := os.ReadFile(filepath.Join(codexHome, "session_index.jsonl"))
+	names := map[string]string{}
+	for _, l := range bytes.Split(b, []byte("\n")) {
+		var e struct {
+			ID   string
+			Name string `json:"thread_name"`
+		}
+		if json.Unmarshal(l, &e) == nil && e.ID != "" {
+			names[e.ID] = strings.TrimSpace(e.Name)
+		}
+	}
+	return names
+}
+
+// codexPane is a Codex whose conversation runs in the daemon: its pane, the pane's title, its folder and when it
+// started (unix seconds).
+type codexPane struct {
+	key, title, cwd string
+	since           int64
+}
+
+// codexAssign gives each pane one of the daemon's threads: the one whose name is in the pane's title (Codex titles
+// its pane with it; the longest name that fits wins), else, while the thread has no name yet, the first one started
+// in its folder since its Codex started that no other pane has. Oldest Codex first, so a newer one takes nothing an
+// older one started.
+func codexAssign(panes []codexPane, threads []codexMeta, names map[string]string) map[string]string {
+	pick, taken := map[string]string{}, map[string]bool{}
+	for _, p := range panes {
+		best := ""
+		for _, th := range threads {
+			if n := names[th.id]; !th.sub && n != "" && strings.Contains(p.title, n) && len(n) > len(names[best]) {
+				best = th.id
+			}
+		}
+		if best != "" {
+			pick[p.key], taken[best] = best, true
+		}
+	}
+	sort.Slice(panes, func(i, j int) bool { return panes[i].since < panes[j].since })
+	for _, p := range panes {
+		if pick[p.key] != "" {
+			continue
+		}
+		var best codexMeta
+		for _, th := range threads {
+			// 2 s: the start is read to the second, the thread's to the millisecond
+			if !th.sub && !taken[th.id] && th.cwd == p.cwd && th.created >= p.since-2 && (best.id == "" || th.created < best.created) {
+				best = th
+			}
+		}
+		if best.id != "" {
+			pick[p.key], taken[best.id] = best.id, true
+		}
+	}
+	return pick
+}
+
+// codexThreads: each Codex pane's rollouts, its own first, then its subagents'. An older Codex holds them open
+// itself; a newer one's are found among the daemon's (codexAssign), its subagents being the threads its copy
+// recorded starting.
+func (t *termTracker) codexThreads(panes map[string]paneInfo) map[string][]rollout {
+	out := map[string][]rollout{}
+	var rest []codexPane
+	var btime int64
+	for k, in := range panes {
+		if in.Agent != "codex" {
+			continue
+		}
+		if rs := codexRollouts(in.AgentPID); len(rs) > 0 {
+			out[k] = rs
+			continue
+		}
+		if btime == 0 {
+			stat, _ := os.ReadFile("/proc/stat")
+			btime = parseBtime(stat)
+		}
+		st, _ := t.startOf(in.AgentPID)
+		cwd, _ := os.Readlink("/proc/" + strconv.Itoa(in.AgentPID) + "/cwd")
+		rest = append(rest, codexPane{key: k, cwd: cwd, since: btime + int64(st.Start/clkTck)})
+	}
+	if len(rest) == 0 {
+		return out
+	}
+	daemon := codexRollouts(codexDaemonPID(t.codexHome))
+	if len(daemon) == 0 {
+		return out
+	}
+	for i := range rest {
+		if s, id, ok := splitPaneKey(rest[i].key); ok {
+			for _, p := range t.layouts[s] {
+				if p.ID == id {
+					rest[i].title = p.Title
+				}
+			}
+		}
+	}
+	var threads []codexMeta
+	at := map[string]rollout{}
+	for _, r := range daemon {
+		if m, ok := t.codex.meta(r.path); ok {
+			m.id = r.id
+			threads, at[r.id] = append(threads, m), r
+		}
+	}
+	for k, id := range codexAssign(rest, threads, codexNames(t.codexHome)) {
+		rs := []rollout{at[id]}
+		subs := filepath.Join(t.codex.dir, id, "subagents") // where its copy keeps the subagents it started (item)
+		for _, r := range daemon {
+			if _, err := os.Stat(filepath.Join(subs, "agent-"+r.id+".meta.json")); err == nil {
+				rs = append(rs, r)
+			}
+		}
+		out[k] = rs
+	}
+	return out
+}
+
+// codexMirrors translates Codex rollouts into Claude Code transcripts, so the chat view reads both the same way. With
+// omp set it copies omp session files instead (omp.go), with agy set agy's step logs (agy.go): the same copying,
+// another translation.
 type codexMirrors struct {
-	dir string // where the copies go
-	mu  sync.Mutex
-	m   map[string]*codexMirror // by rollout path
+	dir   string // where the copies go
+	omp   bool   // the sources are omp session files
+	agy   bool   // the sources are agy step logs
+	mu    sync.Mutex
+	m     map[string]*codexMirror // by rollout path
+	metas map[string]codexMeta    // Codex rollouts' first lines, by path (meta)
 }
 
 // codexMirror is the copy of one rollout: where it is written, how far it has been read, and the session's cwd, model and effort.
@@ -61,8 +247,14 @@ type codexMirror struct {
 	used, window int64 // the latest request's input tokens, and the model's context window
 	turnAt       int64 // when the turn under way started
 	titled       bool
-	subs         string          // where its subagents' copies go: <copy, less .jsonl>/subagents, as Claude Code keeps them
-	wrapped      map[string]bool // exec calls: a script around tools whose work comes as items of its own
+	subs         string              // where its subagents' copies go: <copy, less .jsonl>/subagents, as Claude Code keeps them
+	wrapped      map[string]bool     // exec calls: a script around tools whose work comes as items of its own
+	omp          bool                // an omp session file: its lines go through ompEntry
+	held         map[string]string   // omp: the calls written when their result comes (ompHeld), by id
+	ompJobs      map[string][]string // omp: the agents a task call started, by its id
+	ompSubs      map[string]obj      // omp: each subagent's meta (and its task's start, "text", to match its label), by name
+	agy          bool                // an agy step log: its lines go through agyEntry
+	agyCalls     []string            // agy: the calls still waiting on their result, oldest first
 }
 
 // sync copies what the rollout gained since the last call and returns the copy's state.
@@ -74,7 +266,8 @@ func (c *codexMirrors) sync(src, out string) codexMirror {
 	}
 	m := c.m[src]
 	if m == nil {
-		m = &codexMirror{out: out, subs: filepath.Join(strings.TrimSuffix(out, ".jsonl"), "subagents"), wrapped: map[string]bool{}}
+		m = &codexMirror{out: out, subs: filepath.Join(strings.TrimSuffix(out, ".jsonl"), "subagents"), wrapped: map[string]bool{},
+			omp: c.omp, agy: c.agy, held: map[string]string{}}
 		c.m[src] = m
 		os.MkdirAll(filepath.Dir(out), 0o700)
 		// copied whole again after a restart, all of it before anyone reads it: a copy made a few MB a second
@@ -136,11 +329,11 @@ type cxPayload struct {
 	Content json.RawMessage `json:"content"`
 	Summary json.RawMessage `json:"summary"` // reasoning: [{text}]; turn_context: a word
 	Effort  string          `json:"effort"`
-	Collab  struct {
-		Settings struct {
-			Effort string `json:"reasoning_effort"`
-		} `json:"settings"`
-	} `json:"collaboration_mode"`
+	Collab  *cxCollab       `json:"collaboration_mode"` // absent from a newer Codex's turn_context
+	Thread  struct {        // thread_settings_applied: a newer Codex's model and level, as set
+		Model  string
+		Collab *cxCollab `json:"collaboration_mode"`
+	} `json:"thread_settings"`
 	Name      string                 `json:"name"`
 	Arguments string                 `json:"arguments"`
 	Input     string                 `json:"input"`
@@ -156,11 +349,24 @@ type cxPayload struct {
 	} `json:"info"`
 }
 
+// cxCollab is Codex's collaboration mode, whose settings carry the reasoning level (null: the model's default).
+type cxCollab struct {
+	Settings struct {
+		Effort string `json:"reasoning_effort"`
+	} `json:"settings"`
+}
+
 // obj is a JSON object.
 type obj = map[string]any
 
 // translate turns one rollout entry into Claude Code transcript entries (none for what the chat doesn't show).
 func (m *codexMirror) translate(l []byte) []obj {
+	if m.omp {
+		return m.ompEntry(l)
+	}
+	if m.agy {
+		return m.agyEntry(l)
+	}
 	var e cxLine
 	var p cxPayload
 	if json.Unmarshal(l, &e) != nil || json.Unmarshal(e.Payload, &p) != nil {
@@ -181,8 +387,11 @@ func (m *codexMirror) translate(l []byte) []obj {
 		if p.Model != "" {
 			m.model = p.Model
 		}
-		if e.Type == "turn_context" {
-			m.effort = cmp.Or(p.Effort, p.Collab.Settings.Effort) // none: the model's default, which the rollout doesn't say
+		if e.Type == "turn_context" && (p.Effort != "" || p.Collab != nil) { // none: the model's default, which the rollout doesn't say
+			m.effort = p.Effort
+			if p.Collab != nil {
+				m.effort = cmp.Or(p.Effort, p.Collab.Settings.Effort)
+			}
 		}
 	case "compacted":
 		return []obj{{"type": "system", "subtype": "compact_boundary", "timestamp": e.Timestamp, "content": "Compacted"}}
@@ -190,6 +399,11 @@ func (m *codexMirror) translate(l []byte) []obj {
 		switch p.Type {
 		case "task_started", "turn_started":
 			m.turnAt = t
+		case "thread_settings_applied": // a newer Codex's model and level: its turn_context says no level
+			m.model = cmp.Or(p.Thread.Model, m.model)
+			if p.Thread.Collab != nil {
+				m.effort = p.Thread.Collab.Settings.Effort
+			}
 		case "task_complete", "turn_complete":
 			out := []obj{entry("assistant", obj{"model": "<synthetic>", "content": []obj{}, "stop_reason": "end_turn"})}
 			if m.turnAt > 0 && t >= m.turnAt {
@@ -463,11 +677,16 @@ func codexFailed(out string) bool {
 }
 
 // codexAgent is the tracker's view of the Codex in a pane: its status from the hook plugin's word (and from its
-// rollout: a finished turn is over whatever a missed hook says), its conversation from the copy.
-func (t *termTracker) codexAgent(in paneInfo, fb *Pane, now time.Time) *agentInfo {
-	rs := codexRollouts(in.AgentPID)
+// rollout: a finished turn is over whatever a missed hook says), its conversation from the copy. Codex writes its
+// rollout with your first message, so a new Codex is an agent with no conversation yet: its chat opens empty, ready
+// for that message.
+func (t *termTracker) codexAgent(in paneInfo, rs []rollout, fb *Pane, now time.Time) *agentInfo {
 	if len(rs) == 0 {
-		return nil
+		cp := claudeProc{PID: in.AgentPID, Cwd: in.Cwd, Status: "idle"}
+		if st, ok := t.startOf(in.AgentPID); ok {
+			cp.State = st.State
+		}
+		return &agentInfo{cp: cp, kind: "codex"}
 	}
 	id := rs[0].id
 	m := t.codex.sync(rs[0].path, filepath.Join(t.codex.dir, id+".jsonl"))
@@ -536,6 +755,42 @@ func codexRow(rows []string, want string) int {
 var codexLevel = map[string][2]string{"low": {"Low"}, "medium": {"Medium"}, "high": {"High"}, "xhigh": {"Extra high"},
 	"max": {"More reasoning", "Max"}, "ultra": {"More reasoning", "Ultra"}}
 
+// codexModels lists the models Codex's own picker lists, for the chat's model menu (codexModelList).
+func (s *server) codexModels(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, 200, map[string]any{"models": codexModelList(filepath.Join(s.cfg.home, ".codex", "models_cache.json"))})
+}
+
+// codexModelList reads Codex's model cache (it refreshes it itself): the models it lists, hidden ones left out, in
+// its order, each with its name, description, the levels the panel can pick (codexLevel) and its default level.
+func codexModelList(path string) []obj {
+	b, _ := os.ReadFile(path)
+	var c struct {
+		Models []struct {
+			Slug, Description, Visibility string
+			Name                          string `json:"display_name"`
+			Priority                      int
+			Default                       string                    `json:"default_reasoning_level"`
+			Levels                        []struct{ Effort string } `json:"supported_reasoning_levels"`
+		}
+	}
+	json.Unmarshal(b, &c)
+	sort.SliceStable(c.Models, func(i, j int) bool { return c.Models[i].Priority < c.Models[j].Priority })
+	out := []obj{}
+	for _, m := range c.Models {
+		if m.Visibility != "list" || m.Slug == "" {
+			continue
+		}
+		lv := []string{}
+		for _, l := range m.Levels {
+			if _, ok := codexLevel[l.Effort]; ok {
+				lv = append(lv, l.Effort)
+			}
+		}
+		out = append(out, obj{"id": m.Slug, "name": cmp.Or(m.Name, m.Slug), "desc": m.Description, "efforts": lv, "def": m.Default})
+	}
+	return out
+}
+
 // codexModel switches a Codex pane to the named model and effort by driving its picker menu.
 func (s *server) codexModel(w http.ResponseWriter, r *http.Request) {
 	var b struct {
@@ -560,13 +815,33 @@ func (s *server) codexModel(w http.ResponseWriter, r *http.Request) {
 	what := fmt.Sprintf("%s:%d codex model %s %s", b.Session, b.Pane, b.Model, b.Effort)
 	err := s.codexPick(b.Session, b.Pane, b.Model, lv)
 	if err != nil {
-		s.z.keys(b.Session, b.Pane, "Esc", "Esc", "Esc") // leave no menu open
+		s.codexUnpick(b.Session, b.Pane)
 		s.audit.add("input-fail", what+": "+err.Error(), clientIP(r))
 		writeJSON(w, 502, map[string]any{"error": err.Error()})
 		return
 	}
 	s.audit.add("input", what, clientIP(r))
 	writeJSON(w, 200, map[string]any{"ok": true})
+}
+
+// codexSettle is how long codexPick waits between typing /model and its Enter: Codex takes keys typed in a rush, and
+// an Enter right after them, as a paste (0.177: the Enter was lost every time at once, never after 400 ms).
+var codexSettle = 400 * time.Millisecond
+
+// codexUnpick leaves a pane as a failed codexPick found it: no menu open, and no /model left typed in its box. Never
+// Ctrl-C: on an empty box it quits Codex.
+func (s *server) codexUnpick(session string, pane int) {
+	s.z.keys(session, pane, "Esc", "Esc", "Esc")
+	sc, _ := s.z.dump(session, pane)
+	box := ""
+	for _, l := range strings.Split(sc, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "›") {
+			box = strings.TrimSpace(l) // the last one: its input box
+		}
+	}
+	if box == "› /model" {
+		s.z.keys(session, pane, "Backspace", "Backspace", "Backspace", "Backspace", "Backspace", "Backspace")
+	}
 }
 
 // codexPick walks Codex's model menus to model and lv, failing if a menu is already open.
@@ -604,6 +879,7 @@ func (s *server) codexPick(session string, pane int, model string, lv [2]string)
 	if err := s.z.write(session, pane, "/model"); err != nil {
 		return err
 	}
+	time.Sleep(codexSettle)
 	if err := enter(0); err != nil {
 		return err
 	}

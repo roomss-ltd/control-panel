@@ -102,6 +102,7 @@ func TestMovableSaysWhyATabStays(t *testing.T) {
 		{TTab{Panes: []TPane{{Kind: "shell"}, {Kind: "shell"}}}, "one pane"},
 		{TTab{Panes: []TPane{{Kind: "codex", State: "waiting"}}}, "tracked"},
 		{TTab{Panes: []TPane{{Kind: "codex", State: "waiting", Agent: &TAgent{sid: "s", startCwd: "/tmp"}}}}, ""},
+		{TTab{Panes: []TPane{{Kind: "omp", State: "waiting"}}}, "tracked"},
 	} {
 		if got := movable(c.tb); (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
 			t.Errorf("%+v: %q, want %q", c.tb.Panes[0], got, c.want)

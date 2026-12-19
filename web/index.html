@@ -57,7 +57,7 @@
     <svg class="i lock" aria-hidden="true"><use href="#i-lock-keyhole"/></svg>
     <h1>Control Panel</h1>
     <p class="muted">Enter your PIN to continue</p>
-    <input id="pin" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="current-password" maxlength="32" required aria-label="PIN">
+    <input id="pin" type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="off" data-bwignore="true" data-1p-ignore data-lpignore="true" maxlength="32" required aria-label="PIN">
     <button type="submit" class="btn primary wide">Unlock</button>
     <p id="login-err" class="err" role="alert"></p>
   </form>
@@ -197,7 +197,7 @@
     <label class="fld"><span>Name</span><input id="new-name" maxlength="64" autocomplete="off" spellcheck="false"><small id="new-slug" class="fld-note" hidden></small></label>
     <label class="fld"><span>Directory</span><select id="new-cwd-sel"></select></label>
     <label class="fld" id="new-cwd-f" hidden><span>Other directory</span><input id="new-cwd" autocomplete="off" spellcheck="false" placeholder="~/path/to/folder"></label>
-    <label class="fld"><span>Start</span><select id="new-run"><option value="shell">Shell</option><option value="claude">Claude Multi</option><option value="codex">Codex</option></select></label>
+    <label class="fld"><span>Start</span><select id="new-run"><option value="shell">Shell</option><option value="claude">Claude Multi</option><option value="codex">Codex</option><option value="omp">omp</option><option value="agy">agy</option><option value="devin">Devin</option></select></label>
     <label class="fld" id="new-dir-f"><span>Split</span><select id="new-dir"><option value="">Auto</option><option value="right">Right</option><option value="down">Down</option></select></label>
     <p id="new-err" class="err" role="alert"></p>
     <div class="modal-actions">

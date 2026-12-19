@@ -1033,6 +1033,7 @@ button.task:active { transform: scale(.995); }
 .mp-o:hover { background: var(--surface-2); color: var(--text); }
 .mp-o.on { color: var(--text); }
 .mp-o .i { width: 0.9375rem; height: 0.9375rem; margin-left: auto; color: var(--text); }
+.mp-list { max-height: min(19rem, 42vh); overflow-y: auto; } /* Devin lists 15 families: the list scrolls, the effort stays in view */
 .mp-eff { margin-top: 0.25rem; padding: 0.5rem 0.4375rem 0.375rem; border-top: 1px solid var(--border); }
 .mp-eh { display: flex; align-items: baseline; padding: 0 0.1875rem 0.125rem; }
 .mp-l { font-size: 0.7188rem; color: var(--faint); }

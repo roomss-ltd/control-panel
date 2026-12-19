@@ -36,6 +36,7 @@ func TestPaneState(t *testing.T) {
 		{"claude between turns, its background command running", zPane{}, paneInfo{Root: 11, Agent: "claude", Output: now.Unix() - 1200}, &agentInfo{cp: claudeProc{Status: "shell", Since: now.Unix() - 1200}, tail: tailInfo{mtime: now.Add(-20 * time.Minute)}}, nil, 0, "claude", "background", "Turn over · a background command still running"},
 		{"claude between turns, naming what runs", zPane{}, paneInfo{Root: 11, Agent: "claude"}, &agentInfo{cp: claudeProc{Status: "shell"}, shells: []Shell{{Desc: "Run the tests"}, {Cmd: "tail -f log"}}}, nil, 0, "claude", "background", "Turn over · still running: Run the tests and 1 more"},
 		{"claude idle", zPane{}, paneInfo{Root: 11, Agent: "claude"}, &agentInfo{cp: claudeProc{Status: "idle"}, tail: tailInfo{title: "Fix CI"}}, nil, 0, "claude", "waiting", "Fix CI"},
+		{"omp before your first message", zPane{}, paneInfo{Root: 11, Agent: "omp"}, &agentInfo{cp: claudeProc{Status: "idle"}, kind: "omp"}, nil, 0, "omp", "ready", "New conversation"},
 		{"hook fallback for codex", zPane{}, paneInfo{Root: 11, Agent: "codex"}, nil, &Pane{Activity: "Waiting", AgentKind: "codex", Detail: "approve?"}, 0, "codex", "asking", "approve?"},
 		{"stale hook entry, claude gone", zPane{}, shell, nil, &Pane{Activity: "Thinking", AgentKind: "claude"}, 0, "shell", "idle", ""},
 		{"shell prompt", zPane{}, shell, nil, nil, 0, "shell", "idle", ""},
@@ -74,6 +75,9 @@ func TestPaneStateTruthOverStaleSignals(t *testing.T) {
 		{"claude probe beats a stale hook", in, nil, &Pane{Activity: "Thinking"}, &Prompt{Q: "Trust?"}, "asking", "Needs your answer"},
 		{"claude, no prompt on screen: hook fallback", in, nil, &Pane{Activity: "Thinking", Detail: "Bash"}, nil, "working", "Bash"},
 		{"codex: hook first", paneInfo{Root: 11, Agent: "codex"}, nil, &Pane{Activity: "Thinking", Detail: "x"}, &Prompt{Q: "?"}, "working", "x"},
+		{"agy turn its service refused: its error, not the title", paneInfo{Root: 11, Agent: "agy"},
+			&agentInfo{kind: "agy", path: "x", cp: claudeProc{Status: "idle"}, tail: tailInfo{doing: "Service refused.", final: true, title: "a title"}},
+			nil, nil, "waiting", "Service refused."},
 	}
 	for _, c := range cases {
 		if _, state, det, _ := paneState(zPane{}, c.in, c.ag, c.fb, c.probe, now, 0); state != c.state || det != c.det {

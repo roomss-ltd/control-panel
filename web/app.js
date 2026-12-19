@@ -128,6 +128,7 @@ $('#login-form').addEventListener('submit', async (e) => {
   try {
     const r = await api('/api/login', { pin: $('#pin').value });
     if (r.status === 200) {
+      $('#pin').value = ''; // left filled in the hidden form, a password manager offers "Save login" at every later Enter
       if (r.home) window.cpHome = r.home; // as the boot's /api/me sets it, which answered 401 before this login
       return startApp();
     }
@@ -1227,7 +1228,7 @@ function findPane(session, id) {
 // ---------- pane drawer: chat, terminal ----------
 const coarse = matchMedia('(pointer: coarse)').matches;
 const D = { key: null, session: '', pane: -1, mode: 'chat', es: null, got: false, items: [], before: 0, title: '', root: '', seen: 0, q: '', pick: null,
-  view: null, cols: 0, rows: 0, state: '', fit: !coarse, openTools: new Set(), ended: false, stale: false, files: [], sending: false };
+  view: null, cols: 0, rows: 0, state: '', fit: !coarse, openTools: new Set(), shutTools: new Set(), ended: false, stale: false, files: [], sending: false };
 const F = { open: false, list: null, root: '', filter: 'all', path: '', timer: 0 };
 // the Files panel lists the documents a session made (HTML, Markdown), not code or Claude's own memory files
 const isDoc = (p) => /\.(md|markdown|html?)$/i.test(p) && !p.includes('/.claude/projects/');
@@ -1266,7 +1267,7 @@ function openPane(key, push = true) {
   const switching = !!D.key;
   keepChat();
   stashDraft(); // the chat you're leaving keeps what you were typing
-  Object.assign(D, { key, session, pane, mode: f.p.agent?.chat || f.p.agent?.pid ? 'chat' : 'screen', chatOk: false, es: null, items: [], before: 0, title: '', view: null, raw: null, ended: false, stale: false, root: f.p.git?.root || '' });
+  Object.assign(D, { key, session, pane, mode: f.p.agent?.chat || f.p.agent?.pid ? 'chat' : 'screen', chatOk: false, es: null, items: [], live: [], before: 0, title: '', view: null, raw: null, ended: false, stale: false, root: f.p.git?.root || '' });
   const kept = D.mode === 'chat' && RECENT.get(key);
   D.cached = !!kept;
   if (kept) Object.assign(D, { items: kept.items, before: kept.before, title: kept.title });
@@ -1329,6 +1330,7 @@ function connectPane() {
     D.got = true;
     const m = JSON.parse(e.data);
     if (m.t === 'chat') { D.chatOk = true; onChat(m); }
+    else if (m.t === 'live') { D.live = (m.items || []).map((it) => ({ ...it, live: true })); renderBody(); } // an omp's reply under way
     else if (m.t === 'screen') onScreen(m.u);
     else if (m.t === 'end') { D.ended = true; es.close(); if (D.es === es) D.es = null; renderBody(); } // pane gone: don't reconnect
   };
@@ -1350,7 +1352,7 @@ function connectPane() {
 }
 
 function onChat(m) {
-  if (m.reset) { D.items = m.items || []; D.before = m.before || 0; D.seen = 0; }
+  if (m.reset) { D.items = m.items || []; D.before = m.before || 0; D.seen = 0; D.live = []; }
   else D.items = D.items.concat(m.items || []).slice(-8000);
   if (m.title) D.title = m.title;
   renderDrawer();
@@ -1374,7 +1376,13 @@ function onScreen(u) {
 // ---- chat: Codex's work log drawn with beautifului.dev's components (tool chips, thinking trace, task rows) ----
 const durOf = (it, r) => (r?.t && it.t && r.t >= it.t && r.t - it.t >= 1 ? fmtDur(r.t - it.t) : '');
 const failIc = (r, running) => (running ? '<i class="spin"></i>' : r?.err ? `<span class="ev-bad" title="Failed">${ic('x-circle-f')}</span>` : '');
-const opened = (id) => (D.openTools.has(id) ? ' open' + dropAttr('d:' + id) : '');
+// an omp's chat shows its work as its terminal does: every thought, command with its output and diff open (a click
+// still closes one, and it stays closed: shutTools), the reply under way as it streams (D.live), and a finished turn
+// folded away under one line, as in the other chats. chatHTML sets it for the chat it draws
+let openAll = false;
+// allOpen: a row drawn open in an omp's chat; a finished turn's fold (turn-…) starts shut there too
+const allOpen = (id) => openAll && !String(id).startsWith('turn-');
+const opened = (id) => (D.openTools.has(id) ? ' open' + dropAttr('d:' + id) : allOpen(id) && !D.shutTools.has(id) ? ' open' : '');
 const chev = ic('angle-right', 'ev-chev');
 const shim = (t, cls = '') => `<span class="t-shimmer${cls ? ' ' + cls : ''}" data-text="${esc(t)}">${esc(t)}</span>`;
 const verbHTML = (v, running) => (running ? shim(v, 'ev-v') : `<span class="ev-v">${esc(v)}</span>`);
@@ -1447,7 +1455,18 @@ const mdc = (t, reply = '') => {
   return h;
 };
 
+// A question the agent asked you (AskUserQuestion, an omp's ask): its questions and their choices, then your answers.
+function askEv(it, r, running, fr) {
+  let qs = [];
+  try { qs = JSON.parse(it.in || '{}').questions || []; } catch { /* not JSON: the summary line only */ }
+  const md = qs.map((q) => `**${q.question || ''}**` + (q.options || []).map((o) => `\n- ${o.label || ''}`).join('')).join('\n\n');
+  const body = (md ? `<div class="md ev-md">${mdc(md)}</div>` : '') + (r ? `<pre class="ev-out${r.err ? ' err' : ''}">${esc(r.text || '')}</pre>` : '');
+  return `<details class="ev${r?.err ? ' err' : ''}${fr}"${opened(it.id)} data-id="${esc(it.id)}"><summary>${ic('help-circle', 'ev-ic')}${verbHTML(running ? 'Asking' : 'Asked', running)}` +
+    `${it.text ? `<span class="ev-a chipx">${esc(it.text)}</span>` : ''}${failIc(r, running)}${chev}</summary>${body ? `<div class="ev-body">${body}</div>` : ''}</details>`;
+}
+
 function otherEv(it, r, running, fr = '') {
+  if (it.name === 'AskUserQuestion') return askEv(it, r, running, fr);
   if (PLAN.has(it.name)) return `<div class="ev plain${fr}">${ic('list-check', 'ev-ic')}<span class="ev-v">Updated the plan</span></div>`;
   const agent = it.name === 'Agent' || it.name === 'Task';
   const verb = agent ? (running ? 'Delegating' : 'Delegated') : it.name === 'Skill' ? 'Used skill' : it.name === 'Result' ? 'Result' : 'Used';
@@ -1459,11 +1478,11 @@ function otherEv(it, r, running, fr = '') {
 }
 
 function thinkEv(it, fr) {
-  const label = it.dur >= 1 ? `Thought for ${fmtDur(it.dur)}` : 'Thought';
-  const id = `th-${it.t}-${(it.text || '').length}`;
+  const label = it.live ? shim('Thinking', 'ev-v') : `<span class="ev-v">${it.dur >= 1 ? `Thought for ${fmtDur(it.dur)}` : 'Thought'}</span>`;
+  const id = it.live ? 'th-live' : `th-${it.t}-${(it.text || '').length}`; // live: one row as it grows, so a close holds
   return it.text
-    ? `<details class="ev think${fr}"${opened(id)} data-id="${id}"><summary>${ic('sparkle', 'ev-ic')}<span class="ev-v">${label}</span>${chev}</summary><div class="think-body md">${mdc(it.text)}</div></details>`
-    : `<div class="ev think plain${fr}">${ic('sparkle', 'ev-ic')}<span class="ev-v">${label}</span></div>`;
+    ? `<details class="ev think${fr}"${opened(id)} data-id="${id}"><summary>${ic('sparkle', 'ev-ic')}${label}${chev}</summary><div class="think-body md">${mdc(it.text)}</div></details>`
+    : `<div class="ev think plain${fr}">${ic('sparkle', 'ev-ic')}${label}</div>`;
 }
 
 // files a turn hands over (documents it wrote, or named in its messages): cards to preview or download
@@ -1508,7 +1527,7 @@ function changesCard(files) {
 const LONG_MSG = 1500; // characters: a longer message you sent shows its start, and "Show all"
 // a message of yours that Claude hasn't recorded yet: queued (Claude busy), sent (pasted, not taken yet), late (30 s on)
 const ULBL = { queued: ['clock-circle', "Queued · goes to Claude when it's free"], sending: ['clock-circle', 'Sending…'], slow: ['clock-circle', 'Sending… (the network is slow, retrying)'],
-  cxq: ['clock-circle', 'Sent · Codex queued it: it reads it after its current step'],
+  cxq: ['clock-circle', 'Sent · it queued it: it reads it after its current step'],
   sent: ['check', 'Sent · waiting for Claude to take it'], late: ['alert-triangle', "Claude hasn't taken it yet: check the Terminal tab"], failed: ['alert-triangle', 'Not sent'] };
 // One of your messages in a chat: its pasted text, uploaded images and files, and whether the agent has taken it yet.
 function userMsg(it, fr, queued = '', extra = '') {
@@ -1593,7 +1612,8 @@ function paintChat(body, html) {
 }
 // A pane's transcript (or a subagent's, via c) as HTML: messages, and each tool call paired with its result.
 function chatHTML(p, c = D) {
-  const items = c.items;
+  openAll = p?.kind === 'omp';
+  const items = c.live?.length ? c.items.concat(c.live) : c.items; // live: an omp's reply still streaming, drawn as it grows
   const res = new Map();
   const tools = new Set();
   for (const it of items) { if (it.k === 'result') res.set(it.id, it); else if (it.k === 'tool') tools.add(it.id); }
@@ -1646,7 +1666,9 @@ function chatHTML(p, c = D) {
     h += CHUNK; // each turn paints on its own (paintChat)
     if (t.user >= 0) h += userMsg(items[t.user], fresh(t.user));
     if (t.work.length) {
-      const live = (working && n >= openFrom) || (last && t.final < 0); // the turn in progress stays open, as a live trace
+      // the turn in progress stays open, as a live trace (and so does one whose reply still streams: a new omp's first
+      // reply comes before the panel knows it works)
+      const live = (working && n >= openFrom) || (last && (t.final < 0 || c.live?.length > 0));
       // a finished turn's messages that draw a component stay out of the fold, after it: what it drew is meant to be
       // seen (and when they were all its work, there is no fold at all). The registry's own reading (mdc, memoised),
       // so a cp: fence quoted inside a longer fence stays narration, in the fold
@@ -1714,14 +1736,14 @@ function chatHTML(p, c = D) {
     const pend = stillPending(PENDING.get(c.key) || [], items).filter((x) => x.st !== 'sent' || now() - x.ackAt < 600);
     PENDING.set(c.key, pend);
     h += CHUNK + pend.map((x) => {
-      const st = x.st === 'sent' ? (isCodex() && agentBusy() ? 'cxq' : now() - x.ackAt > 30 ? 'late' : 'sent') : x.st === 'sending' && x.slow ? 'slow' : x.st; // Codex holds what you send mid-turn until its next step
+      const st = x.st === 'sent' ? (queuesItself() && agentBusy() ? 'cxq' : now() - x.ackAt > 30 ? 'late' : 'sent') : x.st === 'sending' && x.slow ? 'slow' : x.st; // Codex and omp hold what you send mid-turn until their next step
       const waiting = x.st === 'sending' && (OUTBOX.get(c.key)?.jobs || []).indexOf(x) > 0; // behind one going out now: not sent yet
       const btn = (attrs, label) => `<button type="button" class="q-btn" ${attrs}>${label}</button>`;
       const edit = btn(`data-unsend="${x.id}"`, 'Edit'); // back into the chat box, as ↑ does in the terminal
       const extra = x.st === 'failed' && x.box ? `: your earlier message is still in Claude's box<q class="q-box">${esc(x.box)}</q>` +
           `<span class="q-acts">${btn(`data-resend="${x.id}" data-clearbox`, 'Clear it & send')}${btn(`data-takebox="${x.id}"`, 'Edit')}</span>`
         : x.st === 'failed' ? `: ${esc(x.err)}${btn(`data-resend="${x.id}"`, 'Retry')}${edit}`
-        : st === 'late' ? (isCodex() ? '' : edit) + btn(`data-unsend="${x.id}" data-dismiss`, 'Dismiss') // Codex can't give a sent message back: Edit would send it twice
+        : st === 'late' ? (queuesItself() ? '' : edit) + btn(`data-unsend="${x.id}" data-dismiss`, 'Dismiss') // Codex and omp can't give a sent message back: Edit would send it twice
         : waiting ? edit : '';
       return userMsg({ text: x.st === 'sent' ? x.text : x.shown, img: x.st === 'sent' ? 0 : (x.files || []).length }, '', st, extra);
     }).join('');
@@ -1987,22 +2009,82 @@ for (const q of $$('#drawer .rl-q input')) {
 const MODELS = [['claude-opus-5-5', 'Opus 5.5', 'Complex work, everyday tasks'], ['claude-fable-5-2', 'Fable 5.2', 'The toughest challenges'],
   ['claude-sonnet-5-5', 'Sonnet 5.5', 'Efficient for simpler tasks'], ['claude-haiku-5-5', 'Haiku 5.5', 'Fastest, for quick answers']];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
-// a Codex pane: Codex's models and levels, set through its /model picker (the panel drives it: /api/pane/codexmodel)
-const CODEX_MODELS = [['gpt-6-astra', 'GPT-6-Astra', 'Frontier agentic coding'], ['gpt-6-sol', 'GPT-6-Sol', 'Deep reasoning'],
-  ['gpt-6-luna', 'GPT-6-Luna', 'Fast and light'], ['gpt-5.6-sol', 'GPT-5.6-Sol', ''], ['gpt-5.6-terra', 'GPT-5.6-Terra', ''], ['gpt-5.6-luna', 'GPT-5.6-Luna', '']];
+// a Codex pane: the models Codex's own picker lists, from its cache (/api/codex/models, read once a page):
+// [id, name, description, levels, default level]; set through that picker (the panel drives it: /api/pane/codexmodel)
+let CODEX_MODELS = [], codexListAsked = false;
 const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+const codexOf = (id) => CODEX_MODELS.find(([m]) => m === id);
+function loadCodexModels() {
+  if (codexListAsked) return;
+  codexListAsked = true;
+  api('/api/codex/models').then((r) => {
+    if (!r.models?.length) return void (codexListAsked = false); // ask again next time
+    CODEX_MODELS = r.models.map((m) => [m.id, m.name, m.desc || '', m.efforts?.length ? m.efforts : CODEX_EFFORTS, m.def || '']);
+    if (isCodex()) renderModel(findPane(D.session, D.pane)?.p);
+  });
+}
 const isCodex = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'codex';
-const agentWord = () => (isCodex() ? 'Codex' : 'Claude');
-const modelsOf = () => (isCodex() ? CODEX_MODELS : MODELS);
-const effortsOf = () => (isCodex() ? CODEX_EFFORTS : EFFORTS);
-const modelName = (id) => (MODELS.concat(CODEX_MODELS).find(([m]) => m === id) || [0, String(id || '').replace(/^claude-/, '').replace(/-(\d+)-(\d+)(-\d{8})?$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase())])[1];
+// an omp pane: Claude's models through omp's own /model (as provider/id) and /effort, sent like a message
+const isOmp = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'omp';
+// an agy pane (the Antigravity CLI): its families as `agy models` lists them, each with the efforts it offers; a model
+// is <family>-<effort>, set with agy's own /model. agy logs no line for /model, so the pill shows what was set
+// (AGYSET) until its next reply names the model.
+const isAgy = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'agy';
+const AGY_MODELS = [['gemini-4-neon', 'Gemini 4 Neon', 'Low to Extra High', ['low', 'medium', 'high', 'xhigh']],
+  ['gemini-4-carbon', 'Gemini 4 Carbon', 'Low to High', ['low', 'medium', 'high']], ['gemini-4-hydrogen', 'Gemini 4 Hydrogen', 'Low to Extra High', ['low', 'medium', 'high', 'xhigh']],
+  ['claude-opus-5-5', 'Claude Opus 5.5', 'Low to High', ['low', 'medium', 'high']], ['claude-sonnet-5-5', 'Claude Sonnet 5.5', 'Low to High', ['low', 'medium', 'high']]];
+const AGY_EFFORTS = ['low', 'medium', 'high', 'xhigh'];
+const AGYSET = new Map();
+// a Devin pane: its chat is read from Devin's session store (devin.go). Its models are the families `devin models`
+// lists (/api/devin/models, read once a page): [id, name, description, levels, default level]; a model is
+// <family>-<effort> (or the family's own), set with Devin's /model between turns. The menu offers Devin's first 15
+// families (its own order: the newest first) and the one in use.
+const isDevin = () => !!D.key && findPane(D.session, D.pane)?.p.kind === 'devin';
+let DEVIN_MODELS = [], devinListAsked = false;
+const NO_EFFORTS = [];
+const devinOf = (id) => DEVIN_MODELS.find(([m]) => m === id);
+function loadDevinModels() {
+  if (devinListAsked) return;
+  devinListAsked = true;
+  api('/api/devin/models').then((r) => {
+    if (!r.models?.length) return void (devinListAsked = false); // ask again next time
+    DEVIN_MODELS = r.models.map((m) => [m.id, m.name, m.desc || '', m.efforts || NO_EFFORTS, m.def || '']);
+    if (isDevin()) renderModel(findPane(D.session, D.pane)?.p);
+  });
+}
+// the model Devin's session is on (devin.go: what /model set), as its family and effort
+function devinModel() {
+  const uid = findPane(D.session, D.pane)?.p.agent?.model || '';
+  if (!uid) return null;
+  for (const [id, , , effs] of DEVIN_MODELS) {
+    if (uid === id) return { id, effort: '' };
+    const lv = uid.startsWith(id + '-') && uid.slice(id.length + 1);
+    if (lv && effs.includes(lv)) return { id, effort: lv };
+  }
+  return { id: uid, effort: '' }; // a variant (fast, priority) or a family the list doesn't have
+}
+function devinShown() {
+  const top = DEVIN_MODELS.slice(0, 15), cur = devinOf(devinModel()?.id);
+  return cur && !top.includes(cur) ? top.concat([cur]) : top;
+}
+// Codex, omp, agy and Devin queue a message sent mid-turn themselves (the panel pastes it at once) and can't give it back
+const queuesItself = () => isCodex() || isOmp() || isAgy() || isDevin();
+const agentWord = () => (isCodex() ? 'Codex' : isOmp() ? 'omp' : isAgy() ? 'agy' : isDevin() ? 'Devin' : 'Claude');
+const modelsOf = () => (isCodex() ? CODEX_MODELS : isAgy() ? AGY_MODELS : isDevin() ? devinShown() : MODELS);
+const effortsOf = () => (isCodex() ? codexOf(currentModel()?.id)?.[3] || CODEX_EFFORTS : isAgy() ? AGY_EFFORTS : isDevin() ? devinOf(currentModel()?.id)?.[3] || NO_EFFORTS : EFFORTS); // a Codex or Devin model's own levels
+const modelName = (id) => ((isAgy() ? AGY_MODELS : isDevin() ? DEVIN_MODELS : []).concat(MODELS, CODEX_MODELS).find(([m]) => m === id) || [0, String(id || '').replace(/^claude-/, '').replace(/-(\d+)-(\d+)(-\d{8})?$/, ' $1.$2').replace(/^\w/, (c) => c.toUpperCase())])[1];
 // /model's own answer ("Set model to `Haiku 5.5` and saved …") applies at once; the next reply only confirms it
 function currentModel() {
+  if (isDevin()) return devinModel();
+  if (isAgy()) {
+    const last = D.items.findLast((it) => it.k === 'model')?.text || '', set = AGYSET.get(D.key);
+    return set && set.was === last ? set : last ? agyModel(last) : null;
+  }
   let set = null;
   const id = (name) => MODELS.find(([, n]) => n === name)?.[0] || name;
   for (let i = D.items.length - 1; i >= 0; i--) {
     const it = D.items[i];
-    if (it.k === 'model') return { id: set ? id(set) : it.text, effort: it.name };
+    if (it.k === 'model') return { id: set ? id(set) : it.text, effort: it.name || (isCodex() ? codexOf(it.text)?.[4] : '') }; // Codex records no level until you pick one: the model's default
     if (!set && it.k === 'note') set = /^Set model to `?([^`]+?)`?(?: and saved\b[\s\S]*)?$/.exec(it.text)?.[1] || null;
   }
   return set && { id: id(set) };
@@ -2053,7 +2135,7 @@ function compactBtn(a, session, pane, cls = '') {
   return `<button type="button" class="cmp ${cls}" data-compact="${esc(session)}|${pane}" title="Context ${pct}% full: summarize the conversation to free it up${by}">${ic('layers-alt')}<span>Compact</span></button>`;
 }
 function renderCompact(p) {
-  const el = $('#dr-compact'), h = p?.agent && p.kind !== 'codex' ? compactBtn(p.agent, D.session, D.pane) : ''; // Codex compacts itself (/compact)
+  const el = $('#dr-compact'), h = p?.agent && p.kind !== 'codex' && p.kind !== 'omp' && p.kind !== 'devin' ? compactBtn(p.agent, D.session, D.pane) : ''; // Codex, omp and Devin compact themselves
   setHidden(el, !h);
   if (el._h !== h) { el.innerHTML = h; el._h = h; }
   if (!$('#cpop').hidden) cpopHead();
@@ -2353,11 +2435,13 @@ function foldPR(fold) {
 $('#dr-pr').addEventListener('click', (e) => { const b = e.target.closest('[data-prfold]'); if (b) foldPR(b.dataset.prfold === '1'); });
 document.addEventListener('click', (e) => { if ($('#dr-pr .prc-card') && !e.composedPath().includes($('#dr-pr'))) foldPR(true); }); // a tap outside closes it (the path as it was: the tap that opened it re-rendered its target away)
 function renderModel(p) {
+  if (isCodex()) loadCodexModels();
   const btn = $('#dr-model');
+  if (isDevin()) loadDevinModels();
   btn.hidden = !p?.agent;
   const m = currentModel();
   const lvl = effortsOf().indexOf(m?.effort);
-  setAttr($('#dr-text'), 'placeholder', `Message ${p?.kind === 'codex' ? 'Codex' : 'Claude'}, or / for commands`);
+  setAttr($('#dr-text'), 'placeholder', `Message ${agentWord()}, or / for commands`);
   setText($('#dr-model-t'), m ? modelName(m.id) : 'Model');
   $$('#dr-model-b i').forEach((b, i) => b.classList.toggle('on', i <= lvl));
   setAttr(btn, 'title', m ? `${modelName(m.id)}${m.effort ? ' · ' + m.effort + ' effort' : ''}` : 'Model and effort');
@@ -2366,7 +2450,7 @@ function renderModel(p) {
 // a small menu: four models, then effort as the owner's slider (drag, click or arrow keys; the level goes
 // to Claude as /effort when you let go). The model list re-renders with the drawer; the slider is built once
 // and only told the level, so a live update never interrupts a drag.
-const EFF_NAMES = { low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max', ultra: 'Ultra' };
+const EFF_NAMES = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max', ultra: 'Ultra' };
 let effUI = null;
 function renderModels() {
   const m = currentModel();
@@ -2382,6 +2466,7 @@ function renderModels() {
   $('.mp-list', box).innerHTML = modelsOf().map(([id, name, d]) =>
     `<button type="button" class="mp-o${m?.id === id ? ' on' : ''}" data-setmodel="${id}" title="${esc(d)}"><span>${esc(name)}</span>${m?.id === id ? ic('check') : ''}</button>`).join('');
   effUI.set(m?.effort || (isCodex() ? 'medium' : undefined), m ? modelName(m.id) : ''); // Codex records no level until you pick one: its default
+  $('.mp-eff', box).hidden = !effortsOf().length; // a Devin family with no levels (Adaptive)
   $('.mp-n', box).hidden = !agentBusy();
 }
 // The reasoning-effort slider: a pill with a raised shoulder that names the level while you drag (geometry in lib.js).
@@ -2509,12 +2594,51 @@ function toggleModels(force) {
 }
 async function setModel(id, effort) {
   toggleModels(false);
-  if (isCodex()) {
-    const m = currentModel();
-    const name = modelName(id || m?.id || 'gpt-6-astra');
-    const lv = effort || m?.effort || 'medium';
+  if (isCodex()) { // a model keeps the level you had if it offers it, else takes its default
+    const m = currentModel(), want = codexOf(id || m?.id);
+    if (!id && !m) return toast("Pick a model first: the panel learns Codex's model from its first reply", true);
+    const name = want?.[1] || modelName(id || m?.id);
+    let lv = effort || m?.effort || want?.[4] || 'medium';
+    if (want && !want[3].includes(lv)) {
+      if (effort) return toast(`${name} has no ${EFF_NAMES[lv] || lv} level`, true);
+      lv = want[4] || want[3][0];
+    }
     const r = await api('/api/pane/codexmodel', { session: D.session, pane: D.pane, model: name, effort: lv });
     toast(r.error ? `Codex didn't switch: ${r.error}` : `Codex is on ${name} · ${EFF_NAMES[lv] || lv} for this session`, !!r.error);
+    return;
+  }
+  if (isOmp()) {
+    const text = id ? `/model anthropic/${id}` : `/effort ${effort}`;
+    if (await sendInput({ text, enter: true })) toast(id ? `omp is switching to ${modelName(id)}` : `omp's effort is now ${EFF_NAMES[effort] || effort}`);
+    return;
+  }
+  if (isDevin()) { // one /model for both: the family at the level you had if it offers it, else at its default
+    if (agentBusy()) return toast("Devin switches between turns: try again when it's done", true);
+    const m = currentModel(), fam = devinOf(id || m?.id);
+    if (!fam) return toast(`Pick one of the models first: Devin is on ${m?.id || 'a model'} the panel doesn't list`, true);
+    let lv = effort ?? (id ? m?.effort || fam[4] : m?.effort) ?? '';
+    if (lv && !fam[3].includes(lv)) {
+      if (effort) return toast(`${fam[1]} has no ${EFF_NAMES[lv] || lv} level`, true);
+      lv = fam[4];
+    }
+    const uid = lv ? `${fam[0]}-${lv}` : fam[0];
+    if (await sendInput({ text: `/model ${uid}`, enter: true })) toast(`Devin is on ${fam[1]}${lv ? ' · ' + (EFF_NAMES[lv] || lv) : ''}`);
+    return;
+  }
+  if (isAgy()) { // one /model for both: the family with the effort it offers (a family without it takes High)
+    if (agentBusy()) return toast("agy switches between turns: try again when it's done", true);
+    const m = currentModel(), fam = AGY_MODELS.find(([f]) => f === (id || m?.id));
+    if (!fam) return toast(`Pick one of the models first: agy is on ${m?.id || 'a model'} the panel doesn't list`, true);
+    let lv = effort || m?.effort || 'high';
+    if (!fam[3].includes(lv)) {
+      if (effort) return toast(`${fam[1]} has no ${EFF_NAMES[lv]} effort`, true);
+      lv = 'high';
+    }
+    if (await sendInput({ text: `/model ${fam[0]}-${lv}`, enter: true })) {
+      AGYSET.set(D.key, { id: fam[0], effort: lv, was: D.items.findLast((it) => it.k === 'model')?.text || '' });
+      renderModel(findPane(D.session, D.pane)?.p);
+      toast(`agy is on ${fam[1]} · ${EFF_NAMES[lv]}`);
+    }
     return;
   }
   const text = id ? `/model ${id}` : `/effort ${effort}`;
@@ -2547,11 +2671,11 @@ function shortPath(p, max = 56) {
   if (parts.join('/').length <= max || parts.length <= 4) return parts.join('/');
   return [...parts.slice(0, 3), '…', parts[parts.length - 1]].join('/');
 }
-// the header's second line: zellij session · the folder on the VM it works in · its branch
+// the header's second line: the agent CLI that runs there · zellij session · the folder on the VM it works in · its branch
 function whereChips(s, p) {
-  const g = p.git;
+  const g = p.git, cli = cliName(p);
   const dir = g?.root || p.agent?.cwd || '';
-  return `<span class="dr-where" title="zellij session">${esc(s.name)}</span>` +
+  return (cli ? `<span class="dr-where" title="What runs in this pane"><b>${esc(cli)}</b></span>` : '') + `<span class="dr-where" title="zellij session">${esc(s.name)}</span>` +
     (dir ? `<span class="gchip gdir" title="${esc(tilde(dir))}${g?.worktree ? ' (a git worktree)' : ''}">${IC.tree}<span class="gpath"><span dir="ltr">${esc(shortPath(dir))}</span></span>${g?.worktree ? '<em>worktree</em>' : ''}</span>` : '') +
     (g?.branch ? `<span class="gchip gbr" title="Branch">${IC.branch}<span class="gbr-t">${esc(g.branch)}${g.detached ? ' (detached)' : ''}</span></span>` : '');
 }
@@ -2646,7 +2770,7 @@ function apInit(q) {
   const opts = q.opts || [];
   D.ans = {
     sig: q.sig,
-    pick: q.multi ? '' : (opts.find((o) => o.sel && !o.next) || opts[0])?.label,
+    pick: q.multi ? '' : (opts.find((o) => o.checked && !o.box) || opts.find((o) => o.sel && !o.next) || opts[0])?.label, // an omp marks its chosen radio
     checks: new Set(opts.filter((o) => o.checked && !o.text).map((o) => o.label)),
     text: opts.find((o) => o.text)?.value || '',
     busy: false,
@@ -2978,6 +3102,21 @@ const CODEX_CMDS = [
   ['/review', 'Review your changes'], ['/diff', 'Show the git diff'], ['/status', 'Model, limits and session'], ['/init', 'Write an AGENTS.md for this repo'],
   ['/mcp', 'MCP servers and their tools'], ['/resume', 'Resume an earlier conversation'], ['/fork', 'Fork this conversation'],
 ];
+const OMP_CMDS = [
+  ['/compact', 'Summarize the conversation to free up context'], ['/new', 'Start a fresh conversation'], ['/model', 'Switch model'],
+  ['/effort', 'Set the reasoning effort'], ['/resume', 'Resume an earlier conversation'], ['/tree', 'Go back to an earlier point'],
+  ['/fork', 'Fork this conversation'], ['/usage', 'Usage limits of your accounts'], ['/settings', 'Settings'], ['/export', 'Export the conversation'],
+];
+// agy's own commands (its skills, Claude's linked in, come from the session's skill list)
+const AGY_CMDS = [
+  ['/clear', 'Start a new conversation'], ['/compact', 'Summarize the conversation to free up context'], ['/model', 'Set a model'],
+  ['/effort', 'Set the reasoning effort'], ['/plan', 'Plan carefully before executing a task'], ['/goal', 'Run until the goal is finished'],
+  ['/resume', 'Resume an earlier conversation'], ['/rewind', 'Go back to an earlier message'], ['/fork', 'Branch the conversation here'],
+  ['/btw', 'Ask a side question without interrupting'], ['/context', 'Context usage'], ['/diff', 'Uncommitted changes and per-turn diffs'],
+  ['/tasks', 'Background tasks'], ['/skills', 'List skills'], ['/mcp', 'Manage MCP servers'], ['/usage', 'Model quota usage'],
+  ['/config', 'Settings'], ['/rename', 'Rename the conversation'], ['/browser', 'A browser agent for web tasks'],
+  ['/teamwork', 'A team of agents for a large project'], ['/schedule', 'Run on a schedule or a timer'],
+];
 const C = { list: [], sel: 0, shut: null };
 // the session's skills (project, yours, each plugin's, claude.ai's), fetched when a chat opens
 async function loadSkills() {
@@ -2994,8 +3133,8 @@ function updateCmds() {
   const m = v.match(/^\/([\w:.-]*)$/);
   if (C.shut !== null && C.shut !== v) C.shut = null; // Esc closes the list until the text changes
   const q = (m?.[1] || '').toLowerCase();
-  const codex = isCodex(); // Codex has its own commands, and Claude's skills aren't its
-  const all = (codex ? [] : D.skills || []).map((s) => [s.cmd, s.desc, s.src]).concat((codex ? CODEX_CMDS : CMDS).map(([n, d]) => [n, d, codex ? 'codex' : 'builtin']));
+  const own = isCodex() ? ['codex', CODEX_CMDS] : isOmp() ? ['omp', OMP_CMDS] : isAgy() ? ['agy', AGY_CMDS] : isDevin() ? ['devin', []] : null; // Codex, omp, agy and Devin have their own commands (Devin's aren't listed); only agy has Claude's skills too (agy.go links them)
+  const all = (own && !isAgy() ? [] : D.skills || []).map((s) => [s.cmd, s.desc, s.src]).concat((own ? own[1] : CMDS).map(([n, d]) => [n, d, own ? own[0] : 'builtin']));
   const hit = (x) => x[0].slice(1).toLowerCase().includes(q) || x[0].toLowerCase().split(':').pop().startsWith(q);
   C.list = m && C.shut === null && D.mode === 'chat'
     ? all.filter(hit).concat(q ? all.filter((x) => !hit(x) && x[1].toLowerCase().includes(q)) : []) : [];
@@ -3294,7 +3433,7 @@ $('#dr-term').addEventListener('click', () => { if (!getSelection().toString()) 
 // Claude Code draws on the alternate screen and keeps its own history (zellij holds none for it), so the
 // wheel or a finger over an agent's terminal scrolls Claude's view, as the mouse wheel does over SSH.
 // Shell panes scroll the browser through zellij's history instead.
-const agentTerm = () => { const f = D.key && findPane(D.session, D.pane); return !!f && (!!f.p.agent || /claude|codex/.test(f.p.kind || '')); };
+const agentTerm = () => { const f = D.key && findPane(D.session, D.pane); return !!f && (!!f.p.agent || isAgentKind(f.p.kind)); };
 let wheelAcc = 0;
 function sendWheel(clientX, clientY) {
   const pre = $('#term-pre');
@@ -3526,7 +3665,8 @@ $('#dr-body').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.ta
 for (const el of [$('#dr-body'), $('#sa-body')]) el.addEventListener('toggle', (e) => {
   const id = e.target.dataset?.id;
   if (!id) return;
-  if (!e.target.open) { D.openTools.delete(id); delete e.target.dataset.drop; return; }
+  if (!e.target.open) { D.openTools.delete(id); if (allOpen(id)) D.shutTools.add(id); delete e.target.dataset.drop; return; }
+  if (D.shutTools.delete(id) || allOpen(id)) return; // opened as drawn (or again by hand), not newly: nothing drops in
   D.openTools.add(id);
   markOpened('d:' + id);
   e.target.dataset.drop = OPENED.get('d:' + id); // its contents drop in
@@ -3551,7 +3691,7 @@ function findTab(session, tab) {
   const s = (S.data.term?.sessions || []).find((x) => x.name === session);
   return { s, tb: s?.tabs.find((t) => t.id === tab) };
 }
-const agentsIn = (panes) => panes.filter((p) => p.agent || p.kind === 'claude' || p.kind === 'codex');
+const agentsIn = (panes) => panes.filter((p) => p.agent || isAgentKind(p.kind));
 const shortCmd = (c) => { const t = String(c || '').split(' ')[0].split('/').pop(); return t.length > 24 ? t.slice(0, 24) + '…' : t; };
 
 function openMenu(btn, kind, session, tab, pane) {

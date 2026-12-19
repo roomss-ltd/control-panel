@@ -2,7 +2,9 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -131,5 +133,209 @@ func TestCodexFileChangeShowsItsDiff(t *testing.T) {
 	}
 	if strings.Join(got, "|") != "Write:/w/a.txt|Edit:/w/b.go" {
 		t.Fatalf("tools: %v", got)
+	}
+}
+
+// A newer Codex runs its conversations in one shared daemon: each pane gets the thread its title names, else the
+// first one started in its folder since its Codex started that no other pane has.
+func TestCodexAssignTellsThePanesApart(t *testing.T) {
+	threads := []codexMeta{
+		{id: "a1", cwd: "/w/app", created: 103},
+		{id: "b1", cwd: "/w/app", created: 203},
+		{id: "s1", cwd: "/w/app", created: 150, sub: true}, // a subagent's: never a pane's own
+		{id: "x1", cwd: "/w/other", created: 205},
+		{id: "old", cwd: "/w/app", created: 10}, // resumed
+	}
+	names := map[string]string{"a1": "Fix the build", "f": "Fix", "old": "Plan the release", "s1": "helper"}
+	threads = append(threads, codexMeta{id: "f", cwd: "/w/else", created: 5})
+	cases := []struct {
+		name   string
+		panes  []codexPane
+		expect map[string]string
+	}{
+		{"named and unnamed", []codexPane{{key: "b", cwd: "/w/app", since: 200, title: "⠸ app"}, {key: "a", cwd: "/w/app", since: 100, title: "⠸ Fix the build | app"}},
+			map[string]string{"a": "a1", "b": "b1"}},
+		{"neither named yet: by start", []codexPane{{key: "b", cwd: "/w/app", since: 200}, {key: "a", cwd: "/w/app", since: 100}},
+			map[string]string{"a": "a1", "b": "b1"}},
+		{"a resumed thread, by its name", []codexPane{{key: "a", cwd: "/w/app", since: 300, title: "Plan the release | app"}},
+			map[string]string{"a": "old"}},
+		{"a newer Codex takes nothing older", []codexPane{{key: "c", cwd: "/w/app", since: 250}}, map[string]string{}},
+	}
+	for _, c := range cases {
+		got := codexAssign(c.panes, threads, names)
+		if len(got) != len(c.expect) {
+			t.Errorf("%s: %v", c.name, got)
+		}
+		for k, v := range c.expect {
+			if got[k] != v {
+				t.Errorf("%s: %s got %q, want %q", c.name, k, got[k], v)
+			}
+		}
+	}
+}
+
+// The daemon holds the rollouts open, not the pane's Codex: the pane still gets its own, and its subagents'.
+func TestCodexThreadsFromTheDaemon(t *testing.T) {
+	home, work := t.TempDir(), t.TempDir()
+	tui := exec.Command("sleep", "30") // the pane's Codex: no rollout of its own
+	tui.Dir = work
+	if err := tui.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer tui.Process.Kill()
+	time.Sleep(50 * time.Millisecond)
+	day := filepath.Join(home, ".codex/sessions/2026/12/01")
+	os.MkdirAll(day, 0o700)
+	open := func(id, meta string) *os.File { // held open by this process, the daemon
+		p := filepath.Join(day, "rollout-2026-12-01T10-00-00-"+id+".jsonl")
+		os.WriteFile(p, []byte(`{"timestamp":"2026-12-01T10:00:01Z","type":"session_meta","payload":{`+meta+`}}`+"\n"), 0o600)
+		f, err := os.Open(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	main, sub := "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a60", "0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a61"
+	defer open(main, `"id":"`+main+`","cwd":"`+work+`","timestamp":"`+now+`","thread_source":"user"`).Close()
+	defer open(sub, `"id":"`+sub+`","cwd":"`+work+`","timestamp":"`+now+`","thread_source":"subagent"`).Close()
+	os.MkdirAll(filepath.Join(home, ".codex/app-server-daemon"), 0o700)
+	os.WriteFile(filepath.Join(home, ".codex/app-server-daemon/daemon.pid"), []byte(`{"pid":`+strconv.Itoa(os.Getpid())+`}`), 0o600)
+
+	tt := newTermTracker(nil, filepath.Join(home, ".claude/sessions"), newTranscripts(filepath.Join(home, "projects")), &agentsTracker{dir: filepath.Join(home, "status")})
+	panes := map[string]paneInfo{"pane:dev-1:3": {Agent: "codex", AgentPID: tui.Process.Pid}}
+	rs := tt.codexThreads(panes)["pane:dev-1:3"]
+	if len(rs) != 1 || rs[0].id != main {
+		t.Fatalf("the pane's thread: %+v", rs)
+	}
+	// the main thread's copy recorded starting the subagent: its rollout comes too
+	subs := filepath.Join(tt.codex.dir, main, "subagents")
+	os.MkdirAll(subs, 0o700)
+	os.WriteFile(filepath.Join(subs, "agent-"+sub+".meta.json"), []byte(`{}`), 0o600)
+	if rs = tt.codexThreads(panes)["pane:dev-1:3"]; len(rs) != 2 || rs[0].id != main || rs[1].id != sub {
+		t.Fatalf("with its subagent: %+v", rs)
+	}
+}
+
+// Codex writes its rollout with your first message: until then it is an agent with no conversation yet, whose chat
+// opens empty, ready for that message (as a new Claude's, omp's or agy's).
+func TestANewCodexHasAnEmptyChat(t *testing.T) {
+	home := t.TempDir()
+	tt := newTermTracker(nil, filepath.Join(home, ".claude/sessions"), newTranscripts(filepath.Join(home, "projects")), &agentsTracker{dir: filepath.Join(home, "status")})
+	ag := tt.codexAgent(paneInfo{Agent: "codex", AgentPID: os.Getpid(), Cwd: "/w/app"}, nil, nil, time.Now())
+	if ag == nil || ag.kind != "codex" || ag.cp.PID != os.Getpid() || ag.path != "" || ag.cp.Status != "idle" {
+		t.Fatalf("a new Codex: %+v", ag)
+	}
+}
+
+// The chat's model menu lists what Codex's own picker lists: its cache, hidden models left out, in its order, each
+// with the levels the panel can pick and its default.
+func TestCodexModelListIsCodexsOwn(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "models_cache.json")
+	lv := func(es ...string) string {
+		var out []string
+		for _, e := range es {
+			out = append(out, `{"effort":"`+e+`","description":"x"}`)
+		}
+		return "[" + strings.Join(out, ",") + "]"
+	}
+	os.WriteFile(p, []byte(`{"etag":"x","models":[
+		{"slug":"gpt-7-luna","display_name":"GPT-7-Luna","description":"Fast","visibility":"list","priority":3,"default_reasoning_level":"medium","supported_reasoning_levels":`+lv("low", "medium", "high")+`},
+		{"slug":"gpt-7-astra","display_name":"GPT-7-Astra","description":"Most capable","visibility":"list","priority":1,"default_reasoning_level":"medium","supported_reasoning_levels":`+lv("low", "medium", "high", "xhigh", "max", "ultra", "persistent")+`},
+		{"slug":"gpt-auto-review","display_name":"Auto Review","visibility":"hide","priority":2,"supported_reasoning_levels":`+lv("low")+`}]}`), 0o600)
+	got := codexModelList(p)
+	if len(got) != 2 || got[0]["id"] != "gpt-7-astra" || got[0]["name"] != "GPT-7-Astra" || got[0]["def"] != "medium" || got[1]["id"] != "gpt-7-luna" {
+		t.Fatalf("%v", got)
+	}
+	if e := strings.Join(got[0]["efforts"].([]string), ","); e != "low,medium,high,xhigh,max,ultra" { // not a level it can't pick
+		t.Fatalf("efforts %s", e)
+	}
+	if len(codexModelList(filepath.Join(t.TempDir(), "none.json"))) != 0 {
+		t.Fatal("no cache: no list")
+	}
+}
+
+// A newer Codex says its model and level in thread_settings_applied (the level null: the model's default); its
+// turn_context no longer carries a level, so a later turn keeps the one set.
+func TestCodexLevelFromItsThreadSettings(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "rollout.jsonl")
+	settings := func(lv string) string {
+		return `{"timestamp":"2026-12-01T10:00:00.200Z","type":"event_msg","payload":{"type":"thread_settings_applied","thread_settings":{"model":"gpt-7-astra","collaboration_mode":{"mode":"default","settings":{"model":"gpt-7-astra","reasoning_effort":` + lv + `}}}}}`
+	}
+	rollout := []string{
+		`{"timestamp":"2026-12-01T10:00:00.000Z","type":"session_meta","payload":{"id":"0199a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a70","cwd":"/work/app"}}`,
+		`{"timestamp":"2026-12-01T10:00:00.100Z","type":"turn_context","payload":{"cwd":"/work/app","model":"gpt-7-astra","summary":"auto"}}`,
+		settings(`null`),
+		`{"timestamp":"2026-12-01T10:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"go"}]}}`,
+		`{"timestamp":"2026-12-01T10:00:02.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"one"}]}}`,
+		settings(`"high"`),
+		`{"timestamp":"2026-12-01T10:00:03.000Z","type":"turn_context","payload":{"cwd":"/work/app","model":"gpt-7-astra","summary":"auto"}}`,
+		`{"timestamp":"2026-12-01T10:00:04.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"two"}]}}`,
+	}
+	os.WriteFile(src, []byte(strings.Join(rollout, "\n")+"\n"), 0o600)
+	c := codexMirrors{dir: filepath.Join(dir, "copies")}
+	m := c.sync(src, filepath.Join(dir, "copies", "x.jsonl"))
+	if m.model != "gpt-7-astra" || m.effort != "high" {
+		t.Fatalf("model %q effort %q", m.model, m.effort)
+	}
+	lines, _ := readFrom(m.out, 0)
+	items, _ := parseChat(lines)
+	var models []string
+	for _, it := range items {
+		if it.K == "model" {
+			models = append(models, it.Name+":"+it.Text)
+		}
+	}
+	if strings.Join(models, "|") != ":gpt-7-astra|high:gpt-7-astra" {
+		t.Fatalf("model items: %v", models)
+	}
+}
+
+// Codex takes keys typed in a rush, and an Enter right after them, as a paste: the Enter must wait, or /model
+// stays typed in its box and no menu opens. A switch that fails leaves nothing typed there.
+func TestCodexPickWaitsBeforeEnter(t *testing.T) {
+	e := newTestServer(t)
+	f := e.fakeZ(map[string]string{})
+	const (
+		box    = "› Ask Codex to do anything\n"
+		typed  = "› /model\n"
+		models = "  Select Model and Effort\n› 1. GPT-6.3-Astra (current)\n  2. GPT-6.2-Sol\n  enter select · esc back\n"
+		levels = "  Select Reasoning Level for GPT-6.2-Sol\n  1. Low\n› 2. Medium (default)\n  3. High\n  enter default · s session · esc back\n"
+	)
+	screen, deaf := box, false
+	var typedAt, enterAt time.Time
+	f.onCall = func(args []string) {
+		j := strings.Join(args, " ")
+		switch {
+		case strings.HasSuffix(j, "write-chars --pane-id terminal_3 -- /model"):
+			screen, typedAt = typed, time.Now()
+		case strings.HasSuffix(j, "Enter") && screen == typed && !deaf:
+			screen, enterAt = models, time.Now()
+		case strings.HasSuffix(j, "Enter") && screen == models:
+			screen = levels
+		case strings.HasSuffix(j, "-- s") && screen == levels:
+			screen = box
+		case strings.Contains(j, "Backspace") && screen == typed:
+			screen = box
+		}
+		f.answers["--session dev-1 action dump-screen"] = screen
+	}
+	if err := e.s.codexPick("dev-1", 3, "GPT-6.2-Sol", codexLevel["high"]); err != nil {
+		t.Fatal(err)
+	}
+	if gap := enterAt.Sub(typedAt); gap < codexSettle {
+		t.Fatalf("Enter came %v after /model", gap)
+	}
+	if screen != box {
+		t.Fatalf("not back at its box: %q", screen)
+	}
+	deaf = true // the Enter is lost: no menu, and /model must not stay in its box
+	if err := e.s.codexPick("dev-1", 3, "GPT-6.2-Sol", codexLevel["high"]); err == nil {
+		t.Fatal("no menu came: an error")
+	}
+	e.s.codexUnpick("dev-1", 3)
+	if screen != box {
+		t.Fatalf("left in its box: %q", screen)
 	}
 }

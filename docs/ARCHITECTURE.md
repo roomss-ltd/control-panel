@@ -191,8 +191,10 @@ zellij is driven only through its CLI (`zellij.go`), always as argv, never throu
   or an agent types is audited.
 - **Creating and closing:** `attach --create-background`, `new-tab`, `new-pane`, `close-pane`,
   `close-tab-by-id` and `delete-session --force`. A new Claude or Codex pane gets the command typed into its shell: the value of `CP_CLAUDE_CMD`
-  (default `claude`; `claudeCmd` in panes.go) for "Claude" and `codex` for "Codex" (`termNew` in panes.go;
-  a resume types `$CP_CLAUDE_CMD --resume <session id>`). Those commands must resolve in the pane's shell.
+  (default `claude`; `claudeCmd` in panes.go) for "Claude", `codex` for "Codex", `omp` for "omp" and the value of
+  `CP_AGY_CMD` (default `agy`; `agyCmd` in agy.go) for "agy", the value of `CP_DEVIN_CMD` (default `devin`; `devinCmd`) for
+  "Devin" (`termNew` in panes.go; a resume types
+  `$CP_CLAUDE_CMD --resume <session id>`, `$CP_AGY_CMD --conversation <id>` for an agy, `$CP_DEVIN_CMD --resume <id>` for a Devin). Those commands must resolve in the pane's shell.
 - **Headless attach:** zellij 0.45 only creates tabs while some client is attached, so `attachHeadless`
   runs `zellij attach` inside a pty made with util-linux `script`, at the session's own size, for the
   few moments that is needed. `fit.go` uses the same trick to size a tab to the room the page has.
@@ -234,7 +236,33 @@ The status of a Claude pane is read from Claude Code's own files, not from scree
   otherwise it infers the window from the model.
 - Codex (`codex.go`): the rollout file `~/.codex/sessions/.../rollout-*-<id>.jsonl` is copied, entry by entry
   as it grows, into a file in Claude Code's transcript format, so the chat, the peek and the agent API read it
-  like any other. Codex status comes from the status plugin's word and from the rollout.
+  like any other. Codex status comes from the status plugin's word and from the rollout. An older Codex keeps its
+  rollouts open itself (found through `/proc/<pid>/fd`). A newer one (0.17x) is only the screen: its conversations
+  run in Codex's one app-server daemon (`~/.codex/app-server-daemon/daemon.pid`), which holds every pane's rollout
+  open. `codexThreads` gives each pane the thread whose name (`~/.codex/session_index.jsonl`) is in the pane's title,
+  where Codex puts it; a thread not yet named goes to the oldest Codex started in its folder before it. A pane's
+  subagents are the daemon's threads its copy recorded starting.
+- omp (`omp.go`): the session file omp keeps open, `~/.omp/agent/sessions/<folder>/<time>_<id>.jsonl` (found
+  through `/proc/<pid>/fd`), is copied by the same copier into `~/.cache/control-panel/omp/<id>.jsonl`. An edit
+  or a to-do update is written when its result comes, from the result's details (the diff, the whole list). A `task`
+  call becomes one Agent call per subagent, with a meta file in the copy's `subagents/` folder; each subagent's
+  session file (`<parent's file less .jsonl>/<name>.jsonl`) is copied there as `agent-<name>.jsonl` while it is
+  written, and omp's `task-label` model calls rename it. Its status comes from the copy alone: omp has no hooks. Its
+  ask dialog is read from the screen by `ompPrompt` and answered by `ompSteps` (`promptOf` picks the reader by kind).
+  omp writes a reply only once it is whole, so a real panel installs the extension `omp_live.js` as
+  `~/.omp/agent/extensions/cp-live.js` (`ompLiveInstall`; never over a file of that name that isn't the panel's). On
+  omp's `message_update` events it keeps the reply so far in `~/.cache/control-panel/omp/live/<omp's pid>.json` (one
+  omp session line, long text cut to its end, at most every 300 ms) and removes it when the reply ends. The chat stream
+  reads it once a second (`ompLive`, through the same translation) and sends it as `{"t":"live","items":[…]}`; an
+  empty `live` takes it away once the whole reply is in the copy. A file not written for two minutes is a dead omp's.
+- agy (`agy.go`): the conversation an agy holds open, `~/.gemini/antigravity-cli/conversations/<id>.db` (found
+  through `/proc/<pid>/fd`), names its step log `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`,
+  which the same copier copies into `~/.cache/control-panel/agy/<id>.jsonl`. A tool result names no call, so results
+  take the pending calls in turn. Its status comes from the copy, and, once the log has been still for 10 s
+  (`agyQuiet`), from its screen (`agyRead`, at most every 5 s): no spinner and no dialog is a turn you stopped, or one agy's
+  service refused when an error ("⚠ …") is the last thing above its input box (`agyWarn`). Its
+  dialogs are read by `agyPrompt` and answered by `agySteps`. A real panel links Claude Code's skills into
+  `~/.gemini/antigravity-cli/skills` at start (`agySkillsLink`).
 - Pane states (`terminals.go`): `asking`, `waiting`, `working`, `background`, `compacting`, `error`, `ready`,
   `stalled` (busy for 15 minutes with no transcript write, no tty output and under 2% CPU), `idle`, `running`,
   `stopped`, `stuck`, `exited`.
@@ -339,7 +367,11 @@ Everything the panel keeps is under the user's home directory. Nothing is stored
 | `~/.config/control-panel/limits.json` | the balancer's rules |
 | `~/.config/control-panel/ci.json` | the CI page's settings (`-ci-config`); written by you |
 | `~/.local/state/control-panel/` | the directory of `-audit-file`: `audit.jsonl`, `notes.json`, `tokens.json`, `du.json`, `assistant.json`, `chapters.json`, `digests.json`, `compact.json`, `client-errors.jsonl`, `files-timings.jsonl`, `uploads/`, `btw.json` and `btw/` (side threads and their digests), `skills/cp-components/SKILL.md` (the generated skill) |
-| `~/.claude/skills/cp-components` | a symlink to the generated skill's folder (not made by a test panel) |
+| `~/.claude/skills/cp-components`, `~/.agents/skills/cp-components` | symlinks to the generated skill's folder, for Claude Code and omp (not made by a test panel) |
+| `~/.omp/agent/extensions/cp-live.js` | the omp extension that shares a reply while it streams (`omp_live.js`; not written by a test panel) |
+| `~/.cache/control-panel/omp/` | the copies of omp's session files, and `live/<pid>.json`: each omp's reply under way |
+| `~/.cache/control-panel/agy/` | the copies of agy's step logs |
+| `~/.gemini/antigravity-cli/skills/<name>` | symlinks to Claude Code's skills, for agy (`agySkillsLink`; not made by a test panel) |
 | `~/.cache/control-panel/snaps`, `~/.cache/control-panel/pipelines` | HTML snaps drawn in chats, stored by content hash; agents' deploy spec files |
 | `~/.local/state/control-panel/browser/` | the owner's Chromium profile, tabs, DevTools files, logs |
 | `~/.local/state/control-panel/agent-browsers/` | agents' browser registry, timelines and recordings (trails) |

@@ -13,7 +13,7 @@ lists them and turns them off): `g` then `a`, `t`, `b`, `f`, `r` or `c` goes to 
 page by name, `j`/`k` step through terminals, `n` opens notifications.
 
 - [Terminals and agent panes](#terminals-and-agent-panes)
-- [Claude and Codex agents](#claude-and-codex-agents)
+- [Claude, Codex, omp, agy and Devin agents](#claude-codex-omp-agy-and-devin-agents)
 - [Components in the chats](#components-in-the-chats)
 - [The side panel beside a chat](#the-side-panel-beside-a-chat)
 - [Side threads on comments (btw)](#side-threads-on-comments-btw)
@@ -37,10 +37,10 @@ together (a turning blue arc while an agent works, a breathing amber "?" when it
 "!" diamond when it can't go on without you, a green check once done; a server's green ripple, amber ticking clock,
 red cross, grey stop square; a shell's grey ring), the solid ones being those that need you. The same icons mark
 the chats in the sidebar, the chat's header and switcher, the jump list, the split view and the notifications. Click a pane to peek at
-it, click again to open its drawer: a live **screen**, a **chat** (for Claude and Codex panes) and a message
+it, click again to open its drawer: a live **screen**, a **chat** (for Claude, Codex, omp, agy and Devin panes) and a message
 box. From the page you can create a session, tab or pane (choosing the start folder from a picker: `~`, `~/repos/*`,
 `~/projects/*`, `~/side-quests/*`), rename, move and close them, upload an image into a chat, and put several chats
-side by side in a **split view**. An agent that keeps a **to-do list** (a Claude's TodoWrite, a Codex's plan) shows
+side by side in a **split view**. An agent that keeps a **to-do list** (a Claude's TodoWrite, a Codex's plan, an omp's todo tool, an agy's plan steps) shows
 it on its row: what it is on now and what is left, in its own words.
 
 **Where.** `terminals.go` (the model and the states), `zellij.go` (CLI calls, prompt parsing), `panes.go` (the
@@ -67,7 +67,7 @@ What the Terminals page and J.A.R.V.I.S lost with the feature page and threads: 
 - **Cancelling a queued message** (`unqueue.go`): Claude Code has no way to drop a message queued behind a
   running turn. The panel presses Up (which pulls the queue back into the input box), reads from the transcript
   exactly what came out, clears the box and types back every other message.
-- **Creating** a pane for Claude ("Claude Multi" in the dialog) or Codex types the value of `CP_CLAUDE_CMD` (default `claude`) or `codex` into its shell
+- **Creating** a pane for Claude ("Claude Multi" in the dialog), Codex, omp, agy or Devin types the value of `CP_CLAUDE_CMD` (default `claude`), `codex`, `omp`, the value of `CP_AGY_CMD` (default `agy`) or the value of `CP_DEVIN_CMD` (default `devin`) into its shell
   ([HOSTING.md](HOSTING.md#3-the-agent-launchers)). Names must match `^[A-Za-z0-9][A-Za-z0-9._-]*$` for sessions
   and be at most 64 printable characters; directories must exist.
 - Panes that run dev servers show the TCP ports they listen on and the count of error and warning lines in their
@@ -88,7 +88,7 @@ What the Terminals page and J.A.R.V.I.S lost with the feature page and threads: 
 
 **Needs.** zellij. Optional: the status plugin, `gh` for PR cards, Xtigervnc and xterm for VNC.
 
-## Claude and Codex agents
+## Claude, Codex, omp, agy and Devin agents
 
 **What it does.** An agent in a pane gets the same view whichever tool it is: chat, state, context ring (how full
 its window is), cost, model, subagents and background shells it started, the PRs it linked, the lines it changed.
@@ -96,21 +96,79 @@ its window is), cost, model, subagents and background shells it started, the PRs
 **Where.** `hookstate.go` (each agent's state from Claude Code's hook events: the hook script, its registration in
 `~/.claude/settings.json`, the event logs and the state they give), `claude.go` (Claude Code's session files and
 status-line numbers), `transcript.go` (transcripts to chat
-items, subagents, "what is it doing", "is the turn over"), `codex.go` (Codex rollouts), `tokens.go` (token use
-by hour from all transcripts, kept incrementally in `tokens.json`), `artifacts.go`, `agents.go` (the optional
+items, subagents, "what is it doing", "is the turn over"), `codex.go` (Codex rollouts), `omp.go` (omp session files), `agy.go` (agy step logs), `tokens.go` (token use
+by hour from every harness's record of it, kept incrementally in `tokens.json`), `artifacts.go`, `agents.go` (the optional
 status plugin's files), `skills.go`.
 
 **How it works.** See [ARCHITECTURE.md](ARCHITECTURE.md#agents-status-and-transcripts). Codex has no transcript the
 panel can read directly, so `codex.go` copies its rollout into a Claude-format file as it grows and everything
-downstream treats it as a Claude chat. The model shown is what the latest real reply ran on, never a default.
+downstream treats it as a Claude chat. A newer Codex runs every pane's conversation in one shared daemon: the panel
+tells them apart by the thread name Codex puts in the pane's title, or, before the thread has a name, by folder
+and start time. An omp (the oh-my-pi coding agent) is copied the same way by `omp.go`, from
+the session file it keeps open (`~/.omp/agent/sessions/<folder>/<time>_<id>.jsonl`): its edits come out as Edits
+with their diff, its todo tool as a TodoWrite, its `ask` as an AskUserQuestion (the questions read from its form,
+your answers in its result), and its `task` as one Agent call per subagent. Each subagent's own session file (in a
+folder named after the parent's) is copied beside the parent's copy with a meta file, so the chat lists omp's
+subagents as it does Claude Code's, named by the label omp's small model gives each one. A write to `agent://…` shows
+as a message to the subagents and one to `proc://<name>/kill` as stopping one. omp has no hooks, so its state comes
+from how its conversation ends: a finished reply waits on you (working while its subagents still run), a pending
+`ask` asks you something, anything else is working. The model shown is what the latest real reply ran on, never a
+default. An omp's chat shows its work as its terminal does: every thought, command with its output and diff open (a
+row you close stays closed), and the reply under way as it streams: omp writes a reply to its session file only once
+it is whole, so the panel installs a small omp extension (`omp_live.js`, as `~/.omp/agent/extensions/cp-live.js`) that
+shares the reply so far, and the chat draws its thinking, words and calls as they grow, below the turn. An omp started
+before the extension was installed gets it at its next start. Once a turn is over its work folds under one line, as
+in the other chats.
+
+An **agy** (the Antigravity CLI) is copied the same way by `agy.go`, from the step log agy writes for the
+conversation whose database it holds open (`~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`,
+one line as each step ends): its commands, files and edits come out as Bash, Read, Write, Edit and MultiEdit, its
+questions as an AskUserQuestion, its plan steps as a TodoWrite. agy has no hooks the panel reads, so its state comes
+from the copy as an omp's does; Esc ends a turn without a word in the log, so once the log has been still for 10 s
+the screen is read too: no spinner and no dialog means the turn is over, as "Interrupted", or as the error agy
+printed under your message when its service refused it (`agyWarn`). Its dialogs (a question, whether you trust a
+new folder) are read off its screen (`agyPrompt`) into the question card and answered with arrows and Enter; a
+"Write-in..." answer is Enter, the words, Enter (`agySteps`). A question that takes several answers is answered in
+its terminal. agy queues a message sent mid-turn itself, as Codex and omp do. The chat's slash list has agy's own
+commands and the same skills as Claude's: a real panel links each of Claude Code's skills (`~/.claude/skills/*` and
+each synced bundle's) into agy's skill folder `~/.gemini/antigravity-cli/skills` at start (`agySkillsLink`; never
+over agy's own skill or a link of yours), and agy reads the panel's `cp-components` skill from `~/.agents/skills`, so
+its replies draw the same components. The model pill switches its model and effort between turns: the menu lists agy's families, the slider the efforts each offers, and the panel types agy's own `/model <family>-<effort>`; agy logs no line for it, so the pill shows what was set until the next reply names the model.
+
+A **Devin** (the Devin CLI) is copied the same way by `devin.go`, from the SQLite database Devin keeps its sessions in
+(`~/.local/share/devin/cli/sessions.db`), read in place by `sqlite.go` (a read-only reader of its tables and write-ahead
+log: the panel has no SQLite library). The pane's session is the one whose lock Devin holds open
+(`session_locks/<id>.lock`); each message names its parent and the session's `main_chain_id` is the newest message of
+its main conversation, so the copy walks back from it, leaves out Devin's subagents' and summarizer's own chains, and
+at a compaction carries on from the message the summary covers, keeping the conversation before it. Devin's tools
+take Claude Code's own arguments under names of their own: exec, read, edit, write, grep, find_file_by_name,
+todo_write, ask_user_question and run_subagent come out as Bash, Read, Edit, Write, Grep, Glob, TodoWrite,
+AskUserQuestion and Task. Its state comes from the copy as an omp's does, and its title is Devin's own. A message is
+pasted with Enter, and Devin queues one sent mid-turn itself. The chat's model pill shows the model the session is on
+(the one `/model` set, at once) and lists the families `devin models` gives (`GET /api/devin/models`, read at most
+every half hour): Devin's first 15 and the one in use, each at the efforts it has; a pick types Devin's own
+`/model <family>-<effort>`, between turns. The context ring's size is the model's own window as Devin lists it (262K
+for SWE, 1M for Claude). Devin compacts itself: while it summarizes (a thread that starts "You are a Summarizer", until
+its summary) the pane shows Compacting, and the chat marks where the compaction falls. Its dialogs are answered in its
+terminal, and a Devin run with `--process-model daemon` (the agent outside the pane) shows no conversation.
+
+omp's **ask dialog** is read off its screen (`ompPrompt` in `omp.go`) into the same question card a Claude's
+dialog gets: the question in focus with its choices (a radio's chosen answer preselected, a checkbox question's
+ticks, "Other" as free text, a text question's field), the other questions as steps, and a "Submit all answers now"
+choice; with the focus on Submit, the review of every answer. An answer is typed with omp's own keys (`ompSteps`):
+arrows and Enter for a choice, Space for ticks, Ctrl-u and the words for text, Tab to reach Submit.
 
 The chat's header has a **model menu** (`MODELS` and `renderModels` in `web/app.js`): the model pill opens a list
 of models and an effort slider. For a Claude it lists Opus 5.5, Fable 5.2, Sonnet 5.5 and Haiku 5.5, with effort
 from low to max; a pick is sent to the pane as Claude Code's own `/model <id>` or `/effort <level>`, like a typed
-message, so a switch asked for mid-turn applies when the turn ends. For a Codex it lists Codex's models and levels,
-and the panel drives Codex's own picker (`POST /api/pane/codexmodel`).
+message, so a switch asked for mid-turn applies when the turn ends. For a Codex it lists the models Codex's own picker
+lists, read from Codex's cache (`~/.codex/models_cache.json`, `GET /api/codex/models`), each with the levels it
+offers and its default (the level shown until you pick one: Codex records none), and the panel drives Codex's own
+picker (`POST /api/pane/codexmodel`), choosing for this session only. Codex's "Persistent" level is not offered. For an omp it lists the Claude models and
+sends omp's own `/model anthropic/<id>` or `/effort <level>`; the context ring and the panel's compactor are left to
+omp, which compacts itself.
 
-**Needs.** The `claude` and/or `codex` CLIs installed and used in zellij panes; the panel only observes.
+**Needs.** The `claude`, `codex`, `omp` and/or `agy` CLIs installed and used in zellij panes; the panel only observes.
 Optional: a status-line script that writes `~/.cache/claude-statusline/<session>.json` for exact cost and window.
 
 ## Components in the chats
@@ -137,8 +195,9 @@ message that carries a component stays in view after the fold.
 
 **How it works.** Each spec is a JSON Schema with a tool-style description and examples. The page gets them all as
 `/cpc-specs.js`; at start-up the panel also writes them as a Claude Code skill, `cp-components`
-(`<state folder>/skills/cp-components/SKILL.md`), and makes `~/.claude/skills/cp-components` a symlink to it, so
-every Claude on the machine knows the components and their fields. It never replaces a real folder or a link to
+(`<state folder>/skills/cp-components/SKILL.md`), and makes `~/.claude/skills/cp-components` and
+`~/.agents/skills/cp-components` (the user skill folder omp reads) symlinks to it, so every Claude and omp on the
+machine knows the components and their fields. It never replaces a real folder or a link to
 anything else there, and a test panel (`-insecure-no-access`) never makes the link. Files a chat hands over are
 read through the Files roots (`~` and `/tmp`), not only the session's own files ([files.md](files.md)).
 
@@ -328,7 +387,10 @@ CPU or RAM caps. What does work: the cores a group may run on (affinity, reversi
 key, saved in `~/.config/control-panel/limits.json`, and re-applied every 10 seconds so new processes in the group
 get them too. Kills ask SIGTERM first and SIGKILL after 5 s, only for the
 same process (matched by start time); see the guards in [ARCHITECTURE.md](ARCHITECTURE.md#concurrency-and-safety-habits).
-The sidebar's token and agent counters come from `tokens.go`.
+The sidebar's token and agent counters come from `tokens.go`. The token count is every agent's, each read from its
+harness's own record: Claude's transcripts, Codex's rollouts (each request's count, once even when Codex repeats it),
+agy's step logs, omp's session files and Devin's session database (a reply Devin saves twice, once); input, output and
+the prompt cache's reads and writes all count.
 
 **Needs.** Linux with `/proc`. The pressure and per-process IO figures need a kernel that exposes them.
 

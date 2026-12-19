@@ -79,9 +79,8 @@ or fill its history.
   `Outcome:` line (an earlier turn that gave none: its reply's first sentence, never a closing tip), the last reply
   (up to 600 characters), and the files the thread edited. What the model wrote (its reply, an error, a file's name)
   is flattened to one line, so it cannot pass for an `Owner` line or a section marker. A resolved thread says
-  "Resolved by the owner", so the main session does not suggest resolving it; one the page resolved because Claude
-  finished it (`auto`) says "Resolved: Claude finished the thread." A change asked for in a later reply
-  reads as the owner's request:
+  "Resolved by the owner", so the main session does not suggest resolving it (an older thread resolved with `auto`
+  says "Resolved: Claude finished the thread."). A change asked for in a later reply reads as the owner's request:
 
   ```
   ## Thread <id> on page.html "15 percent" (idle, turns: 2)
@@ -140,14 +139,11 @@ Threads start from the two review surfaces beside a **Claude pane's** chat: only
     pulsing dot while a turn runs, a red one when a turn failed. Resolving the thread resolves the mark: the pin
     shrinks to a green check, shown only with the toolbar's Show resolved ([html.md](html.md)). A reply on a resolved
     thread reopens it.
-  - **A turn that ends well resolves its comment.** When the panel sees a thread go from running to answered
-    (`asThreadMarks`' `ended`), it posts `/api/btw/resolve` as the popover's Resolve does, digest included: the pin
-    and the drawings leave the page, and the mark stays in the list as done. A failed turn (one stopped at its budget
-    too) is left open for a reply. Only a run this tab saw running counts: a thread that finished while the page was
-    closed stays answered until the owner resolves it.
+  - **Only the owner resolves a comment.** A turn that ends leaves its thread answered and open, however it went:
+    the comment is done only when the owner presses Resolve (sending its outcome to the main chat leaves it open).
     From Enter until the thread has started, the new mark's pin already shows as a thread's, with the amber dot.
   - **⋯ → Send outcome to main chat** sends what the popover shows (the anchor's label, the owner's comment and the
-    last reply) after the page's path and the mark's id, and marks it done. The popover says whether it went. The
+    last reply) after the page's path and the mark's id; the comment stays open until the owner resolves it. The popover says whether it went. The
     message asks the main session to answer in the chat, not in `comments.json`: a threaded pin opens its thread,
     which never shows the mark's own replies.
   - A threaded mark never goes to the chat on its own: the header's **Send** sends only marks without a thread, and
@@ -221,7 +217,7 @@ The panel never edits the settings file itself.
 | `GET /api/btw?id=[&v=]` | | `{thread, live?, v, items?}`: `items` are the thread's chat items from its first message on, `v` the fork transcript's version; asked with the `v` it has, the page gets no `items` while the transcript is unchanged. `live` is the turn under way: `{since, model, doing:"think"\|"text"\|"tool"\|"", tool?, size?, text?}` |
 | `POST /api/btw/stop` | `{id}` | `{ok}`; 409 when no turn is running |
 | `GET /api/btw/list?path=` or `?key=` | | `{threads}`, newest first |
-| `POST /api/btw/resolve` | `{id, auto?}` | `{thread}`; rewrites the thread's digest section. `auto: true`: the page resolved it because Claude finished the thread, not the owner (the digest and the audit say so) |
+| `POST /api/btw/resolve` | `{id, auto?}` | `{thread}`; rewrites the thread's digest section. `auto: true` (no longer sent by the page): resolved on Claude's behalf, not the owner's (the digest and the audit say so) |
 | `POST /api/btw/delete` | `{id}` | `{ok}`; 409 while a turn runs. The thread is kept as `deleted` and never served again (404 on every route, left out of lists), so the token count still skips its fork's copied entries. Its fork's transcript and its digest section stay: its edits are on disk |
 
 A thread is `{id, parent, key, cwd, model, effort, anchor, created, updated, state, auto, turns, said, cost, last, error}`. The
@@ -239,7 +235,9 @@ it scrolls or its layout changes). It is 27.5rem wide, never wider than the view
 buttons; mouse, pen or touch) moves it, kept inside the view; from then on it stays where the owner put it until it
 closes, through a reply coming in, the box growing or the window shrinking (`BTW.keep(el)`, which the artefact
 panel's own popover uses too). While it is dragged, frames ignore the pointer (`body.btw-drag`), so an artefact
-under it doesn't eat the moves. On a phone (640 px wide or less) it is a bottom sheet, never dragged. It reads as a
+under it doesn't eat the moves. A drag on its bottom-right corner resizes it (at least 288 x 192 px, never past the
+view), and every popover after it opens at that size (`btwSize` in the browser's storage; `btwFit`). On a phone (640 px
+wide or less) it is a bottom sheet, never dragged or resized. It reads as a
 Figma comment thread:
 
 - **First words at once:** `pending` is the owner's words that just started the thread (the code editor's Ask and

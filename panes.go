@@ -44,6 +44,9 @@ var allowedKeys = map[string]bool{
 // Set CP_CLAUDE_CMD to use a wrapper or alias, e.g. "claude --dangerously-skip-permissions".
 var claudeCmd = cmp.Or(os.Getenv("CP_CLAUDE_CMD"), "claude")
 
+// devinCmd starts the Devin CLI in a new pane (CP_DEVIN_CMD), and with --resume reopens a session (devin.go reads its chat).
+var devinCmd = cmp.Or(os.Getenv("CP_DEVIN_CMD"), "devin")
+
 func paneParams(r *http.Request) (string, int, error) {
 	session := r.URL.Query().Get("session")
 	pane, err := strconv.Atoi(r.URL.Query().Get("pane"))
@@ -207,7 +210,9 @@ func lastItems(items []ChatItem, n int) []ChatItem { return items[max(0, len(ite
 // chatStream sends the transcript's tail, then whatever gets appended (polled every second).
 // A new sessionId in the same pane (/clear, /resume) resets the chat. A Claude that hasn't had a message
 // yet has no transcript (Claude Code writes it with the first): the chat starts empty, so your first
-// message can go from there, and switches to the transcript once it appears.
+// message can go from there, and switches to the transcript once it appears. An omp's reply under way, which omp
+// writes only once it is whole, comes as "live" items (ompLive) each time it grows; an empty "live" takes them
+// away once the whole reply is in the chat.
 func (s *server) chatStream(w http.ResponseWriter, r *http.Request, session string, pane int) {
 	p, ok := s.term.pane(session, pane)
 	if !ok || p.Agent == nil {
@@ -242,8 +247,10 @@ func (s *server) chatStream(w http.ResponseWriter, r *http.Request, session stri
 		go s.arts.list(path, root)
 	}
 	var end int64
-	var lastPR string // the PR note last sent: a later batch doesn't repeat it
-	var open bool     // a turn under way at the end of what was sent: the next batch's hidden entries ride along in it
+	var lastPR string              // the PR note last sent: a later batch doesn't repeat it
+	var open bool                  // a turn under way at the end of what was sent: the next batch's hidden entries ride along in it
+	var liveAt, liveGone time.Time // an omp's reply under way: when its live file was last sent, and when it went
+	pid := p.Agent.PID             // the pane's agent: an omp's live file is named by it
 	reset := func() {
 		if path == "" { // no transcript yet: an empty chat, for now
 			e.send(map[string]any{"t": "chat", "reset": true, "items": []ChatItem{}, "before": 0, "title": ""})
@@ -252,7 +259,7 @@ func (s *server) chatStream(w http.ResponseWriter, r *http.Request, session stri
 		}
 		items, before, stop, title := firstChat(path)
 		open = turnOpen(items, false)
-		lastPR = ""
+		lastPR, liveAt = "", time.Time{} // a reply under way comes again with the next tick
 		items = newPRs(items, &lastPR)
 		m := map[string]any{"t": "chat", "reset": true, "items": items, "before": before, "title": title}
 		if sub != nil {
@@ -276,35 +283,61 @@ func (s *server) chatStream(w http.ResponseWriter, r *http.Request, session stri
 			}
 			e.ping()
 		case <-tick.C:
-			if q, ok := s.term.pane(session, pane); ok && sub == nil && q.Agent != nil && q.Agent.path != "" && (q.Agent.sid != sid || path == "") {
-				path, sid = q.Agent.path, q.Agent.sid // a new session in the pane, or the first message wrote the transcript
-				reset()
+			was := end
+			func() {
+				q, ok := s.term.pane(session, pane)
+				if ok && q.Agent != nil {
+					pid = q.Agent.PID
+				}
+				if ok && sub == nil && q.Agent != nil && q.Agent.path != "" && (q.Agent.sid != sid || path == "") {
+					path, sid = q.Agent.path, q.Agent.sid // a new session in the pane, or the first message wrote the transcript
+					reset()
+					return
+				}
+				if path == "" {
+					return
+				}
+				fi, err := os.Stat(path)
+				if err != nil {
+					return
+				}
+				if fi.Size() < end {
+					reset()
+					return
+				}
+				ls, next := readFrom(path, end)
+				if len(ls) == 0 {
+					return
+				}
+				end = next
+				items, title := parseChatOpen(ls, open) // this batch may begin inside a turn
+				open = turnOpen(items, open)
+				if len(items) > chatFirst { // more than a chat opens on: sent as the chat's end, never its last part tacked on
+					reset() //                 (what came between would be missing, the old turn right above the new)
+					return
+				}
+				if items = newPRs(items, &lastPR); len(items) > 0 || title != "" {
+					e.send(map[string]any{"t": "chat", "items": items, "title": title})
+				}
+			}()
+			if sub != nil || pid == 0 {
 				continue
 			}
-			if path == "" {
-				continue
-			}
-			fi, err := os.Stat(path)
-			if err != nil {
-				continue
-			}
-			if fi.Size() < end {
-				reset()
-				continue
-			}
-			ls, next := readFrom(path, end)
-			if len(ls) == 0 {
-				continue
-			}
-			end = next
-			items, title := parseChatOpen(ls, open) // this batch may begin inside a turn
-			open = turnOpen(items, open)
-			if len(items) > chatFirst { // more than a chat opens on: sent as the chat's end, never its last part tacked on
-				reset() //                 (what came between would be missing, the old turn right above the new)
-				continue
-			}
-			if items = newPRs(items, &lastPR); len(items) > 0 || title != "" {
-				e.send(map[string]any{"t": "chat", "items": items, "title": title})
+			now := time.Now()
+			f := ompLiveFile(s.term.omp.dir, pid) // only an omp has one
+			if fi, err := os.Stat(f); err == nil && now.Sub(fi.ModTime()) <= ompLiveOld {
+				if !fi.ModTime().Equal(liveAt) {
+					liveAt, liveGone = fi.ModTime(), time.Time{}
+					e.send(map[string]any{"t": "live", "items": ompLive(f, now)})
+				}
+			} else if !liveAt.IsZero() { // the reply ended: kept until it is in the chat (the copy lags a tick or two)
+				if liveGone.IsZero() {
+					liveGone = now
+				}
+				if end != was || now.Sub(liveGone) > 5*time.Second {
+					liveAt = time.Time{}
+					e.send(map[string]any{"t": "live"})
+				}
 			}
 		}
 	}
@@ -431,8 +464,8 @@ func (s *server) paneInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tp, _ := s.term.pane(b.Session, b.Pane)
-	claude := tp.Kind != "codex" && (tp.Agent != nil || tp.Kind == "claude")
-	if b.Text != "" && b.Enter { // a message is never pasted on top of what Claude Code's box still holds (sent as one)
+	claude := tp.Kind != "codex" && tp.Kind != "omp" && tp.Kind != "agy" && tp.Kind != "devin" && (tp.Agent != nil || tp.Kind == "claude") // Codex, omp, agy and Devin take a paste and Enter
+	if b.Text != "" && b.Enter {                                                                                                           // a message is never pasted on top of what Claude Code's box still holds (sent as one)
 		if claude && tp.Agent != nil && tp.Agent.path != "" { // a shell has no box to check
 			screen, _ := s.z.dumpANSI(b.Session, b.Pane) // a prompt it suggests is drawn dim: not held against you
 			if box := typedBox(screen); box != "" && restored(box, recentSent(tp.Agent.path)) {
@@ -581,9 +614,13 @@ func waitUntil(d time.Duration, ok func() bool) bool {
 // at once instead of after the tracker's next look.
 func (s *server) answer(w http.ResponseWriter, r *http.Request, session string, pane int, sig string, a Answer, what string) {
 	screen, err := s.z.dump(session, pane)
+	kind := ""
+	if tp, ok := s.term.pane(session, pane); ok {
+		kind = tp.Kind
+	}
 	var p *Prompt
 	if err == nil {
-		p = parsePrompt(screen)
+		p = promptOf(kind, screen)
 	}
 	if p == nil || p.Sig != sig {
 		writeJSON(w, 409, map[string]any{"error": "that question is no longer on screen"})
@@ -623,7 +660,7 @@ func (s *server) answer(w http.ResponseWriter, r *http.Request, session string, 
 	for range 5 { // the dialog's next state: the next question, the review, or gone
 		time.Sleep(120 * time.Millisecond)
 		if screen, err := s.z.dump(session, pane); err == nil {
-			if next := parsePrompt(screen); next == nil || next.Sig != sig {
+			if next := promptOf(kind, screen); next == nil || next.Sig != sig {
 				out["moved"], out["prompt"] = true, next
 				break
 			}
@@ -666,8 +703,8 @@ func resolveDir(d string) (string, bool) {
 	return d, err == nil && fi.IsDir()
 }
 
-// termNew handles POST /api/term/new: it creates a session, a tab or a pane (what), optionally starting Claude
-// or Codex in it (run). The action is audited.
+// termNew handles POST /api/term/new: it creates a session, a tab or a pane (what), optionally starting Claude,
+// Codex, omp, agy or Devin in it (run). The action is audited.
 func (s *server) termNew(w http.ResponseWriter, r *http.Request) {
 	var b struct {
 		What, Session, Name, Cwd, Run, Dir string
@@ -688,8 +725,9 @@ func (s *server) termNew(w http.ResponseWriter, r *http.Request) {
 		bad("directory not found")
 		return
 	}
-	if b.Run != "" && b.Run != "shell" && b.Run != "claude" && b.Run != "codex" {
-		bad("run must be shell, claude or codex")
+	runs := map[string]string{"claude": claudeCmd, "codex": "codex", "omp": "omp", "agy": agyCmd, "devin": devinCmd}
+	if b.Run != "" && b.Run != "shell" && runs[b.Run] == "" {
+		bad("run must be shell, claude, codex, omp, agy or devin")
 		return
 	}
 	if b.Dir != "" && b.Dir != "right" && b.Dir != "down" {
@@ -738,15 +776,9 @@ func (s *server) termNew(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	what := fmt.Sprintf("new %s %s %q in %s", b.What, session, name, tilde(cwd))
-	if err == nil && b.Run == "claude" {
-		what += " running " + claudeCmd // typed like over SSH, so shell aliases work
-		if err = s.z.write(session, pane, claudeCmd); err == nil {
-			err = s.z.keys(session, pane, "Enter")
-		}
-	}
-	if err == nil && b.Run == "codex" {
-		what += " running codex" // typed like over SSH, so a shell alias or wrapper named codex works
-		if err = s.z.write(session, pane, "codex"); err == nil {
+	if cmd := runs[b.Run]; err == nil && cmd != "" {
+		what += " running " + cmd // typed like over SSH, so shell aliases and wrappers work
+		if err = s.z.write(session, pane, cmd); err == nil {
 			err = s.z.keys(session, pane, "Enter")
 		}
 	}
@@ -1114,7 +1146,7 @@ func movable(tb TTab) string {
 		if p.Agent.sid == "" || p.Agent.startCwd == "" {
 			return "Its conversation can't be found to resume it."
 		}
-	case p.Kind == "claude", p.Kind == "codex":
+	case agentKinds[p.Kind]:
 		return "Its agent isn't tracked yet: try again in a moment."
 	case p.Fg > 0 || p.State == "running":
 		return "What runs in it would restart: stop it, then start it in the other session."
@@ -1156,8 +1188,15 @@ func (s *server) termMove(w http.ResponseWriter, r *http.Request) {
 	cwd, cmd := p.cwd, ""
 	if p.Agent != nil {
 		cwd, cmd = p.Agent.startCwd, claudeCmd+" --resume "+p.Agent.sid
-		if p.Kind == "codex" {
+		switch p.Kind {
+		case "codex":
 			cmd = "codex resume " + p.Agent.sid
+		case "omp":
+			cmd = "omp --resume " + p.Agent.sid
+		case "agy":
+			cmd = agyCmd + " --conversation " + p.Agent.sid
+		case "devin":
+			cmd = devinCmd + " --resume " + p.Agent.sid
 		}
 	}
 	if fi, err := os.Stat(cwd); cwd == "" || err != nil || !fi.IsDir() {

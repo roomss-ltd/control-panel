@@ -149,8 +149,12 @@
   // btwClamp: a popover's top-left corner (x, y) for its size (w, h), kept m px inside a vw x vh view; its header is
   // never above the view's top, so it can always be grabbed again
   const btwClamp = (x, y, w, h, vw, vh, m = 8) => [Math.round(Math.min(Math.max(m, x), vw - w - m)), Math.round(Math.max(m, Math.min(y, vh - h - m)))];
+  // btwFit: the size [w, h] the owner dragged a popover to (s = {w, h}), at least 288 x 192 px and no bigger than the
+  // view to the right of and below (left, top), less m px; null for none (or a bad stored value): the default size
+  const btwFit = (s, left, top, vw, vh, m = 8) => (Number.isFinite(s?.w) && Number.isFinite(s?.h)
+    ? [Math.round(Math.max(288, Math.min(s.w, vw - left - m))), Math.round(Math.max(192, Math.min(s.h, vh - top - m)))] : null);
 
-  if (typeof module === 'object' && module.exports) module.exports = { btwEntries, btwEntryHTML, btwDoing, btwStreamed, btwAgo, btwInitials, btwCount, btwOutcome, btwClamp };
+  if (typeof module === 'object' && module.exports) module.exports = { btwEntries, btwEntryHTML, btwDoing, btwStreamed, btwAgo, btwInitials, btwCount, btwOutcome, btwClamp, btwFit };
 
   if (typeof window === 'object') {
     let P = null; // the open popover: { el, id, thread, items, v, live, liveSig, entries, anchor, context, ctx, at, below, beside, onChange, start, onClose, pending, err, note, dkey, busy, loaded, timer, tick }
@@ -373,7 +377,7 @@
         `<textarea class="btw-in" rows="1" aria-label="${live ? 'Reply' : 'Comment'}" placeholder="${live ? 'Reply' : 'Add a comment'}"></textarea>` +
         `<button class="mpill btw-mp" type="button" title="Model and effort for this thread" aria-haspopup="true" aria-expanded="false">${pillHTML()}</button>` +
         `<button class="btw-send" type="button" title="Send (Enter)" aria-label="Send">${icn('arrow-up')}</button></div>` +
-        '<div class="cmds models btw-models" hidden></div></div>';
+        '<div class="cmds models btw-models" hidden></div></div><div class="btw-size" title="Drag to resize" aria-hidden="true"></div>';
       const nb = P.el.querySelector('.btw-in'); // a repaint keeps what was being typed
       nb.value = draft;
       grow(nb);
@@ -416,6 +420,15 @@
       el.style.left = `${l}px`;
       el.style.top = `${t}px`;
     };
+    // sized: every popover opens at the size the owner last dragged one to (the corner, .btw-size), kept in the view;
+    // the stylesheet's size before that, and always on a phone (a bottom sheet)
+    const SIZE = 'btwSize';
+    function sized(el) {
+      let s = null;
+      try { s = JSON.parse(localStorage.getItem(SIZE) || 'null'); } catch { /* a bad value: the default size */ }
+      const f = !phone() && btwFit(s, 8, 8, innerWidth, innerHeight);
+      Object.assign(el.style, f ? { width: `${f[0]}px`, height: `${f[1]}px`, maxWidth: 'none', maxHeight: 'none' } : { width: '', height: '', maxWidth: '', maxHeight: '' });
+    }
     // keep: a popover the owner dragged stays where they put it, in view however it grows or the window shrinks
     function keep(el) {
       if (!el?.dataset || el.dataset.moved !== '1' || phone()) return false;
@@ -426,8 +439,29 @@
     // popover, which stays while its insides are drawn again (a reply coming in); a frame under the pointer (the
     // artefact) would still eat the moves, so frames ignore the pointer while it lasts (body.btw-drag, btw.css). Its
     // box keeps (or takes back) the focus, so the owner types on where they were.
+    // A drag on its corner (.btw-size) resizes it the same way, and the size is kept for the next popovers too.
     document.addEventListener('pointerdown', (e) => {
       const el = e.target.closest?.('.btw-pop');
+      if (el && e.target.closest('.btw-size') && !e.button && !phone()) {
+        e.preventDefault();
+        const r = el.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY;
+        let f = null;
+        el.setPointerCapture?.(e.pointerId);
+        document.body.classList.add('btw-sizing');
+        el.dataset.moved = '1'; // it stays where it is while it grows
+        const move = (ev) => {
+          f = btwFit({ w: r.width + ev.clientX - x0, h: r.height + ev.clientY - y0 }, r.left, r.top, innerWidth, innerHeight);
+          Object.assign(el.style, { width: `${f[0]}px`, height: `${f[1]}px`, maxWidth: 'none', maxHeight: 'none' });
+        };
+        const up = () => {
+          for (const [t, fn] of [['pointermove', move], ['pointerup', up], ['pointercancel', up]]) el.removeEventListener(t, fn);
+          document.body.classList.remove('btw-sizing');
+          if (f) try { localStorage.setItem(SIZE, JSON.stringify({ w: f[0], h: f[1] })); } catch { /* private mode: this popover keeps it */ }
+          el.querySelector('.btw-in')?.focus({ preventScroll: true });
+        };
+        for (const [t, fn] of [['pointermove', move], ['pointerup', up], ['pointercancel', up]]) el.addEventListener(t, fn);
+        return;
+      }
       if (!el || !e.target.closest('.btw-head') || e.target.closest('button, .btw-menu') || e.button || phone()) return;
       e.preventDefault(); // no text selection, and the focus stays where it is
       const r = el.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
@@ -441,7 +475,7 @@
       };
       for (const [t, f] of [['pointermove', move], ['pointerup', up], ['pointercancel', up]]) el.addEventListener(t, f);
     });
-    addEventListener('resize', () => document.querySelectorAll('.btw-pop').forEach(keep));
+    addEventListener('resize', () => document.querySelectorAll('.btw-pop').forEach((el) => { sized(el); keep(el); }));
 
     // poll reads the thread: every 0.7 s while a turn runs (its live row, and its reply as the transcript grows), every
     // 10 s otherwise, only while the popover is open. It sends the transcript's version it has (v): the items come
@@ -566,6 +600,7 @@
       el.setAttribute('role', 'dialog');
       el.setAttribute('aria-label', 'Comment thread');
       document.body.append(el);
+      sized(el);
       const dkey = typeof D === 'object' ? D.key : null;
       const base = !ctx?.key || ctx.key === dkey ? drawerCtx() : {}; // another pane's ctx never borrows the drawer's send
       P = { el, id: id || thread?.id || '', thread: thread || null, items: [], anchor: anchor || thread?.anchor || null, context: context || '',

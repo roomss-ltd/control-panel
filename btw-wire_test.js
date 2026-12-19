@@ -177,15 +177,14 @@ test('threaded marks: pin states, and done following the thread (resolved since 
   assert.deepStrictEqual(asThreadMarks(null, threads, {}).done, {});
 });
 
-test('threaded marks: a turn that ended well since last seen is ended (auto-resolved); failed, stopped or unseen ones are not', () => {
+test('threaded marks: a turn that ends resolves nothing; only the owner resolves a comment', () => {
   const mark = (id, more) => ({ id, kind: 'box', at: '2026-01-01T10:00:00Z', x: 0.5, y: 100, target: '<td>', text: 'note ' + id, ...more });
-  const marks = [mark('a', { thread: 't1' }), mark('b', { thread: 't2' }), mark('c', { thread: 't3' }), mark('d', { thread: 't4', done: true }), mark('e', { thread: 't5' })];
-  const threads = { t1: { state: 'idle' }, t2: { state: 'failed' }, t3: { state: 'idle' }, t4: { state: 'idle' }, t5: { state: 'running' } };
-  // a and b ran when last seen: a answered, b failed (a turn stopped at its budget fails too); c was already answered;
-  // d is done; e still runs
-  const seen = { a: 'running', b: 'running', c: 'replied', d: 'running', e: 'running' };
-  assert.deepStrictEqual([...asThreadMarks(marks, threads, seen).ended], ['t1']);
-  assert.strictEqual(asThreadMarks(marks, threads, {}).ended.length, 0); // never seen running (the page was closed): left to the owner
+  const marks = [mark('a', { thread: 't1' }), mark('b', { thread: 't2' })];
+  const threads = { t1: { state: 'idle' }, t2: { state: 'failed' } };
+  const r = asThreadMarks(marks, threads, { a: 'running', b: 'running' }); // a answered, b failed since last seen
+  assert.deepStrictEqual(r.states, { a: 'replied', b: 'failed' });
+  assert.deepStrictEqual(r.done, {});
+  assert.strictEqual(r.ended, undefined); // nothing for the page to resolve on its own
 });
 
 // review.js (the layer in the page) in a few stubbed DOM nodes: a page scrolled 1,200 px down, one cell under the
@@ -416,6 +415,14 @@ test('review.js: a mark of several drawings draws every one, saved or a draft; a
   assert.strictEqual((p.svg.innerHTML.match(/<path /g) || []).length, 3);
   p.panel({ op: 'draft' }); // Esc: the draft's shapes go, the saved ones stay
   assert.strictEqual((p.svg.innerHTML.match(/<rect /g) || []).length + (p.svg.innerHTML.match(/<path /g) || []).length, 4);
+});
+
+test('btwFit: a size the owner dragged a popover to keeps a usable minimum and stays inside the view', () => {
+  assert.deepStrictEqual(B.btwFit({ w: 700.4, h: 900.6 }, 100, 50, 1600, 1000), [700, 901]);
+  assert.deepStrictEqual(B.btwFit({ w: 5000, h: 5000 }, 100, 50, 1600, 1000), [1492, 942]); // to the view's edge less 8 px
+  assert.deepStrictEqual(B.btwFit({ w: 10, h: 10 }, 100, 50, 1600, 1000), [288, 192]); // never too small to use
+  assert.strictEqual(B.btwFit(null, 0, 0, 1600, 1000), null);
+  assert.strictEqual(B.btwFit({ w: 'x' }, 0, 0, 1600, 1000), null); // a bad stored value: the default size
 });
 
 test('btwClamp: a popover stays inside the view, its header never above it', () => {

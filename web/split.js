@@ -284,7 +284,7 @@ function splitDrop(k) {
 
 // "Add a chat": the terminals with an agent in them that aren't on screen yet, by name, narrowed as you type
 async function splitPick() {
-  const panes = (await allPanes(15000)).filter((x) => !SPL.keys.includes(x.key) && (x.p.agent || x.p.kind === 'claude' || x.p.kind === 'codex'));
+  const panes = (await allPanes(15000)).filter((x) => !SPL.keys.includes(x.key) && (x.p.agent || isAgentKind(x.p.kind)));
   let box = $('.spl-pick', SPL.el);
   if (box) return box.remove();
   box = document.createElement('div');
@@ -345,6 +345,6 @@ $('#view').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-sideby]');
   if (!b) return;
   e.stopPropagation();
-  const xs = (await allPanes(0)).filter((x) => x.session === b.dataset.sideby && (x.p.agent || x.p.kind === 'claude' || x.p.kind === 'codex'));
+  const xs = (await allPanes(0)).filter((x) => x.session === b.dataset.sideby && (x.p.agent || isAgentKind(x.p.kind)));
   if (xs.length) splitSet(xs.map((x) => x.key));
 }, true);

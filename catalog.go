@@ -190,11 +190,15 @@ func (s *server) registerCpc(mux *http.ServeMux) {
 	}
 }
 
+// cpcSkillDirs are the user skill folders the cp-components skill is linked into: Claude Code's, and the shared
+// ~/.agents/skills that omp (and Codex) read.
+var cpcSkillDirs = []string{".claude/skills", ".agents/skills"}
+
 // cpcInstall writes <stateDir>/skills/cp-components/SKILL.md when its text changed and, on a real panel, makes
-// <home>/.claude/skills/cp-components a symlink to that folder. A test panel (insecure: -insecure-no-access) stops
-// after the file: it never touches ~/.claude. The link is created when missing, and replaced when it dangles or
-// points at another panel's .../skills/cp-components; anything else there (a real folder or file, a link to
-// something else) is the owner's and stays, with an error to log. linked names the link when it was (re)made.
+// cp-components in each of cpcSkillDirs under home a symlink to that folder. A test panel (insecure:
+// -insecure-no-access) stops after the file: it never touches the home folder. A link is created when missing, and
+// replaced when it dangles or points at another panel's .../skills/cp-components; anything else there (a real folder
+// or file, a link to something else) is the owner's and stays, with an error to log. linked names the links (re)made.
 func cpcInstall(stateDir, home, skill string, insecure bool) (linked string, err error) {
 	dir, err := filepath.Abs(filepath.Join(stateDir, "skills", "cp-components"))
 	if err != nil {
@@ -212,7 +216,20 @@ func cpcInstall(stateDir, home, skill string, insecure bool) (linked string, err
 	if insecure || home == "" {
 		return "", nil
 	}
-	link := filepath.Join(home, ".claude", "skills", "cp-components")
+	var made []string
+	var errs []error
+	for _, d := range cpcSkillDirs {
+		l, err := cpcLink(dir, filepath.Join(home, d, "cp-components"))
+		if l != "" {
+			made = append(made, l)
+		}
+		errs = append(errs, err)
+	}
+	return strings.Join(made, "; "), errors.Join(errs...)
+}
+
+// cpcLink makes link a symlink to dir, as cpcInstall says. linked names it when it was (re)made.
+func cpcLink(dir, link string) (linked string, err error) {
 	fi, err := os.Lstat(link)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

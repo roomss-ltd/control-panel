@@ -116,6 +116,7 @@ func TestCpcSkillInstall(t *testing.T) {
 	ours := filepath.Join(state, "skills", "cp-components")
 	skillFile := filepath.Join(ours, "SKILL.md")
 	link := filepath.Join(home, ".claude", "skills", "cp-components")
+	shared := filepath.Join(home, ".agents", "skills", "cp-components") // where omp reads user skills
 	install := func(skill string, insecure bool) (string, error) {
 		t.Helper()
 		return cpcInstall(state, home, skill, insecure)
@@ -127,12 +128,17 @@ func TestCpcSkillInstall(t *testing.T) {
 	if l, err := install("one", true); err != nil || l != "" || read() != "one" {
 		t.Fatalf("insecure: %q %v %q", l, err, read())
 	}
-	if _, err := os.Lstat(filepath.Join(home, ".claude")); !os.IsNotExist(err) {
-		t.Fatalf("insecure made %s: %v", filepath.Join(home, ".claude"), err)
+	for _, d := range []string{".claude", ".agents"} {
+		if _, err := os.Lstat(filepath.Join(home, d)); !os.IsNotExist(err) {
+			t.Fatalf("insecure made %s: %v", filepath.Join(home, d), err)
+		}
 	}
 	// a real one links it
 	if l, err := install("one", false); err != nil || l == "" || points() != ours {
 		t.Fatalf("create: %q %v -> %q", l, err, points())
+	}
+	if to, _ := os.Readlink(shared); to != ours {
+		t.Fatalf("not linked for omp: %s -> %q", shared, to)
 	}
 	// idempotent: the same text is not rewritten and a correct link stays
 	old := time.Now().Add(-time.Hour)

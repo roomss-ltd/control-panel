@@ -138,6 +138,16 @@ func toolSummary(name string, in map[string]any) string {
 		s = str("query")
 	case "Skill":
 		s = str("skill")
+	case "SendMessage":
+		s = str("to") + ": " + str("message")
+	case "AskUserQuestion":
+		if qs, _ := in["questions"].([]any); len(qs) > 0 {
+			q, _ := qs[0].(map[string]any)
+			s, _ = q["question"].(string)
+			if len(qs) > 1 {
+				s += " (+" + strconv.Itoa(len(qs)-1) + " more)"
+			}
+		}
 	default:
 		keys := make([]string, 0, len(in))
 		for k := range in {
@@ -681,13 +691,13 @@ func contextUse(lines [][]byte) (used int64, model string) {
 	return used, ""
 }
 
-// contextWindow: the Claude 5 models and any "[1m]" model run with a 1M window; others 200k. Claude Code
+// contextWindow: the Claude 5 models, Gemini models (agy) and any "[1m]" model run with a 1M window; others 200k. Claude Code
 // takes the size from a model catalog it fetches; seen in these transcripts: Opus 5.5 up to 967k tokens,
 // Sonnet 5.5 311k, Haiku 4.5 43k. A request that used more than 200k proves the bigger window anyway.
 func contextWindow(model string, used int64) int64 {
 	m := strings.ToLower(model)
 	if strings.Contains(m, "[1m]") || strings.HasPrefix(m, "claude-opus-5") || strings.HasPrefix(m, "claude-sonnet-5") ||
-		strings.HasPrefix(m, "claude-fable-5") || used > 200_000 {
+		strings.HasPrefix(m, "claude-fable-5") || strings.HasPrefix(m, "gemini-") || used > 200_000 {
 		return 1_000_000
 	}
 	return 200_000
@@ -793,18 +803,28 @@ func readBefore(path string, off, max int64) ([][]byte, int64) {
 	return splitLines(bytes.TrimSuffix(b, []byte{'\n'})), start // the window ends at a line start
 }
 
-// readFrom returns the complete lines after off and the offset just past them (at most 8 MB).
+// readFrom returns the complete lines after off and the offset just past them. It reads 8 MB at a time; a longer
+// line (an omp tool result can carry every file it changed) is read whole, so a copy never stalls on it.
 func readFrom(path string, off int64) ([][]byte, int64) {
 	fi, err := os.Stat(path)
 	if err != nil || fi.Size() <= off {
 		return nil, off
 	}
-	b := readRange(path, off, min(fi.Size(), off+8<<20))
-	j := bytes.LastIndexByte(b, '\n')
-	if j < 0 {
-		return nil, off
+	for n := int64(8 << 20); ; n *= 2 {
+		end := min(fi.Size(), off+n)
+		b := readRange(path, off, end)
+		if j := bytes.LastIndexByte(b, '\n'); j >= 0 {
+			return splitLines(b[:j]), off + int64(j) + 1
+		}
+		if end == fi.Size() {
+			return nil, off // the last line is still being written
+		}
+		if n >= 256<<20 {
+			// ponytail: a line over 256 MB is skipped, not held: the next read starts inside it and that
+			// piece fails to parse like any broken line. Stream it if lines that size ever matter.
+			return nil, end
+		}
 	}
-	return splitLines(b[:j]), off + int64(j) + 1
 }
 
 // max64 returns the larger of a and b.

@@ -323,6 +323,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /api/pane/chat", s.withSession(s.paneChat))
 	mux.HandleFunc("POST /api/pane/input", s.withSession(s.paneInput))
 	mux.HandleFunc("POST /api/pane/codexmodel", s.withSession(s.codexModel))
+	mux.HandleFunc("GET /api/codex/models", s.withSession(s.codexModels))
+	mux.HandleFunc("GET /api/devin/models", s.withSession(s.devinModelsGet))
 	mux.HandleFunc("POST /api/pane/fit", s.withSession(s.paneFit))
 	mux.HandleFunc("GET /api/pane/vnc", s.withSession(s.paneVNC))
 	mux.HandleFunc("POST /api/pane/write", s.withSession(s.paneWrite))

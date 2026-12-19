@@ -357,6 +357,22 @@ type Prompt struct {
 	Review []PromptQA  `json:"review,omitempty"`
 	Sig    string      `json:"sig"`              // identifies this exact question: an answer must name it
 	DenyAt int64       `json:"denyAt,omitempty"` // when Claude Code denies it by itself (unix ms): its countdown, no part of the question
+
+	omp     bool // omp's ask dialog (ompPrompt): answered with its own keys (ompSteps)
+	agy     bool // an agy dialog (agyPrompt): answered with its own keys (agySteps)
+	ompLeft int  // omp: the questions from this one to the end, the Tabs that reach Submit
+}
+
+// promptOf reads the dialog an agent of the given kind has on screen: omp and agy draw their own, the rest Claude
+// Code's.
+func promptOf(kind, screen string) *Prompt {
+	switch kind {
+	case "omp":
+		return ompPrompt(screen)
+	case "agy":
+		return agyPrompt(screen)
+	}
+	return parsePrompt(screen)
 }
 
 var (
@@ -682,13 +698,18 @@ func parsePrompt(screen string) *Prompt {
 	if len(ctx) > 0 {
 		p.Ctx = ctx
 	}
+	p.sign()
+	return p
+}
+
+// sign sets the prompt's signature from its question, context and options.
+func (p *Prompt) sign() {
 	sig := sha256.New()
 	fmt.Fprintf(sig, "%q %q", p.Q, p.Ctx)
 	for _, o := range p.Opts {
 		fmt.Fprintf(sig, " %q", o.Label)
 	}
 	p.Sig = hex.EncodeToString(sig.Sum(nil)[:8])
-	return p
 }
 
 // Answer is what the page chose for the prompt on screen.
@@ -710,6 +731,12 @@ type keyStep struct {
 // text. The free text is cleared (Ctrl u) before it's pasted. A multi-select ticks with Enter, one option at a
 // time, then takes the free text (typing ticks it) and moves on with Next.
 func (p *Prompt) steps(a Answer) ([]keyStep, error) {
+	if p.omp {
+		return p.ompSteps(a)
+	}
+	if p.agy {
+		return p.agySteps(a)
+	}
 	pos := 0
 	for i, o := range p.Opts {
 		if o.Sel {
